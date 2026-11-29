@@ -238,6 +238,9 @@ def validate_object(value, board_id):
             if not isinstance(value["smooth"], bool):
                 raise BoardError("Nieprawidłowy zapis pisma.")
             result["smooth"] = value["smooth"]
+            if 'penStyle' in value:
+                if value['penStyle']!='soft':raise BoardError('Nieprawidłowy styl pisaka.')
+                result['penStyle']='soft'
             if not isinstance(value.get("pressure", False), bool):
                 raise BoardError("Nieprawidłowy nacisk pisaka.")
             if value.get("pressure"):

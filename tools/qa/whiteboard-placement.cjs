@@ -42,7 +42,7 @@ async function main(){
         const cube=(await scene()).find(c=>c.object.shape==='cube');assert.ok(cube);
         await drag(t,await screen(t,770,170),await screen(t,854,198));await idle(t);assert.equal((await scene()).find(c=>c.id===cube.id).object.x,784);
         await t.mouse.click(...Object.values(await screen(t,950,500)));await mode(t,'pen');
-        await t.locator('[data-polynomial="linear"]').click();await t.locator('#graphEditor').waitFor();
+        await t.locator('[data-polynomial="linear"]').click();await t.locator('#graphEditor').waitFor();await idle(t);
         const graph=(await scene()).find(c=>c.object.shape==='axes');assert.ok(graph);
         await drag(t,await screen(t,graph.object.x+120,graph.object.y+120),await screen(t,graph.object.x+148,graph.object.y+148));await idle(t);
         assert.equal((await scene()).find(c=>c.id===graph.id).object.x,graph.object.x+28);

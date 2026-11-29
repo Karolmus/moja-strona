@@ -275,6 +275,16 @@ class WhiteboardTests(TestCase):
         value=self.value()
         self.assertEqual(self.post(self.change(value)).get_json()["change"]["object"],value)
 
+    def test_soft_pen_style_survives_saving_and_legacy_strokes_are_not_restyled(self):
+        legacy={**self.value(),'smooth':True}
+        soft={**legacy,'penStyle':'soft','pressure':True,'pressures':[.2,.8]}
+        a=self.post(self.change(legacy)).get_json()['change']
+        b=self.post(self.change(soft)).get_json()['change']
+        snapshot={row['id']:row['object'] for row in self.client.get(self.path,headers=self.admin).get_json()['changes']}
+        self.assertEqual(snapshot[a['id']],legacy);self.assertEqual(snapshot[b['id']],soft)
+        for style in ['unknown',False,[],None]:
+            with self.subTest(style=style):self.assertEqual(self.post(self.change({**soft,'penStyle':style})).status_code,400)
+
     def image(self, large=False):
         image=Image.effect_noise((256,256),100).convert("RGB") if large else Image.new("RGB",(8,6),"purple")
         data=io.BytesIO(); image.save(data,format="PNG"); return data.getvalue()
@@ -492,6 +502,26 @@ class WhiteboardTests(TestCase):
         with patch('whiteboard_live.MAX_CLIENTS',1):
             self.assertEqual(self.client.post(path+'/live',json=payload,headers=self.student).status_code,200)
             self.assertEqual(self.client.post(path+'/live',json={**payload,'client_id':'another-client-001'},headers=self.admin).status_code,429)
+
+    def test_laser_is_ephemeral_expires_without_activity_and_does_not_reset_when_cursor_moves(self):
+        path=self.own_board()
+        laser={'id':'laser-stroke-001','sequence':1,'points':[10,20,30,40],'ages':[50,0]}
+        frame={'client_id':'laser-teacher-001','sequence':1,'laser':laser,'pointer':{'x':30,'y':40,'tool':'laser','color':'#dc2626'}}
+        with patch('whiteboard_live.time.monotonic',return_value=100):
+            self.assertEqual(self.client.post(path+'/live',json=frame,headers=self.admin).status_code,200)
+            peer=self.client.post(path+'/live',json={'client_id':'laser-student-001','sequence':1},headers=self.student).get_json()['frames'][0]
+            self.assertEqual(peer['laser'],laser);self.assertEqual(peer['laser_age'],0)
+        with patch('whiteboard_live.time.monotonic',return_value=100.5):
+            self.client.post(path+'/live',json={**frame,'sequence':2,'pointer':{**frame['pointer'],'x':55}},headers=self.admin)
+        with patch('whiteboard_live.time.monotonic',return_value=101.1):
+            peer=self.client.post(path+'/live',json={'client_id':'laser-student-001','sequence':2},headers=self.student).get_json()['frames'][0]
+            self.assertIsNone(peer['laser'])
+        snapshot=self.client.get(path,headers=self.admin).get_json()
+        self.assertEqual(snapshot['changes'],[]);self.assertEqual(snapshot['board']['revision'],0)
+        for value in [True,{'id':'laser-stroke-001','sequence':True,'points':[0,0],'ages':[0]},
+                      {**laser,'points':[0,0]*97,'ages':[0]*97},{**laser,'points':[0,1,2]},
+                      {**laser,'ages':[-1,0]},{**laser,'points':[float('nan'),0,1,1]}]:
+            with self.subTest(value=value):self.assertEqual(self.client.post(path+'/live',json={**frame,'laser':value},headers=self.admin).status_code,400)
 
     def test_live_frames_ignore_old_sequences_and_expire_after_disconnect(self):
         path=self.own_board()

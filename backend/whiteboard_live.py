@@ -11,7 +11,7 @@ MAX_CLIENTS = 12
 MAX_ROOMS = 128
 _rooms = {}
 _lock = threading.Lock()
-TOOLS = {"pen", "hand", "select", "eraser", "erase", "line", "arrow", "rect", "circle", "ellipse", "text"}
+TOOLS = {"pen", "hand", "select", "eraser", "erase", "line", "arrow", "rect", "circle", "ellipse", "text", "laser"}
 
 
 def checked_frame(data, board_id, teacher):
@@ -50,7 +50,15 @@ def checked_frame(data, board_id, teacher):
     cancelled = data.get("cancelled")
     if cancelled is not None:
         cancelled = checked_key(cancelled)
-    return client, {"sequence": sequence, "pointer": pointer, "draft": draft, "view": view, "cancelled": cancelled}
+    laser=data.get('laser')
+    if laser is not None:
+        if not isinstance(laser,dict):raise BoardError('Nieprawidłowy laser.')
+        points,ages=laser.get('points'),laser.get('ages')
+        if not isinstance(points,list) or not isinstance(ages,list) or not 2<=len(points)<=192 or len(points)%2 or len(ages)!=len(points)//2:
+            raise BoardError('Nieprawidłowy ślad lasera.')
+        if type(laser.get('sequence')) is not int or not 0<=laser['sequence']<=1_000_000_000:raise BoardError('Nieprawidłowy laser.')
+        laser={'id':checked_key(laser.get('id')),'sequence':laser['sequence'],'points':[number(value) for value in points],'ages':[number(age,0,1000) for age in ages]}
+    return client, {"sequence": sequence, "pointer": pointer, "draft": draft, "view": view, "cancelled": cancelled,'laser':laser}
 
 
 def exchange(board_id, user, data):
@@ -75,10 +83,20 @@ def exchange(board_id, user, data):
         if not previous and len(room) >= MAX_CLIENTS:
             raise BoardError("Zbyt wiele osób na jednej tablicy.", 429)
         if not previous or frame["sequence"] > previous["sequence"]:
+            changed_laser=not previous or frame['laser']!=previous.get('laser')
             room[client] = {**frame, "seen": now,
+                            'laser_at':now if changed_laser else previous.get('laser_at',now),
                             "updated": now if not previous or frame["sequence"]>previous["sequence"] else previous["updated"],
                             "user_id": user["id"], "name": user["display_name"], "role": user["role"]}
         else:
             previous["seen"] = now
-        return [{"client_id": key, **{field: value for field, value in copy.deepcopy(peer).items() if field != "seen"}}
-                for key, peer in room.items() if key != client]
+        frames=[]
+        for key,peer in room.items():
+            if key==client:continue
+            result={'client_id':key,**{field:value for field,value in copy.deepcopy(peer).items() if field not in {'seen','laser_at'}}}
+            if result.get('laser'):
+                age=round((now-peer['laser_at'])*1000)
+                if age>=1000:result['laser']=None
+                else:result['laser_age']=max(0,age)
+            frames.append(result)
+        return frames

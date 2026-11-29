@@ -20,6 +20,7 @@ class WhiteboardCodecTests(unittest.TestCase):
                      "points": [rng.randint(-10000000, 10000000) / 100 for _ in range(count * 2)]}
             if index % 2 and value["type"] == "pen":
                 value.update(pressure=True, pressures=[rng.randint(0, 100) / 100 for _ in range(count)])
+            if index % 4==1 and value['type']=='pen':value['penStyle']='soft'
             records[str(index)] = {"version": index + 1, "order": index + 1, "last_op": f"op-{index}", "object": value}
         before = copy.deepcopy(records)
         for version in [1, 2]:

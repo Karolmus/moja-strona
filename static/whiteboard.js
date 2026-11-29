@@ -5,7 +5,7 @@
     const Geometry = window.DSWhiteboardGeometry;
     const access=window.DSWhiteboardAccess;
     let Ink;
-    const inkReady = import('./whiteboard-ink.mjs?v=20261128-math').then(module=>{Ink=module;});
+    const inkReady = import('./whiteboard-ink.mjs?v=20261129-soft-pen').then(module=>{Ink=module;});
     const records = new Map(), nodes = new Map(), optimistic = new Map(), images = new Map();
     const renderedValues=new WeakMap(),deferredInk=new Set();
     let inkFlushTimer;
@@ -17,11 +17,13 @@
     const calculators = new Map(), calculatorDrafts = new Map();
     const sizedTypes = new Set(['image','formula','diagram','rect','ellipse','header']);
     const isMedia = value=>['image','formula','header'].includes(value?.type);
-    const toolKeys={z:'line',w:'pen',t:'text',v:'select',e:'eraser',d:'hand'};
+    const toolKeys={z:'line',w:'pen',t:'text',v:'select',e:'eraser',d:'hand',k:'laser'};
     const undo = [], redo = [], queue = [], pointers = new Map();
     const selectionIds=new Set();
     let selectionBox,marquee,selectionFrame=0;
     const clientId = crypto.randomUUID();
+    const backupWriter=window.DSWhiteboardBackup.writerId(),backupWrites=new WeakMap();
+    let backupReady=Promise.resolve(null),backupWarning=false,laser;
     const peerDrafts=new Map(),peerCursors=new Map();
     let live,peerFrames=[],lastPointer=null,lastPointerScreen=null,followTeacher=false,teacherView=null,teacherViewKey='';
     let stage, imageLayer, layer, inkLayer, transformer, boardId = "", cursor = 0, generation = 0;
@@ -49,7 +51,62 @@
     const id = () => crypto.randomUUID();
     const endpoint = () => `/api/boards/${encodeURIComponent(boardId)}`;
     const dirty = () => sending || queue.length > 0 || uploads > 0 || calculatorDrafts.size>0 || inlineDraft;
-    let connectionErrorShown=false;
+    let connectionErrorShown=false,copyingStudentLink=false;
+
+    function backupError(error){
+        console.warn('Whiteboard local backup unavailable',error);
+        if(!backupWarning){backupWarning=true;toast('Nie udało się zapisać kopii lokalnej. Zapis na serwerze pozostaje aktywny.');}
+    }
+
+    function openBackup(){
+        const previous=backupReady,roomGeneration=generation,key=boardId,userId=currentUser.id;
+        backupWarning=false;$("backupRecovery").hidden=true;
+        backupReady=(async()=>{
+            const old=await previous;await old?.close();if(!key)return null;
+            const session=await window.DSWhiteboardBackup.open({userId,boardId:key,writer:backupWriter});
+            if(roomGeneration!==generation){await session.close();return null;}
+            return session;
+        })().catch(error=>{if(roomGeneration===generation)backupError(error);return null;});
+    }
+
+    function backupAction(action){
+        const ready=backupReady,value=clone(action);
+        const work=ready.then(session=>session?.put(value)).catch(backupError);backupWrites.set(action,work);return work;
+    }
+
+    async function confirmBackup(action,updated){
+        try{const session=await backupReady;await session?.confirm(action.op_id,updated);}catch(error){backupError(error);}
+    }
+
+    async function backupPrompt(message='Znaleziono niezapisane zmiany.'){
+        const ready=backupReady,session=await ready;if(ready!==backupReady||stopped)return;
+        $("backupRecovery").hidden=!session?.recovered().length;$("backupMessage").textContent=message;
+    }
+
+    async function restoreBackup(){
+        if(dirty()){toast('Poczekaj na zapisanie zmian.');return;}
+        uploads++;$("restoreBackup").disabled=true;status();
+        try{
+            const ready=backupReady,session=await ready;if(!session||ready!==backupReady||stopped)return;
+            const actions=await session.take();
+            for(const action of actions){
+                action.mode='normal';action.history=null;queue.push(action);
+                if(action.batch)action.items.forEach(item=>optimistic.set(item.id,clone(item.after)));
+                else optimistic.set(action.id,clone(action.object));
+            }
+            batchRendering=true;
+            try{for(const key of optimistic.keys())renderObject(key);}
+            finally{batchRendering=false;sortNodes(imageLayer);sortNodes(layer);}
+            $("backupRecovery").hidden=true;status();drain();
+        }catch(error){backupError(error);}
+        finally{uploads--;$("restoreBackup").disabled=false;status();}
+    }
+
+    async function downloadBackup(){
+        const ready=backupReady,key=boardId,session=await ready;if(!session||ready!==backupReady)return;
+        const blob=new Blob([JSON.stringify({format:'delta-sigma-whiteboard-recovery',version:1,boardId:key,actions:session.recovered()})],{type:'application/json'});
+        const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=`kopia-tablicy-${key.slice(0,8)}.json`;link.click();setTimeout(()=>URL.revokeObjectURL(url),10000);
+    }
 
     function toast(message){
         $("boardToast").textContent = message;
@@ -66,7 +123,8 @@
         const disable=(key,value)=>{if($(key).disabled!==value)$(key).disabled=value;};
         disable('undoBoard',!undo.length);disable('redoBoard',!redo.length);
         disable('deleteObject',!selected||optimistic.has(selected));
-        disable('newBoard',needsStudent);disable('shareBoard',!isTeacher||!ownerId);
+        disable('newBoard',needsStudent);disable('shareBoard',!isTeacher||!ownerId||copyingStudentLink);
+        disable('copyStudentLink',!isTeacher||!ownerId||copyingStudentLink);disable('studentSelect',copyingStudentLink);
         for(const key of ['insertFormula','insertCalculator','showSheets','showLessons'])disable(key,!boardId||stopped);
         disable('exportPdf',!boardId||exporting||restoringGeneration===generation);
         disable('fitBoard',!boardId||restoringGeneration===generation);
@@ -120,6 +178,7 @@
         layer.batchDraw();
         imageLayer.batchDraw();
         renderPeerCursors();
+        laser?.updateView();
         positionLocalPointer();
         positionInlineEditors();
         if(isTeacher&&live){
@@ -159,9 +218,10 @@
             }
             const pen=frame.pointer.tool==='pen'||frame.pointer.tool==='erase',pointer=frame.pointer;
             cursor.dataset.role=frame.role;cursor.dataset.drawing=String(pointer.drawing);
+            cursor.dataset.pointerTool=pointer.tool;
             cursor.firstChild.src=`static/icons/board/${pointer.tool==='erase'?'eraser':pen?'pencil':'mouse-pointer-2'}.svg`;
             cursor.lastChild.textContent=frame.name;
-            cursor.style.transform=`translate(${stage.x()+pointer.x*stage.scaleX()-2}px,${stage.y()+pointer.y*stage.scaleY()-(pen?22:2)}px)`;
+            cursor.style.transform=`translate(${stage.x()+pointer.x*stage.scaleX()-(pointer.tool==='laser'?4:2)}px,${stage.y()+pointer.y*stage.scaleY()-(pen?22:pointer.tool==='laser'?4:2)}px)`;
         }
         for(const [key,cursor] of peerCursors)if(!present.has(key)){cursor.remove();peerCursors.delete(key);}
     }
@@ -169,6 +229,7 @@
     function renderLiveFrames(frames=peerFrames){
         peerFrames=frames;
         if(exporting)return;
+        laser?.receive(frames);
         const now=Date.now();let maskDirty=false;const changedLayers=new Set();
         for(const frame of frames){
             const draft=frame.draft;
@@ -233,13 +294,14 @@
         if(gesture?.type==='middle-pan'){$("localBoardCursor").hidden=true;return;}
         const {x,y,pointerType}=lastPointerScreen;
         const pointer={x:round((x-stage.x())/stage.scaleX()),y:round((y-stage.y())/stage.scaleY()),
-            tool:tool.startsWith('diagram:')?'diagram':tool,color,drawing:gesture?.type==='draw'};
+            tool:tool.startsWith('diagram:')?'diagram':tool,color,drawing:['draw','laser'].includes(gesture?.type)};
         lastPointer=pointer;live?.update({pointer});
         const local=$("localBoardCursor"),pen=tool==='pen'||tool==='erase';
+        local.dataset.pointerTool=tool;
         const icon=tool==='erase'?'eraser':'pencil';
         if(local.dataset.icon!==icon){local.dataset.icon=icon;local.firstChild.src=`static/icons/board/${icon}.svg`;}
-        local.hidden=!pen||pointerType==='touch';
-        local.style.transform=`translate(${x-2}px,${y-22}px)`;
+        local.hidden=(!pen&&tool!=='laser')||pointerType==='touch';
+        local.style.transform=tool==='laser'?`translate(${x-4}px,${y-4}px)`:`translate(${x-2}px,${y-22}px)`;
     }
 
     function publishDraft(drawing,value,complete=false){
@@ -404,7 +466,7 @@
         batchRendering=true;
         try{action.items.forEach(item=>renderObject(item.id));}
         finally{batchRendering=false;sortNodes(imageLayer);sortNodes(layer);}
-        queue.push(action);updateSelection();status();drain();
+        queue.push(action);backupAction(action);updateSelection();status();drain();
     }
 
     function commitTransform(items,mode='normal',history=null){
@@ -415,7 +477,7 @@
         batchRendering=true;
         try{fitted.forEach(item=>renderObject(item.id));}
         finally{batchRendering=false;sortNodes(imageLayer);sortNodes(layer);}
-        queue.push(action);updateSelection();status();drain();
+        queue.push(action);backupAction(action);updateSelection();status();drain();
     }
 
     function beginRotation(){
@@ -451,7 +513,7 @@
         deselect();
         document.querySelectorAll("[data-tool]").forEach(b => b.setAttribute("aria-pressed",String(b.dataset.tool===tool)));
         $("toggleGeometry").classList.toggle('is-active',['line','arrow','rect','circle','ellipse'].includes(tool)||tool.startsWith('diagram:'));
-        stage.container().style.cursor = ['pen','erase'].includes(tool) ? 'none'
+        stage.container().style.cursor = ['pen','erase','laser'].includes(tool) ? 'none'
             : tool === "hand" ? "grab" : tool === "select" ? "default" : "crosshair";
         nodes.forEach(node => node.draggable(false));
         const hitTesting=tool==='select'||tool==='eraser';
@@ -1128,7 +1190,8 @@
         optimistic.set(objectId,clone(after));
         renderObject(objectId);
         if(functionKey(after)!==functionKey(before))refreshFunctions();
-        queue.push({id:objectId,op_id:id(),object:clone(after),before:clone(before),expected_version:expected,mode,history});
+        const action={id:objectId,op_id:id(),object:clone(after),before:clone(before),expected_version:expected,mode,history};
+        queue.push(action);backupAction(action);
         status();
         drain();
     }
@@ -1136,13 +1199,15 @@
     function actionTouches(action,key){return action.batch?action.items.some(item=>item.id===key):action.id===key;}
 
     function settlePending(action,changes){
+        const updated=new Set();
         for(const change of changes){
             for(const item of gesture?.items||[]){if(item.id===change.id&&item.dependsOn===action.op_id){item.version=change.version;delete item.dependsOn;}}
             for(const next of queue)if(next.batch)for(const item of next.items){
-                if(item.id===change.id&&item.dependsOn===action.op_id){item.version=change.version;delete item.dependsOn;}
+                if(item.id===change.id&&item.dependsOn===action.op_id){item.version=change.version;delete item.dependsOn;updated.add(next);}
             }
             if(!queue.some(next=>actionTouches(next,change.id)))optimistic.delete(change.id);
         }
+        return [...updated];
     }
 
     function cancelPending(action){
@@ -1174,22 +1239,23 @@
         const action = queue[0];
         let retry = false;
         try {
+            await (backupWrites.get(action)||backupAction(action));if(stopped)return;
             if(action.batch){
                 const result=await request(`${endpoint()}/move`,{method:'POST',body:JSON.stringify({op_id:action.op_id,dx:action.dx,dy:action.dy,...(action.transform?{transform:true}:{}),
                     items:action.items.map(item=>({id:item.id,expected_version:item.version,...(action.transform?{x:item.after.x,y:item.after.y,rotation:item.after.rotation||0}:{})}))})});
-                queue.shift();settlePending(action,result.changes);applyChanges(result.changes);
+                queue.shift();const updated=settlePending(action,result.changes);applyChanges(result.changes);
                 const versions=new Map(result.changes.map(change=>[change.id,change.version]));
                 const entry={batch:true,transform:!!action.transform,dx:action.dx,dy:action.dy,items:action.items.map(item=>({...item,version:versions.get(item.id)}))};
                 if(action.mode==='normal'){undo.push(entry);if(undo.length>150)undo.shift();redo.length=0;}
                 else if(action.mode==='undo')redo.push({...action.history,items:action.history.items.map(item=>({...item,version:versions.get(item.id)}))});
                 else undo.push({...action.history,items:action.history.items.map(item=>({...item,version:versions.get(item.id)}))});
-                updateHistoryVersions(result.changes);updateSelection();online=true;return;
+                updateHistoryVersions(result.changes);updateSelection();online=true;await confirmBackup(action,updated);return;
             }
             const result = await request(`${endpoint()}/objects`, {method:"POST",body:JSON.stringify({
                 id:action.id,op_id:action.op_id,object:action.object,expected_version:action.expected_version
             })});
             queue.shift();
-            settlePending(action,[result.change]);
+            const updated=settlePending(action,[result.change]);
             if(!apply(result.change))renderObject(action.id);
             if(graphEditing?.id===action.id&&!graphEditing.version&&action.expected_version===0){
                 graphEditing.version=result.change.version;graphEditing.before=clone(result.change.object);
@@ -1204,11 +1270,15 @@
             updateHistoryVersions([result.change]);
             if(placementSelection&&nodes.has(placementSelection)&&!selected)select(placementSelection);
             online = true;
+            await confirmBackup(action,updated);
         } catch(error){
             if(stopped) return;
             if(error.status && error.status < 500 && error.status !== 429){
                 queue.shift();
+                const pending=queue.slice();
                 const affected=cancelPending(action);
+                const rejected=[action,...pending.filter(next=>!queue.includes(next))];
+                try{const session=await backupReady;await session?.reject(rejected);await backupPrompt('Części zmian nie zapisano. Kopia jest zachowana.');}catch(backupFailure){backupError(backupFailure);}
                 if(action.batch){
                     affected.forEach(key=>renderObject(key));
                     cursor=0;poll();toast(error.message);return;
@@ -1322,6 +1392,7 @@
             openText(point);
             return;
         }
+        if(tool==='laser'){gesture={type:'laser',pointerId:event.evt.pointerId};laser.start(point);positionLocalPointer();return;}
         gesture = {type:"draw",draftId:id(),start:point,points:[0,0,0,0],samples:[[0,0,event.evt.pressure||.5]],
             rect:stage.container().getBoundingClientRect(),pointerId:event.evt.pointerId,pointerType:event.evt.pointerType,
             pressure:event.evt.pointerType==='pen',tool,color,stroke:tool==='erase'?Math.max(8,stroke*4):stroke,lineStyle};
@@ -1408,9 +1479,11 @@
         else if(gesture.type === "draw") updateDraft(worldPoint(),event.evt);
         else if(gesture.type==='marquee'){marquee.setAttrs(M.selectionRect(gesture.start,worldPoint()));inkLayer.batchDraw();}
         else if(gesture.type==='selection-move')moveSelection(worldPoint());
+        else if(gesture.type==='laser'&&event.evt.pointerId===gesture.pointerId)laser.move(worldPoint());
     }
 
     function finishDrawing(save = true,endEvent=null){
+        if(gesture?.type==='laser'){laser.finish();gesture=null;}
         if(gesture?.type==='rotate'){gesture.cancelled=!save;transformer.stopTransform();return;}
         if(gesture?.type==='marquee'){
             const rect=M.selectionRect(gesture.start,worldPoint());gesture=null;marquee.hide();inkLayer.batchDraw();
@@ -1454,6 +1527,7 @@
         Konva.pixelRatio = M.displayPixelRatio(window.devicePixelRatio,$("workspace").clientWidth,$("workspace").clientHeight);
         Konva.capturePointerEventsEnabled = true;
         stage = new Konva.Stage({container:"boardCanvas",width:$("workspace").clientWidth,height:$("workspace").clientHeight,x:60,y:130});
+        laser=window.DSWhiteboardLaser.create({element:$("boardLaser"),view:()=>({x:stage.x(),y:stage.y(),scale:stage.scaleX()}),onChange:value=>live?.update({laser:value})});
         // Originals stay below annotations and are not repainted on each pen movement.
         imageLayer = new Konva.Layer();
         layer = new Konva.Layer();
@@ -1571,6 +1645,7 @@
         clearTimeout(pollTimer);
         finishDrawing(false);
         boardId = next;
+        laser?.clear();openBackup();
         materialPoint=null;placingMaterial=false;$("insertionMarker").hidden=true;materialPanel?.reset();
         peerFrames=[];teacherView=null;teacherViewKey='';followTeacher=!isTeacher;lastPointer=null;lastPointerScreen=null;
         peerDrafts.forEach(draft=>draft.node.destroy());peerDrafts.clear();
@@ -1598,6 +1673,7 @@
         if(boardId)url.searchParams.set("board",boardId);else url.searchParams.delete('board');
         history.replaceState(null,"",url);
         await poll();
+        await backupPrompt();
         if(next&&!isTeacher&&!studentLogoShown&&!stopped){
             studentLogoShown=true;const logo=$("boardHologram");logo.hidden=false;
             logo.addEventListener('animationend',()=>{logo.hidden=true;},{once:true});
@@ -2115,16 +2191,19 @@
         $("shareBoard").addEventListener('click',()=>{
             $("studentLinkMenu").hidden=!$("studentLinkMenu").hidden;
             $("shareBoard").setAttribute('aria-expanded',String(!$("studentLinkMenu").hidden));
+            if(!$("studentLinkMenu").hidden)$("resetStudentLink").focus();
         });
         async function copyStudentLink(rotate){
-            if(!isTeacher||!ownerId)return;
+            if(!isTeacher||!ownerId||copyingStudentLink)return;
             if(rotate&&!confirm('Poprzedni link ucznia przestanie działać. Wygenerować nowy link?'))return;
             const owner=ownerId;$("studentLinkMenu").hidden=true;$("shareBoard").setAttribute('aria-expanded','false');
+            copyingStudentLink=true;status();
             try{
                 const result=await request(`/api/boards/students/${owner}/access-link`,{method:'POST',body:JSON.stringify({rotate})});
                 const url=new URL('tablica.html',location.href);url.hash=new URLSearchParams({access:result.token}).toString();
                 await navigator.clipboard.writeText(url.href);toast('Link ucznia skopiowany.');
             }catch(error){toast(error.message);}
+            finally{copyingStudentLink=false;status();}
         }
         $("copyStudentLink").addEventListener('click',()=>copyStudentLink(false));
         $("resetStudentLink").addEventListener('click',()=>copyStudentLink(true));
@@ -2156,6 +2235,9 @@
         });
         $("imageFile").addEventListener("change",event=>{insertImage(event.target.files[0]).catch(()=>{});event.target.value="";});
         $("exportPdf").addEventListener('click',exportPdf);
+        $("restoreBackup").addEventListener('click',restoreBackup);
+        $("downloadBackup").addEventListener('click',()=>downloadBackup().catch(backupError));
+        $("discardBackup").addEventListener('click',async()=>{try{const session=await backupReady;await session?.discard();await backupPrompt();}catch(error){backupError(error);}});
         document.addEventListener("paste",event=>{
             if($("boardApp").hidden || document.querySelector("dialog[open]") || /INPUT|TEXTAREA/.test(event.target.tagName)) return;
             const file=[...(event.clipboardData?.items||[])].find(item=>item.kind==="file" && item.type.startsWith("image/"));
@@ -2164,6 +2246,7 @@
         $("boardCanvas").addEventListener("dragover",event=>event.preventDefault());
         $("boardCanvas").addEventListener("drop",event=>{event.preventDefault();insertImage(event.dataTransfer.files[0]).catch(()=>{});});
         document.addEventListener("keydown",event=>{
+            if(event.key==='Escape'&&!$("studentLinkMenu").hidden){event.preventDefault();$("studentLinkMenu").hidden=true;$("shareBoard").setAttribute('aria-expanded','false');$("shareBoard").focus();return;}
             if(stopped ||!$("boardLibrary").hidden|| document.querySelector("dialog[open]") || event.target.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(event.target.tagName)||event.target.closest('.shared-calculator,.inline-editor')) return;
             if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==='a'){event.preventDefault();selectAll();return;}
             if(event.code==="Space"){event.preventDefault();spaceHeld=true;}
@@ -2210,6 +2293,7 @@
             const accountLabel=access.active?'Strona główna':isTeacher?'Mój panel':'Konto';
             $("backToAccount").setAttribute('aria-label',accountLabel);$("backToAccount").dataset.tooltip=accountLabel;
             $("shareBoard").hidden=!isTeacher;
+            $("copyStudentLink").hidden=!isTeacher;
             $("boardLibraryButton").hidden=isTeacher;$("currentBoardTitle").hidden=isTeacher;
             $("boardSelect").hidden=!isTeacher;$("newBoard").hidden=!isTeacher;
             if(isTeacher){

@@ -8,7 +8,7 @@ export function sampleStroke(samples, limit = 900){
 export function inkObject(samples, start, color, stroke, pressure = false){
     const reduced = sampleStroke(samples);
     if(reduced.length === 1) reduced.push(reduced[0].slice());
-    const result = {type:'pen',x:start.x,y:start.y,color,stroke,smooth:true,
+    const result = {type:'pen',x:start.x,y:start.y,color,stroke,smooth:true,penStyle:'soft',
         points:reduced.flatMap(p=>p.slice(0,2).map(n=>Math.round(n*100)/100))};
     if(pressure){
         result.pressure = true;
@@ -20,8 +20,14 @@ export function inkObject(samples, start, color, stroke, pressure = false){
 export function inkPath(value, finished = true){
     const samples = [];
     for(let i=0;i<value.points.length;i+=2) samples.push([value.points[i],value.points[i+1],value.pressures?.[i/2]??.5]);
+    // Keep pressure on the intermediate points that the library adds to very short strokes.
+    if(value.pressure&&samples.length===2){
+        const [a,b]=samples;
+        samples.splice(1,0,...[.25,.5,.75].map(t=>a.map((value,axis)=>value+(b[axis]-value)*t)));
+    }
+    const style=value.penStyle==='soft'?{thinning:.45,start:{taper:5},end:{taper:9}}:{thinning:value.pressure ? .5 : .2};
     const outline = getStroke(samples,{size:value.stroke,streamline:.22,smoothing:.65,
-        thinning:value.pressure ? .5 : .2,simulatePressure:!value.pressure,last:finished});
+        ...style,simulatePressure:!value.pressure,last:finished});
     if(outline.length < 3) return '';
     const n = v=>Math.round(v*100)/100;
     const last=outline.at(-1),first=outline[0];

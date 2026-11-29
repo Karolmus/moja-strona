@@ -22,10 +22,12 @@ async function main(){
         const solids=await t.locator('.geometry-group').nth(1).locator('[data-tool]').evaluateAll(b=>b.map(e=>e.dataset.tool));assert.ok(solids.indexOf('diagram:plane')<solids.indexOf('diagram:cylinder'));
         assert.notEqual(await t.locator('[data-tool="diagram:cube"] svg').evaluate(n=>n.outerHTML),await t.locator('[data-tool="diagram:cuboid"] svg').evaluate(n=>n.outerHTML));
         assert.equal(await t.getByText('Eksperyment',{exact:true}).count(),0);await t.waitForFunction(()=>document.querySelector('#backToAccount img').naturalWidth>0);
-        const copy=async()=>{const response=t.waitForResponse(r=>new URL(r.url()).pathname===`/api/boards/students/${pupil.id}/access-link`&&r.request().method()==='POST');await t.locator('#shareBoard').click();await t.locator('#copyStudentLink').click();const value=(await (await response).json()).token;await t.waitForFunction(async value=>new URLSearchParams(new URL(await navigator.clipboard.readText()).hash.slice(1)).get('access')===value,value);return t.evaluate(()=>navigator.clipboard.readText());};
+        assert.equal(await t.locator('#studentLinkMenu').isVisible(),false);assert.equal(await t.locator('#copyStudentLink').innerText(),'Kopiuj link ucznia');
+        const copy=async()=>{const response=t.waitForResponse(r=>new URL(r.url()).pathname===`/api/boards/students/${pupil.id}/access-link`&&r.request().method()==='POST');await t.locator('#copyStudentLink').click();const value=(await (await response).json()).token;await t.waitForFunction(()=>!document.querySelector('#copyStudentLink').disabled);const text=await t.evaluate(()=>navigator.clipboard.readText());assert.equal(new URLSearchParams(new URL(text).hash.slice(1)).get('access'),value);return text;};
         const url=await copy();assert.ok((await copy())===url,'A second copy must return the same link.');const token=new URLSearchParams(new URL(url).hash.slice(1)).get('access');assert.equal(token.length,43);assert.equal(new URL(url).search,'');
         const guest=await open(null,true);guest.on('request',r=>requests.push({path:new URL(r.url()).pathname,auth:!!r.headers().authorization,scoped:!!r.headers()['x-board-access'],leak:r.url().includes(token)}));
         await guest.goto(url);await guest.locator('#boardLibraryStatus').filter({hasText:'Nie masz jeszcze tablic'}).waitFor();
+        assert.equal(await guest.locator('#copyStudentLink').isVisible(),false);
         assert.equal(await guest.locator('#boardLibraryList a').count(),0);
         await t.locator('#newBoard').click();await t.waitForFunction(()=>!!new URL(location.href).searchParams.get('board'));await idle(t);
         board=(await api(teacher,'/api/boards/'+new URL(t.url()).searchParams.get('board')+'/info')).board;assert.equal(board.owner_id,pupil.id);
@@ -43,14 +45,28 @@ async function main(){
         await guest.waitForFunction(()=>document.querySelectorAll('#boardLibraryList a').length===2);
         await guest.screenshot({path:path.join(out,'whiteboard-student-permanent-link-20261129.png')});
         const account=await open(student,true);await account.goto(base+'/tablica.html');await account.waitForFunction(()=>document.querySelectorAll('#boardLibraryList a').length===2);
+        assert.equal(await account.locator('#copyStudentLink').isVisible(),false);
         await t.locator('#toggleGeometry').click();assert.equal(await t.locator('#geometryToolbar').isVisible(),false);await t.locator('[data-tool="pen"]').click();assert.equal(await t.locator('#geometryToolbar').isVisible(),false);
         await t.locator('#toggleGeometry').click();await t.reload();await idle(t);assert.equal(await t.locator('#geometryToolbar').isVisible(),true);
-        t.on('dialog',d=>d.accept());await t.locator('#shareBoard').click();await t.locator('#resetStudentLink').click();await t.locator('#boardToast').filter({hasText:'Link ucznia skopiowany.'}).waitFor();
+        await t.locator('#shareBoard').click();await t.locator('#resetStudentLink').waitFor();await t.keyboard.press('Escape');assert.equal(await t.locator('#studentLinkMenu').isVisible(),false);assert.equal(await t.locator('#shareBoard').evaluate(n=>n===document.activeElement),true);
+        t.on('dialog',d=>d.accept());await t.locator('#shareBoard').click();await t.locator('#resetStudentLink').click();await t.locator('#boardToast').filter({hasText:'Link ucznia skopiowany.'}).waitFor();await t.waitForFunction(()=>!document.querySelector('#copyStudentLink').disabled);
         await t.waitForFunction(async old=>(await navigator.clipboard.readText())!==old,url);
         const replacement=await t.evaluate(()=>navigator.clipboard.readText());assert.notEqual(replacement,url);await guest.locator('#accessGate').filter({hasText:'nieprawidłowy lub został wyłączony'}).waitFor();
         const fresh=await open(null,true);await fresh.goto(replacement);await fresh.waitForFunction(()=>document.querySelectorAll('#boardLibraryList a').length===2);
         assert.equal(await fresh.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+        for(const width of [320,390,650,651,768,900,1000,1280,1440,1920]){
+            await t.setViewportSize({width,height:900});await t.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+            const layout=await t.evaluate(()=>{
+                const header=document.querySelector('.board-header').getBoundingClientRect(),keys=['backToAccount','studentSelect','copyStudentLink','boardSelect','newBoard','shareBoard','exportPdf','participants'];
+                const boxes=keys.map(id=>{const r=document.getElementById(id).getBoundingClientRect();return{id,x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height};});
+                const overlaps=[];for(let i=0;i<boxes.length;i++)for(let j=i+1;j<boxes.length;j++){const a=boxes[i],b=boxes[j];if(Math.min(a.right,b.right)-Math.max(a.x,b.x)>1&&Math.min(a.bottom,b.bottom)-Math.max(a.y,b.y)>1)overlaps.push([a.id,b.id]);}
+                return{overflow:document.documentElement.scrollWidth>innerWidth,outside:boxes.filter(b=>b.x<0||b.right>innerWidth+1||b.y<header.y||b.bottom>header.bottom+1),overlaps,textFits:document.querySelector('#copyStudentLink span').scrollWidth<=document.querySelector('#copyStudentLink span').clientWidth};
+            });
+            assert.equal(layout.overflow,false,JSON.stringify({width,layout}));assert.deepEqual(layout.outside,[],JSON.stringify({width,layout}));assert.deepEqual(layout.overlaps,[],JSON.stringify({width,layout}));assert.equal(layout.textFits,true);
+            if(width===1440)await t.screenshot({path:path.join(out,'whiteboard-direct-student-link-desktop-20261129.png')});
+        }
         await t.setViewportSize({width:390,height:844});await t.waitForFunction(()=>Konva.stages[0].width()===390);await t.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+        const mobileCopy=t.waitForResponse(r=>new URL(r.url()).pathname===`/api/boards/students/${pupil.id}/access-link`);await t.locator('#copyStudentLink').click();await mobileCopy;await t.waitForFunction(()=>!document.querySelector('#copyStudentLink').disabled);assert.equal(await t.evaluate(()=>navigator.clipboard.readText()),replacement);
         await t.screenshot({path:path.join(out,'whiteboard-teacher-logo-figures-mobile-20261129.png')});
         assert.ok(requests.some(r=>r.scoped));assert.ok(requests.every(r=>!r.auth&&!r.leak&&(!r.scoped||r.path.startsWith('/api/boards'))));assert.deepEqual(errors,[]);
         console.log(JSON.stringify({permanentLink:true,noLogin:true,accountHasSameBoards:true,isolatedStudent:true,realtimeWriting:true,newBoardsAppear:true,rotatedLinkRevoked:true,pinnedGeometry:true,distinctCuboid:true,logo:true,mobile:true,errors},null,2));

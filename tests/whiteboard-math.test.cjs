@@ -6,6 +6,23 @@ const geometry=require('../static/whiteboard-geometry.js');
 const model=require('../static/whiteboard-model.js');
 const ink=import('../static/whiteboard-ink.mjs');
 
+test('new strokes use the third pen preset and legacy strokes keep the previous rendering',async()=>{
+    const {inkObject,inkPath}=await ink,{getStroke}=await import('../static/lib/perfect-freehand/index.mjs');
+    const samples=Array.from({length:45},(_,i)=>[i*3,Math.sin(i/6)*20,.2+i/70]);
+    const path=outline=>{const n=v=>Math.round(v*100)/100,last=outline.at(-1),first=outline[0],parts=['M',n((last[0]+first[0])/2),n((last[1]+first[1])/2),'Q'];outline.forEach((point,i)=>{const next=outline[(i+1)%outline.length];parts.push(n(point[0]),n(point[1]),n((point[0]+next[0])/2),n((point[1]+next[1])/2));});return parts.join(' ')+' Z';};
+    for(const pressure of [false,true]){
+        const value=inkObject(samples,{x:0,y:0},'#202631',4,pressure);assert.equal(value.penStyle,'soft');
+        const points=value.points.reduce((out,_v,i)=>{if(i%2===0)out.push([value.points[i],value.points[i+1],value.pressures?.[i/2]??.5]);return out;},[]);
+        for(const finished of [false,true]){
+            const base={size:4,streamline:.22,smoothing:.65,simulatePressure:!pressure,last:finished};
+            assert.equal(inkPath(value,finished),path(getStroke(points,{...base,thinning:.45,start:{taper:5},end:{taper:9}})));
+            const legacy={...value};delete legacy.penStyle;
+            assert.equal(inkPath(legacy,finished),path(getStroke(points,{...base,thinning:pressure?.5:.2})));
+            assert.notEqual(inkPath(value,finished),inkPath(legacy,finished));
+        }
+    }
+});
+
 test('smooth strokes produce closed curves for taps, curves and pressure samples',async()=>{
     const {inkObject,inkPath}=await ink;
     const shapes=[[[0,0,.5]],[[0,0,.2],[10,10,.4],[20,0,.8],[30,10,.4]],

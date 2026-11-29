@@ -11,6 +11,16 @@ test('ordinary accounts have no scoped access and invalid links do not make requ
     assert.equal(client('').api.active,false);
     const {api,calls}=client('#access=bad');await assert.rejects(api.request('/api/boards'));assert.equal(calls.length,0);
 });
+test('copying a student link is a direct labeled header action next to the student, with rotation separate',()=>{
+    const html=fs.readFileSync('tablica.html','utf8'),js=fs.readFileSync('static/whiteboard.js','utf8');
+    assert.match(html,/<select id="studentSelect"[\s\S]*?<\/select>\s*<button id="copyStudentLink"[^>]*class="student-link-copy"[^>]*>[\s\S]*?<span>Kopiuj link ucznia<\/span>/);
+    const menu=html.match(/<div id="studentLinkMenu"[^>]*>(.*?)<\/div>/s)[1];
+    assert.doesNotMatch(menu,/id="copyStudentLink"/);assert.match(menu,/id="resetStudentLink"/);
+    assert.match(js,/\$\("copyStudentLink"\)\.addEventListener\('click',\(\)=>copyStudentLink\(false\)\)/);
+    assert.match(js,/\$\("copyStudentLink"\)\.hidden=!isTeacher/);
+    assert.match(js,/disable\('copyStudentLink',!isTeacher\|\|!ownerId\|\|copyingStudentLink\)/);
+    assert.match(js,/if\(rotate&&!confirm\(/);
+});
 test('teacher geometry is persistent and board branding has no experiment label',()=>{
     const html=fs.readFileSync('tablica.html','utf8'),js=fs.readFileSync('static/whiteboard.js','utf8'),geometry=require('../static/whiteboard-geometry.js');
     assert.doesNotMatch(html,/Eksperyment/);assert.match(html,/img\/logo3\.png/);

@@ -16,7 +16,7 @@
     function connect({request,clientId,onFrames,onRevision,isHidden=()=>document.hidden,
         clock={setTimeout:(fn,delay)=>setTimeout(fn,delay),clearTimeout:id=>clearTimeout(id),now:()=>Date.now()}}){
         let board='',sequence=0,generation=0,timer,busy=false,peers=0,lastTick=0;
-        let state={pointer:null,draft:null,view:null,cancelled:null};
+        let state={pointer:null,draft:null,view:null,cancelled:null,laser:null};
         async function tick(){
             clock.clearTimeout(timer);
             if(!board||busy||isHidden())return;
@@ -33,7 +33,7 @@
             }
         }
         return {
-            open(next){generation++;board=next;peers=0;sequence++;state={pointer:null,draft:null,view:null,cancelled:null};clock.clearTimeout(timer);if(!busy)tick();},
+            open(next){generation++;board=next;peers=0;sequence++;state={pointer:null,draft:null,view:null,cancelled:null,laser:null};clock.clearTimeout(timer);if(!busy)tick();},
             update(patch){Object.assign(state,patch);sequence++;if(board&&!busy){clock.clearTimeout(timer);timer=clock.setTimeout(tick,Math.max(0,180-(clock.now()-lastTick)));}},
             resume(){if(!busy)tick();},
             close(){generation++;board='';clock.clearTimeout(timer);},
