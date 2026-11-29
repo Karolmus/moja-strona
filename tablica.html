@@ -8,7 +8,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' http://127.0.0.1:5000 http://localhost:5000 https://deltasigma-calculators.onrender.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'">
 <title>Tablica | Delta Sigma</title>
 <link rel="icon" href="img/logo3.png">
-<link rel="stylesheet" href="static/whiteboard.css?v=20261129-student-link-button">
+<link rel="stylesheet" href="static/whiteboard.css?v=20261129-student-library">
 <script src="static/security.js?v=20260914-remember" defer></script>
 <script src="static/auth.js?v=20261128-role-navigation" defer></script>
 <script src="static/whiteboard-access.js?v=20261129-student-links" defer></script>
@@ -24,7 +24,7 @@
 <script src="static/whiteboard-math.js?v=20261128-math" defer></script>
 <script src="static/whiteboard-materials.js?v=20261128-selection" defer></script>
 <script src="static/whiteboard-pdf.js?v=20261128-async" defer></script>
-<script src="static/whiteboard.js?v=20261129-student-link-button" defer></script>
+<script src="static/whiteboard.js?v=20261129-pen-width-3" defer></script>
 </head>
 <body>
 <div id="accessGate" class="access-gate" role="status">Sprawdzanie dostępu...</div>
@@ -36,7 +36,7 @@
         <select id="studentSelect" aria-label="Uczeń" hidden><option value="">Wybierz ucznia</option></select>
         <button id="copyStudentLink" type="button" class="student-link-copy" hidden><img src="static/icons/board/copy.svg" alt=""><span>Kopiuj link ucznia</span></button>
         <select id="boardSelect" aria-label="Tablica"><option value="">Wybierz tablicę</option></select>
-        <button class="icon-button" id="newBoard" aria-label="Dodaj tablicę z dzisiejszą datą" data-tooltip="Dodaj tablicę z dzisiejszą datą"><img src="static/icons/board/plus.svg" alt=""></button>
+        <button class="icon-button" id="newBoard" aria-label="Dodaj zajęcia" data-tooltip="Dodaj zajęcia"><img src="static/icons/board/plus.svg" alt=""></button>
         <div class="header-spacer"></div>
         <div id="participants" class="participants" aria-label="Uczestnicy"><span class="presence"><img src="static/icons/board/users.svg" alt=""><span id="participantCount">0</span></span></div>
         <button class="icon-button" id="shareBoard" aria-label="Opcje linku ucznia" data-tooltip="Opcje linku ucznia" aria-expanded="false" aria-controls="studentLinkMenu"><img src="static/icons/board/chevron-down.svg" alt=""></button>
@@ -44,8 +44,9 @@
         <div id="studentLinkMenu" class="student-link-menu" hidden><button id="resetStudentLink" type="button">Wygeneruj nowy link</button></div>
     </header>
     <section id="boardLibrary" class="board-library" aria-label="Moje tablice" hidden>
-        <h1>Moje tablice</h1>
+        <h1 id="boardLibraryStudentName"></h1>
         <p id="boardLibraryStatus" role="status">Wczytywanie...</p>
+        <div id="boardLibraryColumns" class="board-library-columns" aria-hidden="true" hidden><span>Tytuł zajęć</span><span>Data utworzenia</span></div>
         <div id="boardLibraryList" class="board-library-list"></div>
     </section>
     <div class="board-workspace" id="workspace">
@@ -73,7 +74,7 @@
             <button class="icon-button" id="moreToolsToggle" aria-label="Więcej narzędzi" aria-expanded="false" aria-controls="moreTools"><img src="static/icons/board/chevron-down.svg" alt=""></button>
             <div id="moreTools">
             <div class="tool-group widths" aria-label="Grubość pisaka">
-                <label class="stroke-slider"><input id="strokeWidth" type="range" min="0" max="6" step="1" value="1" list="strokeTicks" aria-label="Grubość pisaka" aria-valuetext="2"><output id="strokeValue" for="strokeWidth">2</output></label>
+                <label class="stroke-slider"><input id="strokeWidth" type="range" min="0" max="6" step="1" value="2" list="strokeTicks" aria-label="Grubość pisaka" aria-valuetext="3"><output id="strokeValue" for="strokeWidth">3</output></label>
                 <datalist id="strokeTicks"><option value="0"></option><option value="1"></option><option value="2"></option><option value="3"></option><option value="4"></option><option value="5"></option><option value="6"></option></datalist>
             </div>
             <div class="tool-group" id="drawingTools">
@@ -186,10 +187,10 @@
 <input id="imageFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
 <dialog id="newBoardDialog">
     <form id="newBoardForm">
-        <h2>Nowa tablica</h2>
-        <label for="boardTitle">Nazwa</label>
+        <h2 id="boardTitleDialogHeading">Nowe zajęcia</h2>
+        <label for="boardTitle">Tytuł zajęć</label>
         <input id="boardTitle" maxlength="100" value="" required autocomplete="off">
-        <div class="dialog-actions"><button type="button" class="secondary" data-close="newBoardDialog">Anuluj</button><button type="submit">Utwórz</button></div>
+        <div class="dialog-actions"><button type="button" class="secondary" data-close="newBoardDialog">Anuluj</button><button id="saveBoardTitle" type="submit">Utwórz</button></div>
     </form>
 </dialog>
 <dialog id="sheetDialog" class="sheet-dialog">

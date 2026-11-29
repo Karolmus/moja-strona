@@ -181,9 +181,14 @@ def list_boards(owner_id=None):
     ).fetchall()]
 
 
-def create_board(title, owner_id=None):
+def checked_title(title):
     if not isinstance(title, str) or not title.strip() or len(title.strip()) > 100:
-        raise BoardError("Podaj nazwę tablicy (do 100 znaków).")
+        raise BoardError("Podaj tytuł zajęć (do 100 znaków).")
+    return title.strip()
+
+
+def create_board(title, owner_id=None):
+    title=checked_title(title)
     if owner_id is None:raise BoardError('Najpierw wybierz lub dodaj ucznia.')
     checked_owner(owner_id)
     where, args = ("owner_id=?", (owner_id,)) if owner_id is not None else ("owner_id IS NULL", ())
@@ -191,9 +196,17 @@ def create_board(title, owner_id=None):
         raise BoardError("Osiągnięto limit 100 tablic w tym zbiorze.", 409)
     board_id, stamp = secrets.token_hex(16), now_iso()
     execute("INSERT INTO wb_boards (id,title,created_at,updated_at,owner_id,storage_format) VALUES (?,?,?,?,?,1)",
-            (board_id, title.strip(), stamp, stamp, owner_id))
+            (board_id, title, stamp, stamp, owner_id))
     get_db().commit()
     return board_by_id(board_id)
+
+
+def rename_board(board_id,title):
+    title=checked_title(title)
+    row=execute('UPDATE wb_boards SET title=?,updated_at=? WHERE id=? RETURNING *',(title,now_iso(),board_id)).fetchone()
+    if row is None:raise BoardError('Nie znaleziono tablicy.',404)
+    get_db().commit()
+    return dict(row)
 
 
 def number(value, low=-100000, high=100000):

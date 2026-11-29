@@ -16,6 +16,15 @@ test('the compact line controls offer solid and dashed only and a snapping strok
     assert.doesNotMatch(html,/data-width=/);
     assert.match(js,/stroke=\[1,2,3,4,6,8,12\]/);
 });
+test('the default pen width and its slider both start at three',()=>{
+    const slider=html.match(/<input id="strokeWidth"[^>]+>/)[0];
+    const widths=js.match(/stroke=\[([\d,]+)\]/)[1].split(',').map(Number);
+    const index=Number(slider.match(/\bvalue="(\d+)"/)[1]);
+    assert.equal(widths[index],3);
+    assert.match(slider,/aria-valuetext="3"/);
+    assert.match(html,/<output id="strokeValue"[^>]*>3<\/output>/);
+    assert.match(js,/let tool = "pen", color = "#202631", stroke = 3,/);
+});
 test('all normal viewport changes respect the top boundary and mouse-wheel dragging preserves the active tool',()=>{
     assert.match(js,/if\(!exporting\)stage\.y\(Math\.min\(stage\.y\(\),workspaceTop\(\)-boardTop\*stage\.scaleY\(\)\)\)/);
     assert.match(js,/event\.button!==1\|\|!boardId/);

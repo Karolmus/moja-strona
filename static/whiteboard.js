@@ -27,7 +27,7 @@
     const peerDrafts=new Map(),peerCursors=new Map();
     let live,peerFrames=[],lastPointer=null,lastPointerScreen=null,followTeacher=false,teacherView=null,teacherViewKey='';
     let stage, imageLayer, layer, inkLayer, transformer, boardId = "", cursor = 0, generation = 0;
-    let tool = "pen", color = "#202631", stroke = 2, selected = null, lineStyle='solid';
+    let tool = "pen", color = "#202631", stroke = 3, selected = null, lineStyle='solid';
     let gesture = null, draft = null, pinch = null, ignoreTouch = false, spaceHeld = false;
     let sending = false, polling = false, stopped = false, online = true, uploads = 0;
     let pollTimer, retryTimer, toastTimer, lastHeartbeat = 0, emptyPolls = 0;
@@ -35,6 +35,8 @@
     let draftFrame=0, pointerFrame=0, mathTimer, mathSequence=0, mathPreviewUrl=null, editingFormula=null, mathAt=null;
     let currentUser, isTeacher=false, ownerId=null, students=[], rooms=[], exporting=false, arithmeticLoading;
     let graphEditing=null;
+    let editingBoardTitle=null;
+    const boardDate=new Intl.DateTimeFormat('pl-PL',{day:'numeric',month:'long',year:'numeric',timeZone:'Europe/Warsaw'});
     let fitReturn=null,libraryTimer,libraryPolling=false,libraryEpoch=0,librarySignature='';
     let boardTop=0,topInitialized=false;
     let restoringGeneration=-1;
@@ -1613,6 +1615,9 @@
                 updateView();
             }
             cursor = result.board.revision;
+            const room=rooms.find(room=>room.id===boardId);if(room)room.title=result.board.title;
+            if($("currentBoardTitle").textContent!==result.board.title)$("currentBoardTitle").textContent=result.board.title;
+            const option=[...$("boardSelect").options].find(option=>option.value===boardId);if(option&&option.text!==result.board.title)option.text=result.board.title;
             emptyPolls = result.changes.length ? 0 : emptyPolls+1;
             renderParticipants(result.members||[]);
             online = true;
@@ -1688,13 +1693,17 @@
         $("boardSelect").replaceChildren();
         if(!result.boards.length) $("boardSelect").add(new Option("Wybierz tablicę",""));
         result.boards.forEach(board=>$("boardSelect").add(new Option(board.title,board.id)));
-        if(isTeacher)$("boardSelect").add(new Option('Dodaj tablicę z dzisiejszą datą','__today__'));
+        if(isTeacher){
+            if(rooms.length)$("boardSelect").add(new Option('Zmień temat zajęć','__rename__'));
+            $("boardSelect").add(new Option('Dodaj zajęcia','__today__'));
+        }
         return result.boards;
     }
 
     function renderLibrary(boards){
         const signature=JSON.stringify(boards.map(({id,title,created_at})=>[id,title,created_at]));
         $("boardLibraryStatus").textContent=boards.length?'':'Nie masz jeszcze tablic. Nowa tablica pojawi się tutaj automatycznie.';
+        $("boardLibraryColumns").hidden=!boards.length;
         if(signature===librarySignature)return;
         librarySignature=signature;
         const old=new Map([...$("boardLibraryList").children].map(row=>[row.dataset.board,row]));
@@ -1703,7 +1712,7 @@
             row.href=`tablica.html?board=${encodeURIComponent(board.id)}${access.fragment}`;
             const title=document.createElement('strong');title.textContent=board.title;
             const date=document.createElement('time');date.dateTime=board.created_at;
-            date.textContent=new Date(board.created_at).toLocaleDateString('pl-PL',{day:'numeric',month:'long',year:'numeric'});
+            date.textContent=boardDate.format(new Date(board.created_at));date.setAttribute('aria-label','Data utworzenia: '+date.textContent);
             const arrow=document.createElement('img');arrow.src='static/icons/board/chevron-left.svg';arrow.alt='';
             row.replaceChildren(title,date,arrow);return row;
         });
@@ -1733,20 +1742,14 @@
         if(!stopped&&!$("boardLibrary").hidden)libraryTimer=setInterval(refreshLibrary,1000);
     }
 
-    function newBoardDialog(){
-        $("boardTitle").value = `Tablica ${new Date().toLocaleDateString("pl-PL")}`;
+    function newBoardDialog(editing=false){
+        if(!isTeacher||!ownerId||dirty()||editing&&!boardId)return;
+        editingBoardTitle=editing?boardId:null;
+        $("boardTitle").value=editing?rooms.find(room=>room.id===boardId)?.title||'':'';
+        $("boardTitleDialogHeading").textContent=editing?'Temat zajęć':'Nowe zajęcia';
+        $("saveBoardTitle").textContent=editing?'Zapisz':'Utwórz';
         $("newBoardDialog").showModal();
         $("boardTitle").select();
-    }
-
-    async function createTodayBoard(){
-        if(dirty())return;
-        uploads++;status();let next;
-        try {
-            const result=await request('/api/boards',{method:'POST',body:JSON.stringify({title:new Date().toLocaleDateString('pl-PL'),owner_id:ownerId})});
-            next=result.board.id;await refreshRooms();
-        }finally {uploads--;status();$("boardSelect").value=boardId;}
-        if(next)await loadBoard(next);
     }
 
     async function insertImage(file){
@@ -2210,7 +2213,7 @@
         document.addEventListener('pointerdown',event=>{
             if(!event.target.closest('#shareBoard,#studentLinkMenu')){$("studentLinkMenu").hidden=true;$("shareBoard").setAttribute('aria-expanded','false');}
         });
-        $("newBoard").addEventListener("click",()=>createTodayBoard().catch(error=>toast(error.message)));
+        $("newBoard").addEventListener("click",()=>newBoardDialog());
         $("boardLibraryButton").addEventListener('click',()=>showLibrary().catch(error=>toast(error.message)));
         $("boardLibraryList").addEventListener('click',event=>{
             const row=event.target.closest('[data-board]');
@@ -2219,8 +2222,8 @@
         });
         $("boardSelect").addEventListener("change",async event=>{
             if(dirty()){event.target.value=boardId;toast('Poczekaj na zapisanie zmian.');return;}
-            if(event.target.value==='__today__'){
-                try {await createTodayBoard();}catch(error){$("boardSelect").value=boardId;toast(error.message);}
+            if(['__today__','__rename__'].includes(event.target.value)){
+                const editing=event.target.value==='__rename__';$("boardSelect").value=boardId;newBoardDialog(editing);
             }else loadBoard(event.target.value);
         });
         document.querySelectorAll("[data-close]").forEach(button=>button.addEventListener("click",()=>$(button.dataset.close).close()));
@@ -2228,8 +2231,11 @@
             event.preventDefault();
             const submit=event.submitter; submit.disabled=true;
             try {
-                const result=await request("/api/boards",{method:"POST",body:JSON.stringify({title:$("boardTitle").value,owner_id:ownerId})});
-                await refreshRooms(); $("newBoardDialog").close(); await loadBoard(result.board.id);
+                const editing=editingBoardTitle;
+                const result=await request(editing?`/api/boards/${encodeURIComponent(editing)}/info`:"/api/boards",{method:editing?'PATCH':"POST",body:JSON.stringify({title:$("boardTitle").value,...(editing?{}:{owner_id:ownerId})})});
+                await refreshRooms(); $("newBoardDialog").close();
+                if(editing){$("boardSelect").value=boardId;$("currentBoardTitle").textContent=result.board.title;}
+                else await loadBoard(result.board.id);
             } catch(error){toast(error.message);}
             finally {submit.disabled=false;}
         });
@@ -2280,6 +2286,7 @@
             const auth=await request(access.active?'/api/boards/access':"/api/auth/me");
             if(!auth.authenticated || !['admin','teacher','student'].includes(auth.user?.role)){lockAccess();return;}
             currentUser=auth.user;isTeacher=['admin','teacher'].includes(currentUser.role);
+            $("boardLibraryStudentName").textContent=currentUser.display_name;
             $("boardApp").dataset.role=currentUser.role;
             await inkReady;
             $("accessGate").hidden=true; $("boardApp").hidden=false;

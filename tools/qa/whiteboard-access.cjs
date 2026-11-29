@@ -7,7 +7,7 @@ async function login(email){const r=await fetch(base+'/api/auth/login',{method:'
 async function main(){
     const teacher=await login('board-teacher@example.test');
     const api=async(account,route,data,expected)=>{const r=await fetch(base+route,{method:data?'POST':'GET',headers:{Authorization:'Bearer '+account.token,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});const body=await r.json();assert.equal(r.status,expected||(data?200:200),JSON.stringify(body));return body;};
-    const pupil=(await api(teacher,'/api/admin/students',{email:'link-'+Date.now(),display_name:'Stały link QA',password:'local-preview-password',level:'matura_podstawowa'},201)).student;
+    const pupil=(await api(teacher,'/api/admin/students',{email:'link-'+Date.now(),display_name:'Aleksandra Kowalska',password:'local-preview-password',level:'matura_podstawowa'},201)).student;
     const other=(await api(teacher,'/api/admin/students',{email:'foreign-'+Date.now(),display_name:'Inny uczeń QA',password:'local-preview-password',level:'matura_podstawowa'},201)).student;
     let board;
     const foreign=(await api(teacher,'/api/boards',{title:'Cudza tablica',owner_id:other.id},201)).board;
@@ -27,11 +27,15 @@ async function main(){
         const url=await copy();assert.ok((await copy())===url,'A second copy must return the same link.');const token=new URLSearchParams(new URL(url).hash.slice(1)).get('access');assert.equal(token.length,43);assert.equal(new URL(url).search,'');
         const guest=await open(null,true);guest.on('request',r=>requests.push({path:new URL(r.url()).pathname,auth:!!r.headers().authorization,scoped:!!r.headers()['x-board-access'],leak:r.url().includes(token)}));
         await guest.goto(url);await guest.locator('#boardLibraryStatus').filter({hasText:'Nie masz jeszcze tablic'}).waitFor();
+        assert.equal(await guest.locator('#boardLibraryStudentName').innerText(),pupil.display_name);
         assert.equal(await guest.locator('#copyStudentLink').isVisible(),false);
         assert.equal(await guest.locator('#boardLibraryList a').count(),0);
-        await t.locator('#newBoard').click();await t.waitForFunction(()=>!!new URL(location.href).searchParams.get('board'));await idle(t);
+        await t.locator('#newBoard').click();await t.locator('#boardTitle').fill('Funkcja kwadratowa');await t.locator('#saveBoardTitle').click();await t.waitForFunction(()=>!!new URL(location.href).searchParams.get('board'));await idle(t);
         board=(await api(teacher,'/api/boards/'+new URL(t.url()).searchParams.get('board')+'/info')).board;assert.equal(board.owner_id,pupil.id);
         await guest.locator(`#boardLibraryList [data-board="${board.id}"]`).waitFor();
+        const firstRow=guest.locator(`#boardLibraryList [data-board="${board.id}"]`);
+        assert.equal(await firstRow.locator('strong').innerText(),'Funkcja kwadratowa');assert.equal(await firstRow.locator('time').getAttribute('datetime'),board.created_at);
+        assert.equal(await firstRow.locator('time').innerText(),new Intl.DateTimeFormat('pl-PL',{day:'numeric',month:'long',year:'numeric',timeZone:'Europe/Warsaw'}).format(new Date(board.created_at)));
         assert.equal(await guest.locator('#boardLibraryList a').count(),1);assert.equal(await guest.evaluate(()=>localStorage.getItem('deltaSigmaAuthToken')),null);
         const denied=await guest.evaluate(async({token,id})=>{const r=await fetch('/api/boards/'+id,{headers:{'X-Board-Access':token}});return r.status;},{token,id:foreign.id});assert.equal(denied,403);
         await guest.locator(`#boardLibraryList [data-board="${board.id}"]`).click();await idle(guest);assert.ok(guest.url().endsWith(new URL(url).hash));
@@ -39,12 +43,23 @@ async function main(){
         const first=(await api(teacher,'/api/boards/'+board.id)).changes.find(c=>c.object?.type==='pen');await guest.waitForFunction(id=>!!Konva.stages[0].findOne('#'+id),first.id);
         await guest.locator('[data-tool="pen"]').click();await guest.mouse.move(80,350);await guest.mouse.down();await guest.mouse.move(200,390,{steps:10});await guest.mouse.up();await idle(guest);
         assert.equal((await api(student,'/api/boards/'+board.id)).changes.filter(c=>c.object?.type==='pen').length,2);
+        const beforeRename=await api(teacher,'/api/boards/'+board.id),view=await t.evaluate(()=>({position:Konva.stages[0].position(),scale:Konva.stages[0].scaleX()}));
+        await t.locator('#boardSelect').selectOption('__rename__');await t.locator('#newBoardDialog').waitFor();await t.locator('#boardTitle').fill('Funkcja kwadratowa i nierówności');await t.locator('#saveBoardTitle').click();await t.locator('#newBoardDialog').waitFor({state:'hidden'});
+        await guest.waitForFunction(()=>document.querySelector('#currentBoardTitle').textContent==='Funkcja kwadratowa i nierówności');
+        const afterRename=await api(teacher,'/api/boards/'+board.id);assert.deepEqual(afterRename.changes,beforeRename.changes);assert.equal(afterRename.board.created_at,board.created_at);assert.equal(afterRename.board.revision,beforeRename.board.revision);
+        assert.deepEqual(await t.evaluate(()=>({position:Konva.stages[0].position(),scale:Konva.stages[0].scaleX()})),view);assert.equal(await t.locator('#undoBoard').isDisabled(),false);
         await guest.reload();await idle(guest);assert.equal(await guest.locator('#accessGate').isVisible(),false);
         await guest.locator('#boardLibraryButton').click();await guest.locator('#boardLibrary').waitFor();
-        await t.locator('#newBoard').click();await idle(t);assert.equal(await t.locator('#geometryToolbar').isVisible(),true);
+        await t.locator('#newBoard').click();await t.locator('#boardTitle').fill('Optymalizacja');await t.locator('#saveBoardTitle').click();await t.locator('#newBoardDialog').waitFor({state:'hidden'});await idle(t);assert.equal(await t.locator('#geometryToolbar').isVisible(),true);
         await guest.waitForFunction(()=>document.querySelectorAll('#boardLibraryList a').length===2);
+        const newest=new URL(t.url()).searchParams.get('board');
+        assert.deepEqual(await guest.locator('#boardLibraryList a').evaluateAll(rows=>rows.map(row=>row.dataset.board)),[newest,board.id]);
+        await t.locator('#boardSelect').selectOption(board.id);await idle(t);await t.locator('#boardSelect').selectOption('__rename__');await t.locator('#boardTitle').fill('Funkcja kwadratowa - równania i nierówności');await t.locator('#saveBoardTitle').click();await t.locator('#newBoardDialog').waitFor({state:'hidden'});
+        await firstRow.locator('strong').filter({hasText:'równania i nierówności'}).waitFor();assert.equal(await firstRow.locator('time').getAttribute('datetime'),board.created_at);
+        assert.deepEqual(await guest.locator('#boardLibraryList a').evaluateAll(rows=>rows.map(row=>row.dataset.board)),[newest,board.id]);
         await guest.screenshot({path:path.join(out,'whiteboard-student-permanent-link-20261129.png')});
         const account=await open(student,true);await account.goto(base+'/tablica.html');await account.waitForFunction(()=>document.querySelectorAll('#boardLibraryList a').length===2);
+        assert.equal(await account.locator('#boardLibraryStudentName').innerText(),pupil.display_name);
         assert.equal(await account.locator('#copyStudentLink').isVisible(),false);
         await t.locator('#toggleGeometry').click();assert.equal(await t.locator('#geometryToolbar').isVisible(),false);await t.locator('[data-tool="pen"]').click();assert.equal(await t.locator('#geometryToolbar').isVisible(),false);
         await t.locator('#toggleGeometry').click();await t.reload();await idle(t);assert.equal(await t.locator('#geometryToolbar').isVisible(),true);
@@ -54,6 +69,12 @@ async function main(){
         const replacement=await t.evaluate(()=>navigator.clipboard.readText());assert.notEqual(replacement,url);await guest.locator('#accessGate').filter({hasText:'nieprawidłowy lub został wyłączony'}).waitFor();
         const fresh=await open(null,true);await fresh.goto(replacement);await fresh.waitForFunction(()=>document.querySelectorAll('#boardLibraryList a').length===2);
         assert.equal(await fresh.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+        assert.equal(await fresh.locator('#boardLibraryStudentName').innerText(),pupil.display_name);
+        for(const width of [320,390,768,1440]){
+            await fresh.setViewportSize({width,height:900});assert.equal(await fresh.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+            assert.equal(await fresh.locator('#boardLibraryList strong').last().innerText(),'Funkcja kwadratowa - równania i nierówności');
+            await fresh.screenshot({path:path.join(out,`whiteboard-student-library-${width}-20261129.png`)});
+        }
         for(const width of [320,390,650,651,768,900,1000,1280,1440,1920]){
             await t.setViewportSize({width,height:900});await t.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
             const layout=await t.evaluate(()=>{
@@ -69,7 +90,7 @@ async function main(){
         const mobileCopy=t.waitForResponse(r=>new URL(r.url()).pathname===`/api/boards/students/${pupil.id}/access-link`);await t.locator('#copyStudentLink').click();await mobileCopy;await t.waitForFunction(()=>!document.querySelector('#copyStudentLink').disabled);assert.equal(await t.evaluate(()=>navigator.clipboard.readText()),replacement);
         await t.screenshot({path:path.join(out,'whiteboard-teacher-logo-figures-mobile-20261129.png')});
         assert.ok(requests.some(r=>r.scoped));assert.ok(requests.every(r=>!r.auth&&!r.leak&&(!r.scoped||r.path.startsWith('/api/boards'))));assert.deepEqual(errors,[]);
-        console.log(JSON.stringify({permanentLink:true,noLogin:true,accountHasSameBoards:true,isolatedStudent:true,realtimeWriting:true,newBoardsAppear:true,rotatedLinkRevoked:true,pinnedGeometry:true,distinctCuboid:true,logo:true,mobile:true,errors},null,2));
+        console.log(JSON.stringify({permanentLink:true,noLogin:true,studentName:true,classTitles:true,creationDates:true,liveTitleRename:true,renameKeepsContentAndView:true,creationOrderPreserved:true,accountHasSameBoards:true,isolatedStudent:true,realtimeWriting:true,newBoardsAppear:true,rotatedLinkRevoked:true,pinnedGeometry:true,distinctCuboid:true,logo:true,mobile:true,errors},null,2));
     }finally{for(const c of contexts)await c.close();await browser.close();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

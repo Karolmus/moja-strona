@@ -78,6 +78,30 @@ class WhiteboardTests(TestCase):
         response=self.client.get('/api/admin/boards?owner_id='+str(self.board_owner_id),headers=self.admin).get_json()
         self.assertEqual([board['id'] for board in response['boards']],[second['id'],self.board['id']])
 
+    def test_class_titles_can_be_changed_only_by_authorized_staff_without_changing_creation_date_or_content(self):
+        own=self.own_board()
+        self.client.post(own+'/objects',json=self.change(),headers=self.student)
+        before=self.client.get(own,headers=self.admin).get_json()
+        self.assertEqual(self.client.patch(own+'/info',json={'title':'Nowy tytuł'}).status_code,401)
+        self.assertEqual(self.client.patch(own+'/info',json={'title':'Nowy tytuł'},headers=self.student).status_code,403)
+        token=self.client.post(f'/api/boards/students/{self.student_id}/access-link',json={},headers=self.admin).get_json()['token']
+        self.assertEqual(self.client.patch(own+'/info',json={'title':'Nowy tytuł'},headers={'X-Board-Access':token}).status_code,401)
+        with app.app_context():
+            from teaching import assign_student
+            tutor=create_user('wb-tutor-'+secrets.token_hex(4),'Nauczyciel','test-password',role='teacher')
+            teacher={'Authorization':'Bearer '+app_module.create_auth_token(tutor)}
+        self.assertEqual(self.client.patch(own+'/info',json={'title':'Nowy tytuł'},headers=teacher).status_code,403)
+        with app.app_context():assign_student(self.student_id,tutor['id'])
+        response=self.client.patch(own+'/info',json={'title':'  Funkcja liniowa  ','owner_id':self.board_owner_id},headers=teacher)
+        self.assertEqual(response.status_code,200,response.get_json())
+        after=self.client.get(own,headers=self.admin).get_json()
+        self.assertEqual(after['board']['title'],'Funkcja liniowa')
+        for key in ['owner_id','created_at','revision','storage_bytes','object_count']:self.assertEqual(after['board'][key],before['board'][key])
+        self.assertEqual(after['changes'],before['changes'])
+        for value in [None,True,[],'','   ','x'*101]:
+            with self.subTest(title=value):self.assertEqual(self.client.patch(own+'/info',json={'title':value},headers=self.admin).status_code,400)
+        self.assertEqual(self.client.get(own+'/info',headers=self.student).get_json()['board']['title'],'Funkcja liniowa')
+
     def test_group_move_is_atomic_retry_safe_and_checks_versions_and_boundaries(self):
         first=self.post(self.change()).get_json()['change'];second=self.post(self.change()).get_json()['change']
         data={'op_id':secrets.token_hex(16),'dx':100,'dy':80,'items':[{'id':row['id'],'expected_version':row['version']} for row in [first,second]]}

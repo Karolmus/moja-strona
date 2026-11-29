@@ -10,7 +10,7 @@ from auth_storage import execute
 from teaching import can_manage_student
 from whiteboard_storage import (
     BoardError, MAX_IMAGE_BYTES, authorize_board, changes_since, checked_key, checked_owner,
-    create_board, heartbeat, list_boards, save_object, store_image, participants, move_objects,
+    create_board, rename_board, heartbeat, list_boards, save_object, store_image, participants, move_objects,
 )
 from whiteboard_materials import course_catalog, import_lesson, asset_file, student_tasks, import_student_tasks, lesson_selection
 from whiteboard_calculator import calculate
@@ -107,6 +107,14 @@ def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
         @guard
         def room_info(user,board_id):
             return jsonify(board=authorize_board(user,board_id))
+
+        @board.patch('/<board_id>/info')
+        @require_staff
+        def change_title(user,board_id):
+            authorize_board(user,board_id)
+            data=request.get_json(silent=True)
+            if not isinstance(data,dict):raise BoardError('Nieprawidłowe dane.')
+            return jsonify(board=rename_board(board_id,data.get('title')))
 
         @board.post("/<board_id>/objects")
         @guard
