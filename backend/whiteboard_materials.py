@@ -1,0 +1,184 @@
+"""Only teacher-selected course images are exposed through a student's board."""
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+
+from PIL import Image
+from auth_storage import execute, get_db, progress_for_user, review_tasks_for_user
+from whiteboard_storage import BoardError, MAX_OBJECTS, board_by_id, board_records, save_object, number as checked_number
+
+ROOT = Path(__file__).resolve().parents[1] / "zadania" / "kurs"
+SECTIONS = {"zadania", "praca_domowa", "zadania_powtorkowe"}
+
+
+def asset_file(source):
+    if not isinstance(source,str) or not re.fullmatch(r"(?:mp|eo)/lekcja_\d+/[\w. -]+\.(?:png|webp|jpg|jpeg)",source):
+        raise BoardError("Nieprawidłowy materiał.")
+    path = (ROOT/source).resolve()
+    if not path.is_relative_to(ROOT.resolve()) or not path.is_file():
+        raise BoardError("Nie znaleziono materiału.",404)
+    return path
+
+
+def lesson_tasks(course,number):
+    if course not in {"mp","eo"} or isinstance(number,bool) or not isinstance(number,int) or not 1<=number<=100:
+        raise BoardError("Wybierz lekcję.")
+    for path in sorted((ROOT/course/f"lekcja_{number}").glob("*.json")):
+        try:
+            tasks=json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(tasks,list):
+                return tasks
+        except (OSError,ValueError):
+            continue
+    raise BoardError("Nie znaleziono lekcji.",404)
+
+
+def course_catalog():
+    result=[]
+    for course in ["mp","eo"]:
+        for path in sorted((ROOT/course).glob("lekcja_*")):
+            match=re.fullmatch(r"lekcja_(\d+)",path.name)
+            if not match:
+                continue
+            number=int(match[1])
+            try:
+                tasks=lesson_tasks(course,number)
+                sections={task.get("coursePart") or task.get("section") or "zadania" for task in tasks if isinstance(task,dict)}
+                result.append({"course":course,"number":number,"title":str(tasks[0].get("topic") or "").capitalize() if tasks else "",
+                               "sections":sorted(sections & SECTIONS)})
+            except BoardError:
+                continue
+    return sorted(result,key=lambda item:(item["course"],item["number"]))
+
+
+def import_lesson(board_id,data):
+    if not isinstance(data,dict):
+        raise BoardError("Wybierz lekcję.")
+    course,number,section=data.get("course"),data.get("lesson"),data.get("section","zadania")
+    if not isinstance(course,str) or not isinstance(section,str) or section not in SECTIONS:
+        raise BoardError("Nieprawidłowa część lekcji.")
+    tasks=[t for t in lesson_tasks(course,number) if isinstance(t,dict) and (t.get("coursePart") or t.get("section") or "zadania")==section]
+    if data.get('from_file') is not None or data.get('to_file') is not None:
+        files=[task.get('file') for task in tasks]
+        if data.get('from_file') not in files or data.get('to_file') not in files:
+            raise BoardError('Wybierz zakres zadań.')
+        start,end=files.index(data['from_file']),files.index(data['to_file'])
+        if start>end:raise BoardError('Koniec zakresu nie może poprzedzać początku.')
+        tasks=tasks[start:end+1]
+    return append_tasks(board_id,[(course,number,section,task) for task in tasks],data.get("at"))
+
+
+def lesson_selection(course,lesson,section):
+    if section not in SECTIONS:raise BoardError('Wybierz część lekcji.')
+    return [{'file':task['file'],'label':str(task.get('taskNumber') or task.get('title') or task['file'])}
+            for task in lesson_tasks(course,lesson) if isinstance(task,dict) and task.get('file')
+            and (task.get('coursePart') or task.get('section') or 'zadania')==section]
+
+
+def student_tasks(board_id,kind):
+    if not isinstance(kind,str) or kind not in {"review","incorrect"}:
+        raise BoardError("Wybierz rodzaj zadań.")
+    owner=board_by_id(board_id)["owner_id"]
+    if owner is None:
+        return []
+    rows=review_tasks_for_user(owner) if kind=="review" else progress_for_user(owner)
+    rows.sort(key=lambda row:(row.get("created_at") or "",row.get("id",0)),reverse=True)
+    seen=set();result=[];manifests={}
+    for row in rows:
+        source,file=row.get("source_id"),row.get("file")
+        key=(source,file)
+        if key in seen:continue
+        seen.add(key)
+        if kind=="incorrect":
+            if row.get("teacher_review_pending"):continue
+            wrong=row.get("result")=="bad" or row.get("result")=="medium" and row.get("earned_points") is not None and row.get("max_points") is not None and row["earned_points"]<row["max_points"]
+            if not wrong:continue
+        match=re.fullmatch(r"zadania/kurs/(mp|eo)/lekcja_(\d+)/[\w.-]+\.json",source or "")
+        if not match:continue
+        course,lesson=match[1],int(match[2])
+        if source not in manifests:manifests[source]=lesson_tasks(course,lesson)
+        task=next((task for task in manifests[source] if isinstance(task,dict) and task.get("file")==file and (task.get("coursePart") or task.get("section"))=="praca_domowa"),None)
+        if not task:continue
+        files=list(dict.fromkeys(name for name in [task.get("contextFile"),file] if name))
+        result.append({"id":hashlib.sha256(f"{source}:{file}".encode()).hexdigest()[:32],
+                       "course":course,"lesson":lesson,"section":"praca_domowa","task":task,
+                       "images":[f"/api/course-assets/{course}/lekcja_{lesson}/{name}" for name in files]})
+    return result
+
+
+def import_student_tasks(board_id,data):
+    if not isinstance(data,dict):raise BoardError("Wybierz zadania.")
+    ids=data.get("task_ids")
+    if not isinstance(ids,list) or not 1<=len(ids)<=100 or any(not isinstance(key,str) for key in ids):
+        raise BoardError("Wybierz od 1 do 100 zadań.")
+    available={entry["id"]:entry for entry in student_tasks(board_id,data.get("kind"))}
+    if any(key not in available for key in ids):raise BoardError("Lista zadań uległa zmianie. Odśwież podgląd.",409)
+    chosen=[available[key] for key in dict.fromkeys(ids)]
+    return append_tasks(board_id,[(entry["course"],entry["lesson"],entry["section"],entry["task"]) for entry in chosen],data.get("at"))
+
+
+def append_tasks(board_id,tasks,at=None):
+    board=board_by_id(board_id)
+    current=board_records(board_id)
+    existing={row["id"] for row in current}
+    bottom=0;occupied=False
+    for row in current:
+        if row["object"]:
+            occupied=True
+            value=row["object"]
+            ys=value.get("points",[])[1::2]
+            height=value.get('fontSize',24)*1.25*len(value.get('text','').split('\n')) if value['type']=='text' else value.get('height',max(ys,default=0))+value.get('stroke',0)/2
+            bottom=max(bottom,value.get("y",0)+height)
+    x=0;y=math.ceil((bottom+112)/28)*28 if occupied else 0
+    if at is not None:
+        if not isinstance(at,dict):raise BoardError("Nieprawidłowy punkt wstawienia.")
+        x=checked_number(at.get("x"));y=checked_number(at.get("y"))
+        if x<0 or x+840>4200 or y<0:raise BoardError('Punkt wstawienia musi mieścić się w granicach tablicy.')
+    planned=[]
+    for course,number,section,task in tasks:
+        title_id=hashlib.sha256(f"{section}:{course}:{number}:{task.get('file')}:title".encode()).hexdigest()[:32]
+        if title_id in existing:continue
+        files=list(dict.fromkeys(name for name in [task.get("contextFile"),task.get("file")] if name))
+        entries=[]
+        for filename in files:
+            source=f"{course}/lekcja_{number}/{filename}"
+            path=asset_file(source)
+            with Image.open(path) as image:
+                width,height=image.size
+            image_id=hashlib.sha256(source.encode()).hexdigest()[:32]
+            identity=f"{section}:{source}" if filename==task.get("file") else f"{section}:{course}:{number}:{task.get('file')}:context:{source}"
+            object_id=hashlib.sha256(identity.encode()).hexdigest()[:32]
+            if object_id not in existing:
+                entries.append((object_id,image_id,source,width,height))
+                existing.add(object_id)
+        if not entries:
+            continue
+        if title_id not in existing:
+            planned.append((title_id,{"type":"header","x":x,"y":y,"width":840,"height":56,
+                "title":str(task.get("title") or f"Zadanie {task.get('taskNumber','')}")[:200],"topic":str(task.get("topic") or "")[:200],
+                "maxPoints":task.get("maxPoints",0),"section":section,"course":course,"color":"#263747","stroke":1},None))
+            planned[-1][1]['groupId']=title_id
+            y+=70
+        for object_id,image_id,source,width,height in entries:
+            display_width=min(width,840)
+            display_height=round(height*display_width/width,2)
+            planned.append((object_id,{"type":"image","imageId":image_id,"groupId":title_id,"x":x,"y":y,"width":display_width,"height":display_height},source))
+            y+=display_height+28
+        y=round((y+336)/28)*28
+    if len(current)+len(planned)>MAX_OBJECTS or board["revision"]+len(planned)>200000 or y>99000:
+        raise BoardError("Brak miejsca na całą lekcję. Utwórz nową tablicę.",409)
+    # Preflight all files before writing; asset references preserve the original bytes.
+    changes=[]
+    try:
+        for object_id,value,source in planned:
+            if source:
+                execute("INSERT INTO wb_assets(board_id,id,source_path) VALUES(?,?,?) ON CONFLICT(board_id,id) DO NOTHING",
+                        (board_id,value["imageId"],source))
+            changes.append(save_object(board_id,{"id":object_id,"op_id":object_id,"expected_version":0,"object":value},commit=False))
+        get_db().commit()
+    except Exception:
+        get_db().rollback()
+        raise
+    return {"changes":changes,"count":sum(value["type"]=="image" for _,value,_ in planned)}

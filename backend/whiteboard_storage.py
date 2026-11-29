@@ -1,0 +1,568 @@
+"""Small, revisioned whiteboard documents shared through ordinary HTTP requests."""
+
+import json
+import hashlib
+import math
+import re
+import secrets
+import time
+
+from auth_storage import database_engine, execute, get_db, now_iso, get_user_by_id, prepare_sql
+from whiteboard_codec import encode_block, decode_block
+
+
+KEY = re.compile(r"^[a-zA-Z0-9_-]{8,64}$")
+COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+MAX_OBJECTS = 20000
+MAX_BOARD_DATA_BYTES = 5_000_000
+MAX_IMAGE_BYTES = 4 * 1024 * 1024
+MAX_BOARD_IMAGE_BYTES = 20 * 1024 * 1024
+DIAGRAMS = {"triangle", "right-triangle", "square", "diamond", "parallelogram", "trapezoid", "right-trapezoid", "angle", "axes",
+            "number-line", "double-arrow", "cube", "cuboid", "prism", "pyramid", "cylinder", "cone", "sphere", "plane"}
+
+
+class BoardError(Exception):
+    def __init__(self, message, status=400, current=None):
+        super().__init__(message)
+        self.status = status
+        self.current = current
+
+
+def init_whiteboard_db(db):
+    binary = "BYTEA" if database_engine() == "postgres" else "BLOB"
+    for sql in [
+        """CREATE TABLE IF NOT EXISTS wb_boards (
+            id TEXT PRIMARY KEY, title TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""",
+        """CREATE TABLE IF NOT EXISTS wb_objects (
+            board_id TEXT NOT NULL REFERENCES wb_boards(id) ON DELETE CASCADE,
+            id TEXT NOT NULL, payload TEXT, version INTEGER NOT NULL,
+            deleted INTEGER NOT NULL DEFAULT 0, last_op TEXT NOT NULL, created_version INTEGER NOT NULL,
+            PRIMARY KEY (board_id, id))""",
+        "CREATE INDEX IF NOT EXISTS idx_wb_changes ON wb_objects(board_id, version)",
+        f"""CREATE TABLE IF NOT EXISTS wb_chunks (
+            board_id TEXT NOT NULL REFERENCES wb_boards(id) ON DELETE CASCADE,
+            bucket INTEGER NOT NULL, payload {binary} NOT NULL,
+            version INTEGER NOT NULL, size INTEGER NOT NULL,
+            PRIMARY KEY (board_id,bucket))""",
+        "CREATE INDEX IF NOT EXISTS idx_wb_chunk_changes ON wb_chunks(board_id,version)",
+        f"""CREATE TABLE IF NOT EXISTS wb_images (
+            board_id TEXT NOT NULL REFERENCES wb_boards(id) ON DELETE CASCADE,
+            id TEXT NOT NULL, mime TEXT NOT NULL, data {binary} NOT NULL,
+            size INTEGER NOT NULL, PRIMARY KEY (board_id, id))""",
+        f"""CREATE TABLE IF NOT EXISTS wb_image_blobs (
+            id TEXT PRIMARY KEY, mime TEXT NOT NULL, data {binary} NOT NULL, size INTEGER NOT NULL)""",
+        """CREATE TABLE IF NOT EXISTS wb_presence (
+            board_id TEXT NOT NULL REFERENCES wb_boards(id) ON DELETE CASCADE,
+            client_id TEXT NOT NULL, user_id INTEGER NOT NULL,
+            last_seen DOUBLE PRECISION NOT NULL, PRIMARY KEY (board_id, client_id))""",
+        """CREATE TABLE IF NOT EXISTS wb_assets (
+            board_id TEXT NOT NULL REFERENCES wb_boards(id) ON DELETE CASCADE,
+            id TEXT NOT NULL, source_path TEXT NOT NULL, PRIMARY KEY (board_id,id))""",
+        """CREATE TABLE IF NOT EXISTS wb_student_links (
+            student_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            token_hash TEXT NOT NULL UNIQUE,token_ciphertext TEXT NOT NULL,
+            created_at TEXT NOT NULL,updated_at TEXT NOT NULL)""",
+    ]:
+        db.execute(sql)
+    if database_engine() == "postgres":
+        db.execute("ALTER TABLE wb_boards ADD COLUMN IF NOT EXISTS owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE")
+    elif "owner_id" not in {row["name"] for row in db.execute("PRAGMA table_info(wb_boards)").fetchall()}:
+        db.execute("ALTER TABLE wb_boards ADD COLUMN owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_wb_owner ON wb_boards(owner_id,updated_at)")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_wb_owner_created ON wb_boards(owner_id,created_at DESC,id DESC)")
+    if database_engine() == "postgres":
+        db.execute("ALTER TABLE wb_images ADD COLUMN IF NOT EXISTS blob_id TEXT REFERENCES wb_image_blobs(id)")
+    elif "blob_id" not in {row["name"] for row in db.execute("PRAGMA table_info(wb_images)").fetchall()}:
+        db.execute("ALTER TABLE wb_images ADD COLUMN blob_id TEXT REFERENCES wb_image_blobs(id)")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_wb_image_blob ON wb_images(blob_id)")
+    if database_engine() == "postgres":
+        db.execute("""CREATE OR REPLACE FUNCTION wb_cleanup_image_blob() RETURNS trigger AS $$
+            BEGIN
+                DELETE FROM wb_image_blobs b WHERE b.id=OLD.blob_id
+                    AND NOT EXISTS(SELECT 1 FROM wb_images i WHERE i.blob_id=b.id);
+                RETURN NULL;
+            END; $$ LANGUAGE plpgsql""")
+        db.execute("""DO $$ BEGIN
+            IF NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgname='wb_cleanup_image_blob_trigger'
+                AND tgrelid='wb_images'::regclass) THEN
+                CREATE TRIGGER wb_cleanup_image_blob_trigger AFTER DELETE ON wb_images
+                    FOR EACH ROW EXECUTE FUNCTION wb_cleanup_image_blob();
+            END IF;
+        END $$""")
+    else:
+        db.execute("""CREATE TRIGGER IF NOT EXISTS wb_cleanup_image_blob_trigger AFTER DELETE ON wb_images
+            WHEN OLD.blob_id IS NOT NULL BEGIN
+                DELETE FROM wb_image_blobs WHERE id=OLD.blob_id
+                    AND NOT EXISTS(SELECT 1 FROM wb_images WHERE blob_id=OLD.blob_id);
+            END""")
+    while True:
+        row=db.execute("SELECT board_id,id,mime,data,size FROM wb_images WHERE blob_id IS NULL LIMIT 1").fetchone()
+        if row is None:
+            break
+        raw=bytes(row["data"])
+        digest=hashlib.sha256(raw).hexdigest()
+        db.execute(prepare_sql("INSERT INTO wb_image_blobs(id,mime,data,size) VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING"),
+                   (digest,row["mime"],raw,len(raw)))
+        db.execute(prepare_sql("UPDATE wb_images SET data=?,blob_id=? WHERE board_id=? AND id=?"),
+                   (b"",digest,row["board_id"],row["id"]))
+    for column in ["storage_format", "object_count", "storage_bytes"]:
+        if database_engine() == "postgres":
+            db.execute(f"ALTER TABLE wb_boards ADD COLUMN IF NOT EXISTS {column} INTEGER NOT NULL DEFAULT 0")
+        elif column not in {row["name"] for row in db.execute("PRAGMA table_info(wb_boards)").fetchall()}:
+            db.execute(f"ALTER TABLE wb_boards ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
+    for board in db.execute("SELECT id FROM wb_boards WHERE storage_format=0").fetchall():
+        _migrate_board(db, board["id"])
+
+
+def object_bucket(object_id):
+    return hashlib.sha256(object_id.encode()).digest()[0]
+
+
+def _migrate_board(db, board_id):
+    if not db.execute(prepare_sql("UPDATE wb_boards SET storage_format=1 WHERE id=? AND storage_format=0 RETURNING id"),
+                      (board_id,)).fetchone():
+        return
+    rows = execute("SELECT * FROM wb_objects WHERE board_id=?", (board_id,)).fetchall()
+    blocks = {}
+    for row in rows:
+        blocks.setdefault(object_bucket(row["id"]), {})[row["id"]] = {
+            "version": row["version"], "order": row["created_version"], "last_op": row["last_op"],
+            "object": None if row["deleted"] else json.loads(row["payload"])}
+    total = 0
+    for bucket, records in blocks.items():
+        packed = encode_block(records)
+        execute("INSERT INTO wb_chunks(board_id,bucket,payload,version,size) VALUES(?,?,?,?,?)",
+                (board_id, bucket, packed, max(record["version"] for record in records.values()), len(packed)))
+        total += len(packed)
+    execute("UPDATE wb_boards SET object_count=?,storage_bytes=? WHERE id=?", (len(rows), total, board_id))
+    execute("DELETE FROM wb_objects WHERE board_id=?", (board_id,))
+
+
+def checked_key(value):
+    if not isinstance(value, str) or not KEY.fullmatch(value):
+        raise BoardError("Nieprawidłowy identyfikator.")
+    return value
+
+
+def board_by_id(board_id):
+    row = execute("SELECT * FROM wb_boards WHERE id = ?", (checked_key(board_id),)).fetchone()
+    if row is None:
+        raise BoardError("Nie znaleziono tablicy.", 404)
+    return dict(row)
+
+
+def authorize_board(user, board_id):
+    board = board_by_id(board_id)
+    from teaching import can_manage_student
+    allowed = user["role"] == "admin" or user["role"] == "student" and board["owner_id"] == user["id"]
+    if user["role"] == "teacher":
+        allowed = can_manage_student(user, board["owner_id"])
+    if not allowed:
+        raise BoardError("Brak dostępu do tej tablicy.", 403)
+    return board
+
+
+def checked_owner(value):
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise BoardError("Wybierz ucznia.")
+    user = get_user_by_id(value)
+    if not user or user["role"] != "student" or not user["is_active"]:
+        raise BoardError("Nie znaleziono aktywnego ucznia.", 404)
+    return value
+
+
+def list_boards(owner_id=None):
+    where, args = ("owner_id=?", (owner_id,)) if owner_id is not None else ("owner_id IS NULL", ())
+    return [dict(row) for row in execute(
+        f"SELECT * FROM wb_boards WHERE {where} ORDER BY created_at DESC, id DESC LIMIT 100", args
+    ).fetchall()]
+
+
+def create_board(title, owner_id=None):
+    if not isinstance(title, str) or not title.strip() or len(title.strip()) > 100:
+        raise BoardError("Podaj nazwę tablicy (do 100 znaków).")
+    if owner_id is None:raise BoardError('Najpierw wybierz lub dodaj ucznia.')
+    checked_owner(owner_id)
+    where, args = ("owner_id=?", (owner_id,)) if owner_id is not None else ("owner_id IS NULL", ())
+    if execute(f"SELECT COUNT(*) AS n FROM wb_boards WHERE {where}", args).fetchone()["n"] >= 100:
+        raise BoardError("Osiągnięto limit 100 tablic w tym zbiorze.", 409)
+    board_id, stamp = secrets.token_hex(16), now_iso()
+    execute("INSERT INTO wb_boards (id,title,created_at,updated_at,owner_id,storage_format) VALUES (?,?,?,?,?,1)",
+            (board_id, title.strip(), stamp, stamp, owner_id))
+    get_db().commit()
+    return board_by_id(board_id)
+
+
+def number(value, low=-100000, high=100000):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise BoardError("Nieprawidłowe współrzędne.")
+    if not math.isfinite(value) or not low <= value <= high:
+        raise BoardError("Wartość poza dozwolonym zakresem.")
+    return round(value, 2)
+
+
+def validate_object(value, board_id):
+    if not isinstance(value, dict):
+        raise BoardError("Nieprawidłowy obiekt.")
+    kind = value.get("type")
+    if not isinstance(kind, str) or kind not in {"pen", "erase", "line", "arrow", "rect", "ellipse", "text", "image", "formula", "diagram", "calculator", "header"}:
+        raise BoardError("Nieobsługiwane narzędzie.")
+    result = {"type": kind, "x": number(value.get("x", 0)), "y": number(value.get("y", 0))}
+    if 'groupId' in value:
+        if kind not in {'image','header'}:raise BoardError('Nieprawidłowe grupowanie zadania.')
+        result['groupId']=checked_key(value['groupId'])
+    if kind != "image":
+        if not isinstance(value.get("color"), str) or not COLOR.fullmatch(value["color"]):
+            raise BoardError("Nieprawidłowy kolor.")
+        result["color"] = value["color"].lower()
+        result["stroke"] = number(value.get("stroke", 2), 0.5, 80 if kind=="erase" else 20)
+        style = value.get("lineStyle", "solid")
+        if not isinstance(style, str) or style not in {"solid", "dashed", "dotted"}:
+            raise BoardError("Nieprawidłowy styl linii.")
+        if style != "solid":
+            result["lineStyle"] = style
+    if kind in {"pen", "erase", "line", "arrow"}:
+        points = value.get("points")
+        if not isinstance(points, list) or len(points) < 4 or len(points) > 2400 or len(points) % 2:
+            raise BoardError("Zbyt długa lub nieprawidłowa linia.")
+        if kind not in {"pen","erase"} and len(points) != 4:
+            raise BoardError("Nieprawidłowy odcinek.")
+        result["points"] = [number(point) for point in points]
+        if kind == "pen" and "smooth" in value:
+            if not isinstance(value["smooth"], bool):
+                raise BoardError("Nieprawidłowy zapis pisma.")
+            result["smooth"] = value["smooth"]
+            if not isinstance(value.get("pressure", False), bool):
+                raise BoardError("Nieprawidłowy nacisk pisaka.")
+            if value.get("pressure"):
+                pressures = value.get("pressures")
+                if not isinstance(pressures, list) or len(pressures) != len(points) // 2:
+                    raise BoardError("Nieprawidłowy zapis nacisku.")
+                result.update(pressure=True, pressures=[number(p, 0, 1) for p in pressures])
+    elif kind == "text":
+        text = value.get("text")
+        if not isinstance(text, str) or not text.strip() or len(text) > 2000:
+            raise BoardError("Tekst musi mieć od 1 do 2000 znaków.")
+        result.update(text=text, fontSize=number(value.get("fontSize", 24), 12, 96))
+    else:
+        result.update(width=number(value.get("width"), 1, 10000),
+                      height=number(value.get("height"), 1, 10000))
+        if kind == "image":
+            image_id = checked_key(value.get("imageId"))
+            if not execute("SELECT id FROM wb_images WHERE board_id=? AND id=?", (board_id, image_id)).fetchone() and not execute(
+                    "SELECT id FROM wb_assets WHERE board_id=? AND id=?", (board_id,image_id)).fetchone():
+                raise BoardError("Nie znaleziono zdjęcia.")
+            result["imageId"] = image_id
+        elif kind == "formula":
+            tex = value.get("tex")
+            if not isinstance(tex, str) or not tex.strip() or len(tex) > 1200:
+                raise BoardError("Wzór może mieć maksymalnie 1200 znaków.")
+            result.update(tex=tex.strip(), fontSize=number(value.get("fontSize", 32), 12, 96))
+        elif kind == "diagram":
+            if not isinstance(value.get("shape"), str) or value["shape"] not in DIAGRAMS:
+                raise BoardError("Nieprawidłowa figura.")
+            result["shape"] = value["shape"]
+            if "dimensions" in value:
+                if type(value["dimensions"]) is not bool or value["shape"] not in {"cylinder","cone","sphere"}:
+                    raise BoardError("Nieprawidłowe oznaczenia bryły.")
+                result["dimensions"]=value["dimensions"]
+            if value["shape"]=="axes":
+                result["stroke"]=2
+                result.pop("lineStyle",None)
+                if 'functionRefs' in value:
+                    refs=value['functionRefs']
+                    if not isinstance(refs,dict) or len(refs)>24 or any(not isinstance(key,str) or not re.fullmatch(r'[a-df-wyz]',key) for key in refs):
+                        raise BoardError('Nieprawidłowe powiązania funkcji.')
+                    result['functionRefs']={key:checked_key(target) for key,target in refs.items()}
+                if "xUnit" in value:
+                    if value["xUnit"]!="pi":
+                        raise BoardError("Nieprawidłowa jednostka osi.")
+                    result["xUnit"]="pi"
+            if value["shape"] in {"axes","number-line"}:
+                result["xStep"] = number(value.get("xStep",1), .01, 100000)
+                result["yStep"] = number(value.get("yStep",1), .01, 100000)
+            if value["shape"] == "axes" and "expression" in value:
+                name=value.get("functionName","f")
+                if not isinstance(name,str) or not re.fullmatch(r"[a-df-wyz]",name):
+                    raise BoardError("Nieprawidłowe oznaczenie funkcji.")
+                result["functionName"]=name
+                expression=value["expression"]
+                if not isinstance(expression,str) or len(expression)>200 or not re.fullmatch(r"[0-9a-zA-Z\s+*/^().,;−–²³√∛-]+",expression):
+                    raise BoardError("Sprawdź wzór funkcji.")
+                names=re.findall(r"[a-zA-Z]+(?:10)?",expression)
+                if any(name not in {"x","e","pi","sqrt","cbrt","abs","sin","cos","tan","log","log10","ln","exp"} and not re.fullmatch(r"[a-df-wyz]",name) for name in names):
+                    raise BoardError("Sprawdź wzór funkcji.")
+                for match in re.finditer(r"[a-zA-Z]+(?:10)?",expression):
+                    if re.fullmatch(r"[a-df-wyz]",match.group()) and not re.match(r"\s*\(",expression[match.end():]):
+                        raise BoardError("Sprawdź wzór funkcji.")
+                result["expression"]=expression.strip()
+        elif kind == "calculator":
+            for name in ["expression", "result"]:
+                text = value.get(name, "")
+                if not isinstance(text,str) or len(text)>(1000 if name=="result" else 180):
+                    raise BoardError("Nieprawidłowy zapis kalkulatora.")
+                result[name] = text
+            result.update(width=248,height=362)
+            mode=value.get("mode","arithmetic")
+            if not isinstance(mode,str) or mode not in {"arithmetic","binomial","newton","bernoulli","compound","quadratic"}:
+                raise BoardError("Nieprawidłowa funkcja kalkulatora.")
+            params=value.get("params",{})
+            if not isinstance(params,dict) or len(params)>5 or any(key not in {"n","k","p","capital","a","b","c"} or not isinstance(v,str) or len(v)>40 for key,v in params.items()):
+                raise BoardError("Nieprawidłowe dane kalkulatora.")
+            tex=value.get("resultTex","")
+            if not isinstance(tex,str) or len(tex)>1200:
+                raise BoardError("Nieprawidłowy wynik kalkulatora.")
+            result.update(mode=mode,params=params,resultTex=tex)
+            if mode!="arithmetic":result.update(width=300,height=340)
+        elif kind == "header":
+            for name in ["title","topic","section","course"]:
+                text=value.get(name,"")
+                if not isinstance(text,str) or len(text)>200:
+                    raise BoardError("Nieprawidłowy nagłówek zadania.")
+                result[name]=text
+            result["maxPoints"]=number(value.get("maxPoints",0),0,100)
+            result["height"]=56
+    if len(json.dumps(result).encode()) > 28000:
+        raise BoardError("Obiekt jest zbyt duży.", 413)
+    return result
+
+
+def change_from_record(object_id, record):
+    return {"id": object_id, "version": record["version"], "order": record["order"],
+            "deleted": record["object"] is None, "object": record["object"]}
+
+
+def board_records(board_id, after=0, through=200000):
+    rows = execute("SELECT payload FROM wb_chunks WHERE board_id=? AND version>?", (board_id, after)).fetchall()
+    changes = [change_from_record(key, record) for row in rows for key, record in decode_block(row["payload"]).items()
+               if after < record["version"] <= through]
+    return sorted(changes, key=lambda change: change["version"])
+
+
+def changes_since(board_id, after):
+    board = board_by_id(board_id)
+    reset = after > board["revision"]
+    cursor = 0 if reset else after
+    count = execute("SELECT COUNT(*) AS n FROM wb_presence WHERE board_id=? AND last_seen>?",
+                    (board_id, time.time() - 35)).fetchone()["n"]
+    return {"board": board, "changes": board_records(board_id, cursor, board["revision"]),
+            "reset": reset, "participants": count, "members": participants(board_id)}
+
+
+def participants(board_id):
+    rows = execute("""SELECT u.id,u.display_name,u.role,MAX(p.last_seen) AS seen
+        FROM wb_presence p JOIN users u ON u.id=p.user_id
+        WHERE p.board_id=? AND p.last_seen>? GROUP BY u.id,u.display_name,u.role
+        ORDER BY u.role,u.display_name""", (board_id,time.time()-35)).fetchall()
+    return [{"id":row["id"],"name":row["display_name"],"role":row["role"]} for row in rows]
+
+
+def validate_scoped_functions(graphs,object_id,value):
+    graphs={**graphs,object_id:value}
+    legacy={v.get('functionName','f'):key for key,v in graphs.items() if v.get('expression') and 'functionRefs' not in v}
+    names={};visited=set()
+    def visit(key,path):
+        if key in path:raise BoardError('Definicje funkcji nie mogą tworzyć cyklu.')
+        if len(path)>16:raise BoardError('Zbyt wiele zależności funkcji.')
+        current=graphs.get(key)
+        if not current or not current.get('expression'):raise BoardError('Nie znaleziono funkcji źródłowej.')
+        name=current.get('functionName','f')
+        if name in names and names[name]!=key:raise BoardError('Powiązane funkcje mają powtarzające się nazwy.')
+        names[name]=key
+        if key in visited:return
+        refs=set(re.findall(r'\b([a-df-wyz])\s*\(',current['expression']))
+        bindings=current.get('functionRefs') if 'functionRefs' in current else {name:legacy.get(name) for name in refs}
+        if set(bindings)!=refs:raise BoardError('Sprawdź powiązania funkcji.')
+        for label,target in bindings.items():
+            source=graphs.get(target)
+            if not source or source.get('functionName','f')!=label:raise BoardError(f'Nie znaleziono funkcji {label}(x).')
+            visit(target,path|{key})
+        visited.add(key)
+    visit(object_id,set())
+
+
+def validate_function_links(board_id, object_id, value, previous):
+    if not value or value.get("shape") != "axes" or not value.get("expression"):
+        return
+    old=(previous or {}).get("object") or {}
+    name=value.get("functionName","f")
+    if old.get("expression")==value["expression"] and old.get("functionName","f")==name and old.get('functionRefs')==value.get('functionRefs') and ('functionRefs' in old)==('functionRefs' in value):
+        return
+    if 'functionRefs' in value and not value['functionRefs'] and not re.search(r'\b[a-df-wyz]\s*\(',value['expression']) and (not old.get('expression') or 'functionRefs' in old and old.get('functionName','f')==name):
+        return
+    graphs={change['id']:change['object'] for change in board_records(board_id) if change['object'] and change['object'].get('shape')=='axes'}
+    if old.get('expression') and old.get('functionName','f')!=name and any(object_id in graph.get('functionRefs',{}).values() for key,graph in graphs.items() if key!=object_id):
+        raise BoardError('Poprzednie oznaczenie jest używane przez inny wykres.')
+    if 'functionRefs' in value:
+        validate_scoped_functions(graphs,object_id,value);return
+    definitions={}
+    for key,other in graphs.items():
+        if key==object_id or 'functionRefs' in other or not other.get("expression"):
+            continue
+        other_name=other.get("functionName","f")
+        if other_name==name and (not old.get("expression") or old.get("functionName","f")!=name):
+            raise BoardError("To oznaczenie funkcji jest już używane.",409)
+        definitions[other_name]=other["expression"]
+    references=lambda expression:set(re.findall(r"\b([a-df-wyz])\s*\(",expression))
+    old_name=old.get("functionName","f")
+    if old.get("expression") and old_name!=name and old_name not in definitions:
+        if any(old_name in references(expression) for expression in definitions.values()):
+            raise BoardError("Poprzednie oznaczenie jest używane przez inny wykres.")
+    definitions[name]=value["expression"]
+    visited=set()
+    def visit(current,path):
+        if current in path:
+            raise BoardError("Definicje funkcji nie mogą tworzyć cyklu.")
+        if current in visited:
+            return
+        if current not in definitions:
+            raise BoardError(f"Najpierw zdefiniuj funkcję {current}(x).")
+        for dependency in references(definitions[current]):
+            visit(dependency,path|{current})
+        visited.add(current)
+    visit(name,set())
+
+
+def save_object(board_id, data, commit=True):
+    if not isinstance(data, dict):
+        raise BoardError("Nieprawidłowe dane.")
+    object_id, op_id = checked_key(data.get("id")), checked_key(data.get("op_id"))
+    expected = data.get("expected_version")
+    if isinstance(expected, bool) or not isinstance(expected, int) or not 0 <= expected <= 200000:
+        raise BoardError("Nieprawidłowa wersja obiektu.")
+    board_by_id(board_id)
+    value = None if data.get("object") is None else validate_object(data["object"], board_id)
+    db = get_db()
+    try:
+        # Lock one room, not the entire site. Concurrent strokes get distinct revisions.
+        room = execute("""UPDATE wb_boards SET revision=revision+1, updated_at=?
+            WHERE id=? AND revision<200000 RETURNING revision,object_count,storage_bytes""", (now_iso(), board_id)).fetchone()
+        if room is None:
+            raise BoardError("Limit zmian tej tablicy został osiągnięty.", 409)
+        bucket = object_bucket(object_id)
+        chunk = execute("SELECT payload,size FROM wb_chunks WHERE board_id=? AND bucket=?", (board_id, bucket)).fetchone()
+        records = decode_block(chunk["payload"]) if chunk else {}
+        previous = records.get(object_id)
+        if previous and previous["last_op"] == op_id:
+            if commit:
+                db.rollback()
+            else:
+                execute("UPDATE wb_boards SET revision=revision-1 WHERE id=?",(board_id,))
+            return change_from_record(object_id, previous)
+        if (previous["version"] if previous else 0) != expected:
+            raise BoardError("Ten obiekt został już zmieniony przez inną osobę.", 409,
+                             change_from_record(object_id, previous) if previous else None)
+        if not previous:
+            if room["object_count"] >= MAX_OBJECTS:
+                raise BoardError("Tablica jest pełna. Utwórz kolejną.", 409)
+        validate_function_links(board_id,object_id,value,previous)
+        order = previous["order"] if previous else room["revision"]
+        records[object_id] = {"version": room["revision"], "order": order, "last_op": op_id, "object": value}
+        try:
+            packed = encode_block(records)
+        except ValueError:
+            raise BoardError("Ten fragment tablicy jest pełny. Utwórz kolejną tablicę.", 409) from None
+        size = room["storage_bytes"] - (chunk["size"] if chunk else 0) + len(packed)
+        if size > MAX_BOARD_DATA_BYTES and size > room["storage_bytes"]:
+            raise BoardError("Zapis tablicy osiągnął 5 MB. Utwórz kolejną tablicę.", 409)
+        execute("""INSERT INTO wb_chunks(board_id,bucket,payload,version,size) VALUES(?,?,?,?,?)
+            ON CONFLICT(board_id,bucket) DO UPDATE SET payload=excluded.payload,version=excluded.version,size=excluded.size""",
+                (board_id, bucket, packed, room["revision"], len(packed)))
+        execute("UPDATE wb_boards SET object_count=?,storage_bytes=? WHERE id=?",
+                (room["object_count"] + int(previous is None), size, board_id))
+        if commit:
+            db.commit()
+        return {"id": object_id, "version": room["revision"], "order": order, "deleted": value is None, "object": value}
+    except Exception:
+        db.rollback()
+        raise
+
+
+def move_objects(board_id,data):
+    if not isinstance(data,dict) or not isinstance(data.get('items'),list) or not 1<=len(data['items'])<=MAX_OBJECTS:
+        raise BoardError('Nieprawidłowe zaznaczenie.')
+    op_id=checked_key(data.get('op_id'));dx=number(data.get('dx'));dy=number(data.get('dy'))
+    items=[];seen=set()
+    for item in data['items']:
+        if not isinstance(item,dict):raise BoardError('Nieprawidłowe zaznaczenie.')
+        key=checked_key(item.get('id'));version=item.get('expected_version')
+        if key in seen or type(version) is not int or not 1<=version<=200000:raise BoardError('Nieprawidłowe zaznaczenie.')
+        seen.add(key);items.append((key,version,hashlib.sha256(f'{op_id}:{key}'.encode()).hexdigest()[:32]))
+    db=get_db()
+    try:
+        room=execute('UPDATE wb_boards SET updated_at=updated_at WHERE id=? RETURNING revision,storage_bytes',(board_id,)).fetchone()
+        if room is None:raise BoardError('Nie znaleziono tablicy.',404)
+        chunks={};previous=[]
+        for key,version,operation in items:
+            bucket=object_bucket(key)
+            if bucket not in chunks:
+                chunk=execute('SELECT payload,size FROM wb_chunks WHERE board_id=? AND bucket=?',(board_id,bucket)).fetchone()
+                chunks[bucket]={'records':decode_block(chunk['payload']) if chunk else {},'size':chunk['size'] if chunk else 0}
+            record=chunks[bucket]['records'].get(key)
+            if not record or not record['object']:raise BoardError('Zaznaczony element został usunięty.',409)
+            previous.append((key,version,operation,record))
+        if all(record['last_op']==operation for _,_,operation,record in previous):
+            db.rollback();return {'changes':[change_from_record(key,record) for key,_,_,record in previous]}
+        if room['revision']+len(items)>200000:raise BoardError('Limit zmian tej tablicy został osiągnięty.',409)
+        changes=[]
+        for index,(key,version,operation,record) in enumerate(previous,1):
+            if record['version']!=version:raise BoardError('Zaznaczenie zmieniła inna osoba. Zaznacz je ponownie.',409)
+            value={**record['object']};points=value.get('points',[])
+            xs=points[::2];ys=points[1::2]
+            left=value['x']+min(xs,default=0)+dx
+            right=value['x']+(max(xs) if xs else value.get('width',max(map(len,value.get('text','').split('\n')),default=1)*value.get('fontSize',24)*.65))+dx
+            top=value['y']+min(ys,default=0)+dy
+            if left<-.01 or right>4200.01 or top<min(0,value['y']+min(ys,default=0))-.01:
+                raise BoardError('Zaznaczenie wykracza poza granice tablicy.')
+            value.update(x=round(value['x']+dx,2),y=round(value['y']+dy,2))
+            updated={**record,'object':value,'version':room['revision']+index,'last_op':operation}
+            chunks[object_bucket(key)]['records'][key]=updated
+            changes.append(change_from_record(key,updated))
+        packed=[];size=room['storage_bytes']
+        for bucket,chunk in chunks.items():
+            try:payload=encode_block(chunk['records'])
+            except ValueError:raise BoardError('Zaznaczenie jest za duże. Wybierz mniejszy obszar.',409) from None
+            size+=len(payload)-chunk['size']
+            packed.append((board_id,bucket,payload,max(row['version'] for row in chunk['records'].values()),len(payload)))
+        if size>MAX_BOARD_DATA_BYTES and size>room['storage_bytes']:raise BoardError('Zapis tablicy osiągnął 5 MB.',409)
+        for entry in packed:
+            execute('''INSERT INTO wb_chunks(board_id,bucket,payload,version,size) VALUES(?,?,?,?,?)
+                ON CONFLICT(board_id,bucket) DO UPDATE SET payload=excluded.payload,version=excluded.version,size=excluded.size''',entry)
+        execute('UPDATE wb_boards SET revision=?,storage_bytes=?,updated_at=? WHERE id=?',(room['revision']+len(items),size,now_iso(),board_id))
+        db.commit();return {'changes':changes}
+    except Exception:
+        db.rollback();raise
+
+
+def heartbeat(board_id, client_id, user_id):
+    board_by_id(board_id)
+    now = time.time()
+    execute("DELETE FROM wb_presence WHERE last_seen<?", (now - 90,))
+    execute("""INSERT INTO wb_presence(board_id,client_id,user_id,last_seen) VALUES(?,?,?,?)
+        ON CONFLICT(board_id,client_id) DO UPDATE SET user_id=excluded.user_id,last_seen=excluded.last_seen""",
+        (board_id, checked_key(client_id), user_id, now))
+    get_db().commit()
+
+
+def store_image(board_id, image_id, raw, mime):
+    board_by_id(board_id)
+    db = get_db()
+    try:
+        execute("UPDATE wb_boards SET updated_at=? WHERE id=?", (now_iso(), board_id))
+        existing = execute("SELECT id FROM wb_images WHERE board_id=? AND id=?", (board_id, image_id)).fetchone()
+        if not existing:
+            size = execute("SELECT COALESCE(SUM(size),0) AS n FROM wb_images WHERE board_id=?", (board_id,)).fetchone()["n"]
+            if size + len(raw) > MAX_BOARD_IMAGE_BYTES:
+                raise BoardError("Limit zdjęć tej tablicy wynosi 20 MB.", 413)
+            digest=hashlib.sha256(raw).hexdigest()
+            execute("INSERT INTO wb_image_blobs(id,mime,data,size) VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING",
+                    (digest,mime,raw,len(raw)))
+            execute("INSERT INTO wb_images(board_id,id,mime,data,size,blob_id) VALUES(?,?,?,?,?,?)",
+                    (board_id, image_id, mime, b"", len(raw),digest))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise

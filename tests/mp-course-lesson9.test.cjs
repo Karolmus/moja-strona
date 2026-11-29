@@ -82,6 +82,11 @@ test('Lesson 9 open answer keys are accepted, including symbolic function formul
     const fields = context.getInputFields(task);
     for (const field of fields) {
       assert(context.isInputFieldAnswerCorrect(field.answers[0], field), `${task.file}: ${field.label}`);
+      if (/x/.test(field.answers[0])) {
+        for (const prefix of ['f(x)=', ' f ( x ) = ', 'y = ', 'g(x)=']) {
+          assert(context.isInputFieldAnswerCorrect(prefix + field.answers[0], field), `${task.file}: ${prefix}`);
+        }
+      }
       if (/x/.test(field.answers[0])) assert.equal(field.math, false, 'Numeric-only editor must not reject symbolic x');
       assert(!context.isInputFieldAnswerCorrect('błędna odpowiedź', field), task.file);
     }
@@ -98,6 +103,48 @@ test('Lesson 9 open answer keys are accepted, including symbolic function formul
     assert.equal(proof.teacherGraded, true);
     assert.equal(proof.maxPoints, 2);
   }
+});
+
+test('Function assignments do not accept malformed notation, wrong formulas or executable code', () => {
+  const field = context.getInputFields(tasks.find(task => task.file === 'zd4.1.webp'))[0];
+  for (const value of ['f(x)==(x+1)^2-4', 'f(x)=f(x)=(x+1)^2-4', 'f(x)=(x+1)^2-3',
+    'x=(x+1)^2-4', 'function(x)=(x+1)^2-4', 'f(x)=alert(1)', 'f(x)=(x+1)^2-4;1',
+    'f(x)=(x+1)^2-4<script>']) assert(!context.isInputFieldAnswerCorrect(value, field), value);
+  assert(!context.isTypedAnswerCorrect('f(x)=3', ['3']), 'A numeric answer is not a function definition');
+});
+
+test('Set fields offer empty and real sets without revealing which answer is correct', () => {
+  const numericSet = context.getInputFields({inputs:[{label:'Zbiór',answer:'{8;9}',control:'set',math:true}]})[0];
+  assert.equal(numericSet.math, false, 'Even explicitly numeric sets do not invoke scalar validation');
+  assert.deepEqual(Array.from(numericSet.mathTools), ['empty-set','reals']);
+  for (const task of tasks) {
+    for (const field of context.getInputFields(task).filter(field => field.control === 'interval')) {
+      assert(field.mathTools.includes('empty-set'), `${task.file}: empty set`);
+      assert(field.mathTools.includes('reals'), `${task.file}: real numbers`);
+      assert.equal(field.math, false, 'Numeric preview must not reject set notation');
+    }
+  }
+  for (const [file, value] of [['4.3.webp','∅'], ['4.5.webp','ℝ']]) {
+    const field = context.getInputFields(tasks.find(task => task.file === file))[0];
+    assert(context.isInputFieldAnswerCorrect(value, field), file);
+  }
+  for (const [expected, good, bad] of [['{}','∅','ℝ'], ['R','ℝ','∅'], ['{8;9}','{9,8}','∅']]) {
+    const field = {control:'set',answers:[expected]};
+    assert(context.isInputFieldAnswerCorrect(good, field));
+    assert(!context.isInputFieldAnswerCorrect(bad, field));
+  }
+});
+
+test('Extrema use y_min/y_max prompts and preserve stored answer labels', () => {
+  const prompts = {'Minimum':'y_min', 'Argument minimum':'x dla którego zachodzi y_min',
+    'Maksimum':'y_max', 'Argumenty maksimum':'x dla którego zachodzi y_max'};
+  for (const task of tasks) for (const field of task.inputs || []) {
+    if (prompts[field.label]) assert.equal(field.prompt, prompts[field.label], task.file);
+  }
+  const argumentsField = tasks.find(task => task.file === '5.4.webp').inputs[3];
+  assert.equal(argumentsField.control, 'values', 'Several extrema arguments do not need equation-type modes');
+  const field = context.getInputFields(tasks.find(task => task.file === '5.4.webp'))[3];
+  assert(context.isInputFieldAnswerCorrect('0;-1', field));
 });
 
 test('Updated PDF keys match new inequalities, ABCD tasks, signs and review questions', () => {
@@ -139,7 +186,8 @@ test('Homework tools match the requested fields without unnecessary equation mod
   }
   const tools = ['paren-left','paren-right','bracket-left','bracket-right','infinity','union'];
   for (const file of ['zd4.2.webp','zd7.1.webp','zd7.2.webp','zd9.3.webp','zd18.webp']) {
-    for (const field of fields(file)) assert.deepEqual(Array.from(field.mathTools), tools, file);
+    for (const field of fields(file)) assert.deepEqual(Array.from(field.mathTools),
+      field.control === 'interval' ? [...tools,'empty-set','reals'] : tools, file);
   }
   assert(fields('zd6.webp').every(field => !field.math && field.mathTools.length === 0));
   const zeros = fields('zd8.webp').find(field => field.label === 'Miejsca zerowe');

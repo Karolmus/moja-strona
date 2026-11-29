@@ -1,0 +1,112 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const geometry=require('../static/whiteboard-geometry.js');
+const model=require('../static/whiteboard-model.js');
+const ink=import('../static/whiteboard-ink.mjs');
+
+test('smooth strokes produce closed curves for taps, curves and pressure samples',async()=>{
+    const {inkObject,inkPath}=await ink;
+    const shapes=[[[0,0,.5]],[[0,0,.2],[10,10,.4],[20,0,.8],[30,10,.4]],
+        Array.from({length:100},(_,i)=>[i*2,Math.sin(i/8)*20,.5])];
+    for(const samples of shapes){
+        const value=inkObject(samples,{x:0,y:0},'#202631',4,true);
+        const path=inkPath(value);
+        assert.match(path,/^M .* Q .* Z$/);
+        assert.doesNotMatch(path,/NaN|Infinity/);
+        assert.equal(value.points.length/2,value.pressures.length);
+        assert.equal(value.smooth,true);
+    }
+    const soft=inkObject([[0,0,.1],[40,0,.1]],{x:0,y:0},'#202631',8,true);
+    const firm=inkObject([[0,0,1],[40,0,1]],{x:0,y:0},'#202631',8,true);
+    assert.notEqual(inkPath(soft),inkPath(firm));
+});
+test('long strokes remain compact with exact endpoints and paired pressure',async()=>{
+    const {sampleStroke,inkObject}=await ink;
+    const samples=Array.from({length:6000},(_,i)=>[i/2,Math.sin(i/30)*20,(i%100)/100]);
+    const reduced=sampleStroke(samples);
+    assert.equal(reduced.length,900);
+    assert.deepEqual(reduced[0],samples[0]);assert.deepEqual(reduced.at(-1),samples.at(-1));
+    const payload=inkObject(samples,{x:0,y:0},'#202631',4,true);
+    assert.ok(Buffer.byteLength(JSON.stringify(payload))<28000);
+    assert.equal(payload.pressures.length,payload.points.length/2);
+    assert.ok(payload.pressures.every(p=>p>=.05&&p<=1));
+});
+test('every mathematical diagram has finite normalized primitives',()=>{
+    assert.equal(geometry.types.length,19);
+    for(const type of geometry.types){
+        for(const [w,h] of [[1,1],[240,180],[400,400]]){
+            const items=geometry.primitives(type,w,h);
+            assert.ok(items.length,type);
+            for(const item of items){
+                assert.ok(['line','arrow','ellipse','text'].includes(item.kind));
+                for(const [key,value] of Object.entries(item)){
+                    if(typeof value==='number') assert.ok(Number.isFinite(value),`${type}: ${key}`);
+                    if(Array.isArray(value))assert.ok(value.every(Number.isFinite));
+                }
+            }
+        }
+    }
+    assert.deepEqual(geometry.primitives('unknown',200,100),[]);
+    assert.ok(geometry.primitives('cube',200,200).some(p=>p.dash));
+    assert.ok(geometry.primitives('axes',240,180).some(p=>p.text==='x'));
+    assert.ok(geometry.primitives('axes',240,180).some(p=>p.text==='y'));
+});
+test('circles, cubes and spheres preserve equal bounding sides in all directions',()=>{
+    for(const tool of ['circle','diagram:cube','diagram:sphere']){
+        for(const end of [{x:100,y:70},{x:-100,y:40},{x:50,y:-120}]){
+            const shape=model.shape(tool,{x:0,y:0},end,'#202631',2);
+            assert.equal(shape.width,shape.height);
+            assert.ok(shape.width>0);
+        }
+    }
+    assert.equal(model.shape('diagram:cuboid',{x:0,y:0},{x:240,y:100},'#202631',2).height,100);
+});
+
+function sanitizer(){
+    const source=fs.readFileSync(require.resolve('../static/whiteboard-math.js'),'utf8');
+    const body=source.slice(source.indexOf('    function sanitize('),source.indexOf('    async function render('));
+    return vm.runInNewContext(body+';sanitize',{Set,Number,Math,Error,
+        XMLSerializer:class{serializeToString(svg){return JSON.stringify(Object.fromEntries(svg.attrs));}}});
+}
+function node(tag,attrs={}){
+    return {localName:tag,attrs:new Map(Object.entries(attrs)),
+        get attributes(){return [...this.attrs].map(([name,value])=>({name,value}));},
+        getAttribute(name){return this.attrs.get(name)??null;},setAttribute(name,value){this.attrs.set(name,value);},
+        removeAttribute(name){this.attrs.delete(name);}};
+}
+function svg(children=[]){
+    return Object.assign(node('svg',{viewBox:'0 -500 3000 1000'}),{querySelector(){return null;},querySelectorAll(){return children;}});
+}
+test('formula SVG sanitation removes event handlers and rejects links and active markup',()=>{
+    const sanitize=sanitizer();
+    const path=node('path',{d:'M0 0 L10 10',onload:'alert(1)',style:'background:url(https://bad.test)'});
+    const result=sanitize(svg([path]),'#202631',32);
+    assert.equal(result.width,96);assert.equal(result.height,32);
+    assert.equal(path.getAttribute('onload'),null);assert.equal(path.getAttribute('style'),null);
+    for(const child of [node('script'),node('foreignObject'),node('a'),node('use',{href:'https://bad.test/a'}),node('path',{fill:'url(https://bad.test)'})]){
+        assert.throws(()=>sanitize(svg([child]),'#202631',32));
+    }
+    const error=svg();error.querySelector=()=>({});assert.throws(()=>sanitize(error,'#202631',32));
+});
+test('formula validation rejects oversized or invalid input before loading the engine',async()=>{
+    const source=fs.readFileSync(require.resolve('../static/whiteboard-math.js'),'utf8');
+    const window={};vm.runInNewContext(source,{window,Promise,Number,Error});
+    for(const args of [[''],['x'.repeat(1201)],['x',NaN],['x',2],['x',32,'url(x)'],[null]]){
+        await assert.rejects(window.DSWhiteboardMath.render(...args));
+    }
+});
+test('drawing samples are coalesced and rendered per animation frame without a new server service',()=>{
+    const source=fs.readFileSync(require.resolve('../static/whiteboard.js'),'utf8');
+    assert.match(source,/getCoalescedEvents/);
+    assert.match(source,/requestAnimationFrame\(renderDraft\)/);
+    assert.match(source,/cancelAnimationFrame\(draftFrame\)/);
+    assert.match(source,/pointerType==='pen'/);
+    assert.match(source,/Ink\.inkPath\(value,false\)/);
+    assert.match(source,/mediaFor\(value\)/);
+    const math=fs.readFileSync(require.resolve('../static/whiteboard-math.js'),'utf8');
+    assert.match(math,/fontCache:'none'/);
+    assert.match(math,/\['autoload','require'/);
+    assert.doesNotMatch(math,/cdnjs|unpkg|jsdelivr/);
+});

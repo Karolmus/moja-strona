@@ -94,12 +94,13 @@ body {
 
 .student-form-fields {
     display: grid;
-    grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr)) auto;
+    grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)) auto;
     align-items: end;
     gap: 10px;
 }
 .student-form-fields .field { min-width: 0; }
 .student-form-fields input:not([type="hidden"]) { height: 40px; min-height: 40px; }
+.student-form-fields select { height:40px; min-height:40px; width:100%; min-width:0; }
 .student-form-identity {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -2393,6 +2394,22 @@ footer {
     }
 }
 </style>
+<style>
+.teacher-entry { padding:16px 0; border-bottom:1px solid #d6deea; }
+[hidden] { display:none !important; }
+.teacher-heading { display:flex; gap:12px; align-items:baseline; flex-wrap:wrap; }
+.teacher-heading span { font-size:12px; color:#657084; }
+.teacher-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+.teacher-students { margin-top:12px; font-size:13px; }
+.teacher-students > div { display:flex; justify-content:space-between; gap:12px; align-items:center; padding:6px 0; }
+.teacher-assignment { display:flex; align-items:center; gap:8px; font-size:12px; margin-top:8px; }
+.teacher-assignment select { min-width:0; max-width:100%; padding:7px; border:1px solid #d6deea; border-radius:3.4px; background:white; }
+.teacher-form { display:flex; gap:12px; flex-wrap:wrap; align-items:end; margin-top:24px; }
+.teacher-form h3 { flex-basis:100%; margin:0; }
+.teacher-form label { display:grid; gap:6px; flex:1 1 180px; font-size:12px; }
+.teacher-form input { width:100%; min-width:0; padding:9px; border:1px solid #d6deea; border-radius:3.4px; }
+@media(max-width:600px) { .teacher-students > div { align-items:start; flex-direction:column; } }
+</style>
 </head>
 
 <body>
@@ -2403,6 +2420,7 @@ footer {
     <div class="admin-toolbar">
         <div class="admin-tabs" role="tablist" aria-label="Sekcje panelu admina">
             <button class="admin-tab-btn active" type="button" data-admin-tab="students">Uczniowie</button>
+            <button class="admin-tab-btn" type="button" data-admin-tab="teachers" data-admin-only>Nauczyciele</button>
             <button class="admin-tab-btn" type="button" data-admin-tab="messages-prospect">Nowe zapisy <span id="prospectMessageBadge" class="admin-tab-badge"></span></button>
             <button class="admin-tab-btn" type="button" data-admin-tab="messages-failed" aria-label="Nieudane próby zapisania się"><span class="admin-tab-long-label" aria-hidden="true">Nieudane próby zapisania się</span><span class="admin-tab-short-label" aria-hidden="true">Nieudane zapisy</span><span id="failedSignupBadge" class="admin-tab-badge"></span></button>
             <button class="admin-tab-btn" type="button" data-admin-tab="messages-parent">Rodzice uczniów <span id="parentMessageBadge" class="admin-tab-badge"></span></button>
@@ -2410,6 +2428,7 @@ footer {
             <button class="admin-tab-btn" type="button" data-admin-tab="analytics">Ruch na stronie <span id="analyticsTodayBadge" class="admin-tab-badge" title="Użytkownicy dzisiaj"></span></button>
         </div>
         <div class="admin-header-actions">
+            <a class="btn secondary" href="tablica.html">Tablica</a>
             <a class="btn secondary" id="coursePreviewLink" href="zadania.html?category=kurs">Podgląd kursów</a>
         </div>
     </div>
@@ -2474,6 +2493,10 @@ footer {
                     <input id="studentEmail" name="email" type="text" inputmode="text" required maxlength="254" autocomplete="username" spellcheck="false">
                 </div>
                 <div class="field">
+                    <label for="studentLearningMode">Tryb nauki</label>
+                    <select id="studentLearningMode" name="learning_mode"><option value="course">Kurs</option><option value="school">Przygotowanie szkolne</option></select>
+                </div>
+                <div class="field">
                     <label for="studentPassword">Hasło startowe</label>
                     <input id="studentPassword" name="password" minlength="8" maxlength="128" autocomplete="new-password">
                 </div>
@@ -2500,6 +2523,18 @@ footer {
     </div>
     </div>
 
+    <section class="panel admin-tab-panel" id="teachersTab">
+        <h2>Nauczyciele</h2>
+        <div id="teacherList"></div>
+        <form id="teacherForm" class="teacher-form">
+            <h3>Dodaj nauczyciela</h3>
+            <label>Imię i nazwisko<input name="display_name" maxlength="120" required></label>
+            <label>E-mail / login<input name="email" maxlength="254" required autocomplete="username"></label>
+            <label>Hasło startowe<input name="password" minlength="8" maxlength="128" autocomplete="new-password"></label>
+            <button class="btn" type="submit">Dodaj nauczyciela</button>
+        </form>
+        <p id="teacherStatus" role="status"></p>
+    </section>
     <section class="panel messages-panel admin-tab-panel" id="messagesTab">
         <div class="panel-heading">
             <div class="messages-heading-copy">
@@ -2663,9 +2698,10 @@ footer {
     </nav>
 </footer>
 
-<script src="static/auth.js?v=20261020-passive-notices"></script>
+<script src="static/auth.js?v=20261128-role-navigation"></script>
 <script src="static/course-videos.js?v=20261014-mp6-eq"></script>
-<script src="static/admin-training.js?v=20261115"></script>
+<script src="static/admin-training.js?v=20261125-active-topics"></script>
+<script src="static/admin-teachers.js?v=20261128-teachers"></script>
 <script>
 const levelLabels = {
     matura_podstawowa: "Matura podstawowa",
@@ -2750,6 +2786,8 @@ const RECRUITMENT_CAMPAIGN_LINKS = [
 const coursePreviewLink = document.getElementById("coursePreviewLink");
 const studentForm = document.getElementById("studentForm");
 const studentTable = document.getElementById("studentTable");
+let isPanelAdmin = true;
+let teacherPanel;
 const adminStatus = document.getElementById("adminStatus");
 const progressDetail = document.getElementById("studentProgressTemplate").content.firstElementChild.cloneNode(true);
 const reviewTasks = progressDetail.querySelector("#reviewTasks");
@@ -3458,6 +3496,12 @@ function buildCredentialsCell(student){
     wrap.appendChild(parentItem);
     wrap.appendChild(loginActions);
 
+    if(!isPanelAdmin){
+        wrap.querySelectorAll("button").forEach(control => {
+            if(["Zmień link", "Utwórz link", "Nadaj nowe"].includes(control.textContent)) control.remove();
+        });
+    }
+
     cell.appendChild(wrap);
 
     return cell;
@@ -3712,6 +3756,7 @@ function renderStudents(){
         toggle.setAttribute("aria-controls", `student-details-${student.id}`);
         name.className = "student-summary-name";
         name.textContent = studentDisplayName(student);
+        if(student.learning_mode==='school'){const mode=document.createElement('small');mode.style.display='block';mode.textContent='Przygotowanie szkolne';name.appendChild(mode);}
         level.className = "student-summary-level";
         level.textContent = shortLevels[student.level] || levelLabels[student.level] || "-";
         level.title = levelLabels[student.level] || student.level || "";
@@ -3783,6 +3828,8 @@ function renderStudents(){
         accessLabel.textContent = "Udostępnij część główną kursu ze sprawdzaniem odpowiedzi";
         access.append(checkbox, accessLabel);
         account.append(accountHeading, dates, buildProgressCell(student).firstElementChild, access, actions);
+        if(!isPanelAdmin){access.remove();actions.remove();}
+        else if(teacherPanel) account.appendChild(teacherPanel.assignment(student));
         overviewGrid.append(credentials, account);
         overview.append(overviewSummary, overviewGrid);
         expanded.append(progressDetail, overview);
@@ -3826,6 +3873,7 @@ async function saveSitePrices(event){
 }
 
 function setAdminTab(tab){
+    if(!isPanelAdmin && tab !== "students") return;
     const showMessages = ["messages-prospect", "messages-failed", "messages-parent"].includes(tab);
     const showPrices = tab === "prices";
     const showAnalytics = tab === "analytics";
@@ -3847,6 +3895,8 @@ function setAdminTab(tab){
     messagesTab.classList.toggle("active", showMessages);
     pricesTab.classList.toggle("active", showPrices);
     analyticsTab.classList.toggle("active", showAnalytics);
+    document.getElementById("teachersTab").classList.toggle("active", tab === "teachers");
+    if(tab === "teachers") teacherPanel?.refresh().catch(error => showStatus(error.message));
 
     if(showMessages){
         const parentMessages = currentMessageOrigin === "parent";
@@ -6679,7 +6729,8 @@ studentForm.addEventListener("submit", async event => {
         display_name: formData.get("display_name"),
         email: formData.get("email"),
         level: formData.get("level"),
-        password: formData.get("password")
+        password: formData.get("password"),
+        learning_mode: formData.get("learning_mode") || "course"
     };
 
     try {
@@ -6755,19 +6806,27 @@ async function boot(){
         return false;
     }
 
-    if(!session.authenticated || session.user.role !== "admin"){
+    if(!session.authenticated || !["admin", "teacher"].includes(session.user.role)){
         settleAdminSession(false);
         window.location.href = "login.html";
         return false;
     }
 
     adminSessionVerified = true;
+    isPanelAdmin = session.user.role === "admin";
+    document.body.classList.toggle("teacher-panel", !isPanelAdmin);
+    document.querySelectorAll('.admin-tab-btn:not([data-admin-tab="students"])').forEach(button => {button.hidden = !isPanelAdmin;});
+    if(isPanelAdmin) teacherPanel = window.DSTeachers.create({reloadStudents:loadStudents});
     settleAdminSession(true);
-    void loadAnalyticsBadge();
+    if(isPanelAdmin) void loadAnalyticsBadge();
 
     try {
+        if(isPanelAdmin){
+            try { await teacherPanel.refresh(); }
+            catch(error){ showStatus(error.message || "Nie udało się wczytać nauczycieli."); }
+        }
         await loadStudents();
-        await Promise.all([loadSitePrices(), loadMessages()]);
+        if(isPanelAdmin) await Promise.all([loadSitePrices(), loadMessages()]);
     } catch(error) {
         if(error?.name !== "AbortError"){
             showStatus(error.message || "Nie udało się wczytać części danych panelu.");

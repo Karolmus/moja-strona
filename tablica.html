@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' http://127.0.0.1:5000 http://localhost:5000 https://deltasigma-calculators.onrender.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'">
+<title>Tablica | Delta Sigma</title>
+<link rel="icon" href="img/logo3.png">
+<link rel="stylesheet" href="static/whiteboard.css?v=20261129-student-links">
+<script src="static/security.js?v=20260914-remember" defer></script>
+<script src="static/auth.js?v=20261128-role-navigation" defer></script>
+<script src="static/whiteboard-access.js?v=20261129-student-links" defer></script>
+<script src="static/lib/konva/konva.min.js?v=10.11.0" defer></script>
+<script src="static/whiteboard-model.js?v=20261128-shortcuts" defer></script>
+<script src="static/whiteboard-live.js?v=20261128-live" defer></script>
+<script src="static/whiteboard-header.js?v=20261128-crisp-compressed" defer></script>
+<script src="static/whiteboard-geometry.js?v=20261129-student-links" defer></script>
+<script src="static/whiteboard-functions.js?v=20261128-asymptotes" defer></script>
+<script src="static/whiteboard-eraser.js?v=20261128-students" defer></script>
+<script src="static/whiteboard-math.js?v=20261128-math" defer></script>
+<script src="static/whiteboard-materials.js?v=20261128-selection" defer></script>
+<script src="static/whiteboard-pdf.js?v=20261128-async" defer></script>
+<script src="static/whiteboard.js?v=20261129-student-links" defer></script>
+</head>
+<body>
+<div id="accessGate" class="access-gate" role="status">Sprawdzanie dostępu...</div>
+<main id="boardApp" hidden>
+    <header class="board-header">
+        <a class="icon-button" id="backToAccount" href="profil.html" aria-label="Konto" data-tooltip="Konto"><img src="img/logo3.png" alt="Delta Sigma"></a>
+        <button class="icon-button" id="boardLibraryButton" aria-label="Moje tablice" data-tooltip="Moje tablice" hidden><img src="static/icons/board/grid-2x2.svg" alt=""></button>
+        <strong id="currentBoardTitle" hidden>Moje tablice</strong>
+        <select id="studentSelect" aria-label="Uczeń" hidden><option value="">Wybierz ucznia</option></select>
+        <select id="boardSelect" aria-label="Tablica"><option value="">Wybierz tablicę</option></select>
+        <button class="icon-button" id="newBoard" aria-label="Dodaj tablicę z dzisiejszą datą" data-tooltip="Dodaj tablicę z dzisiejszą datą"><img src="static/icons/board/plus.svg" alt=""></button>
+        <div class="header-spacer"></div>
+        <div id="participants" class="participants" aria-label="Uczestnicy"><span class="presence"><img src="static/icons/board/users.svg" alt=""><span id="participantCount">0</span></span></div>
+        <button class="icon-button" id="shareBoard" aria-label="Link ucznia do tablic" data-tooltip="Link ucznia do tablic" aria-expanded="false" aria-controls="studentLinkMenu"><img src="static/icons/board/copy.svg" alt=""></button>
+        <button class="icon-button" id="exportPdf" aria-label="Pobierz PDF" data-tooltip="Pobierz PDF"><img src="static/icons/board/file-down.svg" alt=""></button>
+        <div id="studentLinkMenu" class="student-link-menu" hidden><button id="copyStudentLink" type="button">Kopiuj link ucznia</button><button id="resetStudentLink" type="button">Wygeneruj nowy link</button></div>
+    </header>
+    <section id="boardLibrary" class="board-library" aria-label="Moje tablice" hidden>
+        <h1>Moje tablice</h1>
+        <p id="boardLibraryStatus" role="status">Wczytywanie...</p>
+        <div id="boardLibraryList" class="board-library-list"></div>
+    </section>
+    <div class="board-workspace" id="workspace">
+        <a id="addFirstStudent" class="panel-primary board-empty-action" href="admin.html" hidden>Dodaj ucznia</a>
+        <div id="boardPaper" class="board-paper" aria-hidden="true"></div>
+        <div id="boardImages" class="photo-layer"></div>
+        <div id="boardCalculators" class="calculator-layer"></div>
+        <div id="boardCanvas" role="application" aria-label="Tablica do rysowania" tabindex="0"></div>
+        <div id="boardCursors" class="cursor-layer" aria-hidden="true"><div id="localBoardCursor" class="board-cursor local-board-cursor" hidden><img src="static/icons/board/pencil.svg" alt=""></div></div>
+        <div class="board-toolbar" role="toolbar" aria-label="Narzędzia tablicy">
+            <div class="tool-group primary-tools" role="group" aria-label="Podstawowe narzędzia">
+                <button class="icon-button" data-tool="hand" aria-label="Przesuń tablicę" data-tooltip="Przesuń tablicę" aria-pressed="false"><img src="static/icons/board/hand.svg" alt=""></button>
+                <button class="icon-button mobile-extra" data-tool="select" aria-label="Zaznacz" data-tooltip="Zaznacz" aria-pressed="false"><img src="static/icons/board/mouse-pointer-2.svg" alt=""></button>
+                <button class="icon-button" data-tool="pen" aria-label="Pisak" data-tooltip="Pisak" aria-pressed="true"><img src="static/icons/board/pencil.svg" alt=""></button>
+                <button class="icon-button mobile-extra" data-tool="line" aria-label="Linia" data-tooltip="Linia" aria-pressed="false"><img src="static/icons/board/minus.svg" alt=""></button>
+                <button class="icon-button mobile-extra" data-line-style="solid" aria-label="Linia ciągła" data-tooltip="Linia ciągła" aria-pressed="true"><span class="line-sample solid"></span></button>
+                <button class="icon-button mobile-extra" data-line-style="dashed" data-shortcut="s" aria-keyshortcuts="S" aria-label="Linia przerywana" data-tooltip="Linia przerywana (S)" aria-pressed="false"><span class="line-sample dashed"></span></button>
+                <button class="icon-button mobile-extra" id="showLessons" data-teacher-tool aria-label="Lekcje MP i EO" data-tooltip="Lekcje MP i EO" aria-expanded="false" hidden><img src="static/icons/board/book-open.svg" alt=""></button>
+                <button class="icon-button mobile-extra" id="toggleGeometry" data-shortcut="b" aria-keyshortcuts="B" aria-label="Figury i bryły" data-tooltip="Figury i bryły (B)" aria-expanded="false" aria-controls="geometryToolbar"><img src="static/icons/board/shapes.svg" alt=""></button>
+                <button class="icon-button mobile-extra" data-tool="eraser" aria-label="Gumka obiektowa" data-tooltip="Gumka obiektowa" aria-pressed="false"><img src="static/icons/board/square-x.svg" alt=""></button>
+                <button class="icon-button mobile-extra" data-tool="erase" aria-label="Gumka punktowa" data-tooltip="Gumka punktowa" aria-pressed="false"><img src="static/icons/board/eraser.svg" alt=""></button>
+            </div>
+            <button class="icon-button" id="moreToolsToggle" aria-label="Więcej narzędzi" aria-expanded="false" aria-controls="moreTools"><img src="static/icons/board/chevron-down.svg" alt=""></button>
+            <div id="moreTools">
+            <div class="tool-group widths" aria-label="Grubość pisaka">
+                <label class="stroke-slider"><input id="strokeWidth" type="range" min="0" max="6" step="1" value="1" list="strokeTicks" aria-label="Grubość pisaka" aria-valuetext="2"><output id="strokeValue" for="strokeWidth">2</output></label>
+                <datalist id="strokeTicks"><option value="0"></option><option value="1"></option><option value="2"></option><option value="3"></option><option value="4"></option><option value="5"></option><option value="6"></option></datalist>
+            </div>
+            <div class="tool-group" id="drawingTools">
+                <button class="icon-button" id="insertCalculator" aria-label="Kalkulator" data-tooltip="Kalkulator"><img src="static/icons/board/calculator.svg" alt=""></button>
+            </div>
+            <div class="tool-group palette" aria-label="Kolor">
+                <button class="swatch black" data-color="#202631" aria-label="Czarny" aria-pressed="true" data-tooltip="Czarny"></button>
+                <button class="swatch blue" data-color="#2563eb" aria-label="Niebieski" aria-pressed="false" data-tooltip="Niebieski"></button>
+                <button class="swatch red" data-color="#dc2626" aria-label="Czerwony" aria-pressed="false" data-tooltip="Czerwony"></button>
+                <button class="swatch green" data-color="#16865c" aria-label="Zielony" aria-pressed="false" data-tooltip="Zielony"></button>
+                <button class="swatch purple" data-color="#702fa0" aria-label="Fioletowy" aria-pressed="false" data-tooltip="Fioletowy"></button>
+                <button class="swatch" style="background:#e77817" data-color="#e77817" aria-label="Pomarańczowy" aria-pressed="false" data-tooltip="Pomarańczowy"></button>
+                <button class="swatch" style="background:#c79c08" data-color="#c79c08" aria-label="Żółty" aria-pressed="false" data-tooltip="Żółty"></button>
+                <button class="swatch" style="background:#0891b2" data-color="#0891b2" aria-label="Turkusowy" aria-pressed="false" data-tooltip="Turkusowy"></button>
+                <button class="swatch" style="background:#db4186" data-color="#db4186" aria-label="Różowy" aria-pressed="false" data-tooltip="Różowy"></button>
+                <button class="swatch" style="background:#7b8491" data-color="#7b8491" aria-label="Szary" aria-pressed="false" data-tooltip="Szary"></button>
+                <input type="color" id="customColor" value="#202631" aria-label="Inny kolor" title="Inny kolor">
+            </div>
+            <div class="tool-group history-tools">
+                <button class="icon-button" id="undoBoard" aria-label="Cofnij" data-tooltip="Cofnij" disabled><img src="static/icons/board/undo-2.svg" alt=""></button>
+                <button class="icon-button" id="redoBoard" aria-label="Ponów" data-tooltip="Ponów" disabled><img src="static/icons/board/redo-2.svg" alt=""></button>
+                <button class="icon-button" id="deleteObject" aria-label="Usuń zaznaczenie" data-tooltip="Usuń zaznaczenie" disabled><img src="static/icons/board/trash-2.svg" alt=""></button>
+            </div>
+            <div class="tool-group authoring-tools">
+                <button class="icon-button" data-tool="text" data-teacher-tool aria-label="Tekst" data-tooltip="Tekst" aria-pressed="false"><img src="static/icons/board/type.svg" alt=""></button>
+                <button class="icon-button" id="insertFormula" data-teacher-tool aria-label="Wzór matematyczny" data-tooltip="Wzór matematyczny"><img src="static/icons/board/sigma.svg" alt=""></button>
+                <button class="icon-button" id="showSheets" data-teacher-tool aria-label="Karty wzorów" data-tooltip="Karty wzorów"><img src="static/icons/board/scissors.svg" alt=""></button>
+            </div>
+            </div>
+        </div>
+        <div id="textEditor" class="inline-editor text-editor" hidden>
+            <form id="textForm">
+                <div class="inline-editor-actions">
+                    <input id="textSize" type="number" min="12" max="96" value="24" required aria-label="Wielkość tekstu">
+                    <button class="icon-button" type="submit" aria-label="Zapisz tekst" data-tooltip="Zapisz tekst (Ctrl/Cmd+Enter)"><img src="static/icons/board/check.svg" alt=""></button>
+                    <button class="icon-button" type="button" data-cancel-editor="text" aria-label="Anuluj tekst" data-tooltip="Anuluj (Esc)"><img src="static/icons/board/x.svg" alt=""></button>
+                </div>
+                <textarea id="boardText" rows="1" wrap="off" maxlength="2000" required aria-label="Tekst na tablicy"></textarea>
+            </form>
+        </div>
+        <div id="mathEditor" class="inline-editor math-editor" hidden>
+            <form id="mathForm">
+                <div id="mathPreview" class="math-preview" aria-label="Podgląd wzoru" aria-live="polite"></div>
+                <div class="inline-math-controls">
+                    <div class="inline-editor-actions">
+                        <input id="mathSize" type="number" min="12" max="96" value="32" required aria-label="Wielkość równania">
+                        <button class="icon-button" id="submitMath" type="submit" disabled aria-label="Zapisz równanie" data-tooltip="Zapisz równanie (Enter)"><img src="static/icons/board/check.svg" alt=""></button>
+                        <button class="icon-button" type="button" data-cancel-editor="math" aria-label="Anuluj równanie" data-tooltip="Anuluj (Esc)"><img src="static/icons/board/x.svg" alt=""></button>
+                    </div>
+                    <div id="mathTemplates" class="math-templates" role="toolbar" aria-label="Symbole matematyczne"></div>
+                    <textarea id="mathInput" rows="2" maxlength="1200" required spellcheck="false" aria-label="Wzór równania"></textarea>
+                    <div id="mathError" class="math-error" role="status"></div>
+                </div>
+            </form>
+        </div>
+        <div id="graphEditor" class="inline-editor graph-editor" hidden>
+            <form id="graphForm">
+                <div class="panel-heading"><strong>Wzór funkcji</strong><button type="button" class="icon-button" data-cancel-editor="graph" aria-label="Zamknij wzór funkcji"><img src="static/icons/board/x.svg" alt=""></button></div>
+                <label class="graph-mode-label" for="graphMode">Funkcja</label>
+                <select id="graphMode"><option value="custom">Własny wzór</option><option value="linear">Liniowa</option><option value="quadratic">Kwadratowa</option></select>
+                <div class="graph-definition"><input id="graphName" value="f" maxlength="1" pattern="[a-df-wyz]" aria-label="Oznaczenie funkcji" autocomplete="off" required><span><math><mo>(</mo><mi>x</mi><mo>)</mo><mo>=</mo></math></span><span id="graphPresetExpression" hidden></span></div>
+                <input id="graphExpression" maxlength="200" autocomplete="off" spellcheck="false" placeholder="x^2 - 4" aria-label="Wzór funkcji">
+                <div id="graphCoefficients" class="graph-coefficients" hidden>
+                    <label>a<input id="graphA" value="1" maxlength="24" inputmode="text" autocomplete="off" aria-label="Współczynnik a"></label>
+                    <label>b<input id="graphB" value="0" maxlength="24" inputmode="text" autocomplete="off" aria-label="Współczynnik b"></label>
+                    <label id="graphCLabel">c<input id="graphC" value="0" maxlength="24" inputmode="text" autocomplete="off" aria-label="Współczynnik c"></label>
+                </div>
+                <div id="graphDefinitions" class="graph-definitions"></div>
+                <div class="graph-scales">
+                    <label><span id="graphXStepLabel">Skala X</span><input id="graphXStep" type="number" min="0.01" max="100000" step="any" value="1" required></label>
+                    <label>Skala Y<input id="graphYStep" type="number" min="0.01" max="100000" step="any" value="1" required></label>
+                </div>
+                <div id="graphError" class="math-error" role="status"></div>
+                <button id="submitGraph" type="submit" class="panel-primary">Zastosuj</button>
+            </form>
+        </div>
+        <div id="geometryToolbar" class="geometry-toolbar" role="toolbar" aria-label="Figury i bryły" hidden></div>
+        <aside id="lessonPanel" class="lesson-panel" aria-label="Materiały z lekcji" hidden>
+            <div class="panel-heading"><strong>Zadania</strong><button class="icon-button" id="closeLessons" aria-label="Zamknij lekcje"><img src="static/icons/board/x.svg" alt=""></button></div>
+            <label for="materialSource">Źródło</label><select id="materialSource"><option value="lesson">Lekcja</option><option value="review">Do omówienia</option><option value="incorrect">Błędne</option></select>
+            <div id="lessonFields">
+            <label for="lessonCourse">Kurs</label><select id="lessonCourse"><option value="mp">Matura podstawowa</option><option value="eo">Egzamin ósmoklasisty</option></select>
+            <label for="lessonNumber">Lekcja</label><select id="lessonNumber"></select>
+            <label for="lessonSection">Część</label><select id="lessonSection"><option value="zadania">Część główna</option><option value="praca_domowa">Praca domowa</option><option value="zadania_powtorkowe">Powtórka</option></select>
+            <div class="lesson-range"><label>Od zadania<select id="lessonFrom" aria-label="Od zadania"></select></label><label>Do zadania<select id="lessonTo" aria-label="Do zadania"></select></label></div>
+            </div>
+            <div id="studentTaskList" class="student-task-list" hidden></div>
+            <div class="material-position"><button type="button" id="chooseMaterialPoint" class="secondary" aria-pressed="false">Punkt wstawienia</button><output id="materialPointLabel">Automatycznie</output><button type="button" id="resetMaterialPoint" class="icon-button" aria-label="Przywróć automatyczny punkt wstawienia"><img src="static/icons/board/x.svg" alt=""></button></div>
+            <button id="loadLesson" class="panel-primary">Wstaw zadania</button><p id="lessonMessage" role="status"></p>
+        </aside>
+        <div id="insertionMarker" class="insertion-marker" hidden aria-hidden="true">+</div>
+        <div id="axesSettings" class="axes-settings" aria-label="Skala układu współrzędnych" hidden>
+            <span id="axisScaleTitle">Skala zaznaczonego wykresu</span><label><span id="axisXLabel">X</span> <input id="axisXStep" type="number" min="0.01" max="100000" step="any" value="1" aria-label="Skala osi X"></label>
+            <label>Y <input id="axisYStep" type="number" min="0.01" max="100000" step="any" value="1" aria-label="Skala osi Y"></label>
+            <button class="icon-button" id="editGraph" aria-label="Edytuj wzór funkcji" data-tooltip="Edytuj wzór funkcji"><img src="static/icons/board/pencil.svg" alt=""></button>
+        </div>
+        <div class="zoom-toolbar" role="toolbar" aria-label="Widok tablicy">
+            <button class="icon-button" id="followTeacher" aria-label="Śledź widok nauczyciela" aria-pressed="true" data-tooltip="Śledź widok nauczyciela" hidden><img src="static/icons/board/users.svg" alt=""></button>
+            <button class="icon-button" id="toggleGrid" aria-label="Kratka" aria-pressed="true" data-tooltip="Kratka"><img src="static/icons/board/grid-2x2.svg" alt=""></button>
+            <button class="icon-button" id="fitBoard" aria-label="Pokaż całą tablicę" data-tooltip="Pokaż całą tablicę" aria-pressed="false"><img src="static/icons/board/scan.svg" alt=""></button>
+            <button class="icon-button" id="zoomOut" aria-label="Oddal" data-tooltip="Oddal"><img src="static/icons/board/zoom-out.svg" alt=""></button>
+            <button type="button" id="zoomValue" aria-label="Przywróć powiększenie 100%" data-tooltip="Przywróć 100%">100%</button>
+            <button class="icon-button" id="zoomIn" aria-label="Przybliż" data-tooltip="Przybliż"><img src="static/icons/board/zoom-in.svg" alt=""></button>
+        </div>
+        <div id="boardToast" class="toast" role="status" hidden></div>
+    </div>
+</main>
+<input id="imageFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+<dialog id="newBoardDialog">
+    <form id="newBoardForm">
+        <h2>Nowa tablica</h2>
+        <label for="boardTitle">Nazwa</label>
+        <input id="boardTitle" maxlength="100" value="" required autocomplete="off">
+        <div class="dialog-actions"><button type="button" class="secondary" data-close="newBoardDialog">Anuluj</button><button type="submit">Utwórz</button></div>
+    </form>
+</dialog>
+<dialog id="sheetDialog" class="sheet-dialog">
+    <div class="sheet-controls">
+        <select id="sheetSource" aria-label="Karta wzorów"><option value="wzory_matura.pdf">Tablice CKE - matura</option><option value="wzory_eo.pdf">Karta wzorów - EO</option><option value="wzory_spoza_tablic_mp.pdf">Wzory spoza tablic</option></select>
+        <button class="icon-button" id="sheetPrevious" aria-label="Poprzednia strona"><img src="static/icons/board/chevron-left.svg" alt=""></button>
+        <input id="sheetPageNumber" type="number" min="1" value="1" aria-label="Strona karty wzorów"><span id="sheetPageCount"></span>
+        <button class="icon-button sheet-next" id="sheetNext" aria-label="Następna strona"><img src="static/icons/board/chevron-left.svg" alt=""></button>
+        <button class="icon-button" data-close="sheetDialog" aria-label="Zamknij karty wzorów"><img src="static/icons/board/x.svg" alt=""></button>
+    </div>
+    <div id="sheetViewport" class="sheet-viewport"><div id="sheetPage" class="sheet-page"><canvas id="sheetCanvas" aria-label="Strona karty wzorów"></canvas><div id="sheetSelection" class="sheet-selection" hidden></div></div></div>
+    <div class="sheet-footer"><span id="sheetMessage" role="status"></span><button id="cutFormula" class="panel-primary" disabled>Wytnij na tablicę</button></div>
+</dialog>
+</body>
+</html>

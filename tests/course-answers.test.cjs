@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const html = fs.readFileSync('zadania.html', 'utf8');
-const names = ['isEquationSolutionInput', 'getInputFields', 'getInputPrompt', 'normalizeTypedAnswer',
+const names = ['isEquationSolutionInput', 'getInputFields', 'getInputPrompt', 'setInputFieldLabel', 'normalizeTypedAnswer',
   'normalizeSymbolicExpression', 'normalizeAcceptedMathForm', 'tokenizeSymbolicExpression', 'symbolicExpressionVariables',
   'evaluateSymbolicExpression', 'areSymbolicExpressionsEquivalent',
   'splitEquationValues', 'splitPointCoordinates', 'parseIntegerAnswerSet', 'parseRealAnswerSet',
@@ -378,6 +378,24 @@ assert(restoredAssignment.form.querySelectorAll('.assignment-choice-btn')
   .filter(button => button.classes.has('correct')).length === 3);
 ctx.saved = null;
 const quadratic = JSON.parse(fs.readFileSync('zadania/kurs/mp/lekcja_9/lekcja_9_funkcja_kwadratowa.json'));
+const functionTask = quadratic.find(task => task.file === 'zd4.1.webp');
+const functionForm = render(functionTask);
+functionForm.inputs[0].value = 'f(x)=(x+1)²−4';
+functionForm.inputs[1].value = 'f(x)=x²+2x−3';
+ctx.checkInputAnswer(functionForm.form);
+assert.equal(result.at(-1).status, 'good', 'Both function formulas accept f(x)= and the square button notation');
+assert.equal(result.at(-1).score.earnedPoints, 2);
+assert(functionForm.inputs.every(input => input.classes.has('correct')));
+const extremaForm = render(quadratic.find(task => task.file === 'zd6.webp'));
+assert.equal(extremaForm.form.querySelectorAll('msub').length, 4, 'Extrema labels use mathematical subscripts');
+assert.deepEqual(extremaForm.form.querySelectorAll('mtext').map(node => node.textContent), ['min','min','max','max']);
+const mixedForm = render(quadratic.find(task => task.file === 'zd8.webp'));
+assert.equal(mixedForm.inputs.length, 7);
+assert.equal(mixedForm.inputs.filter(input => input.tagName === 'select').length, 2);
+assert(!mixedForm.form.children[0].classes.has('assignment-fields'), 'Mixed controls keep individual field layouts');
+assert.match(html, /\.input-answer-grid\s*\{[^}]*align-items: start/);
+assert.match(html, /\.input-answer-field\s*\{[^}]*align-content: start;[^}]*align-items: start/);
+assert.match(html, /\.math-input-preview:empty\s*\{\s*display: none/);
 for(const file of ['6.1.webp','6.2.webp','6.3.webp','6.4.webp','zd19.1.webp','zd19.2.webp','zd19.3.webp','zd19.4.webp']){
   const item = quadratic.find(task => task.file === file);
   const fields = ctx.getInputFields(item);

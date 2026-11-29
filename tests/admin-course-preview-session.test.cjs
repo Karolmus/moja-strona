@@ -28,7 +28,8 @@ async function runBoot(apiFetch, catalogLoader) {
     loadMessages: async () => {},
     loadAnalyticsBadge: () => { analyticsLoads += 1; return new Promise(() => {}); },
     showStatus(message) { statusMessages.push(message); },
-    window: {location: {href: 'admin.html'}}
+    document: {body:{classList:{toggle(){}}},querySelectorAll:()=>[]},
+    window: {location: {href: 'admin.html'},DSTeachers:{create:()=>({refresh:async()=>{}})}}
   });
 
   vm.runInContext(source('boot'), context);

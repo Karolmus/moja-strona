@@ -20,7 +20,7 @@ function fixture() {
   const start = html.indexOf('const TASK_SOURCES =');
   const sources = vm.runInNewContext(html.slice(start, html.indexOf('\n];',start) + 3) + '\nTASK_SOURCES');
   const notice = {hidden:true, textContent:''};
-  const ctx = vm.createContext({TASK_SOURCES:sources, selectedCategory:'testy',
+  const ctx = vm.createContext({TASK_SOURCES:sources, selectedCategory:'testy',loggedUser:null,
     selectedLevel:'egzamin_osmoklasisty', MONTH_LABELS:{}, SOURCE_TYPE_LABELS:{},
     SOURCE_LEVELS:{mp:'matura_podstawowa', mr:'matura_rozszerzona', eo:'egzamin_osmoklasisty'},
     isCourseSourceVisible:() => true,

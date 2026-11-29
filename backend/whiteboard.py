@@ -1,0 +1,210 @@
+import hashlib
+import io
+import warnings
+from functools import wraps
+
+from flask import Blueprint, Response, jsonify, request, send_file
+from PIL import Image, UnidentifiedImageError
+
+from auth_storage import execute
+from teaching import can_manage_student
+from whiteboard_storage import (
+    BoardError, MAX_IMAGE_BYTES, authorize_board, changes_since, checked_key, checked_owner,
+    create_board, heartbeat, list_boards, save_object, store_image, participants, move_objects,
+)
+from whiteboard_materials import course_catalog, import_lesson, asset_file, student_tasks, import_student_tasks, lesson_selection
+from whiteboard_calculator import calculate
+from whiteboard_live import exchange
+from whiteboard_access import student_link, user_by_board_link
+
+
+def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
+    def require_board(handler):
+        authenticated=require_auth(handler)
+        @wraps(handler)
+        def wrapped(*args,**kwargs):
+            if 'X-Board-Access' in request.headers:
+                return handler(user_by_board_link(request.headers.get('X-Board-Access')),*args,**kwargs)
+            return authenticated(*args,**kwargs)
+        return wrapped
+
+    def install(prefix, name, guard):
+        board = Blueprint(name, __name__, url_prefix=prefix)
+
+        @board.errorhandler(BoardError)
+        def board_error(error):
+            return jsonify(error=str(error), current=error.current), error.status
+
+        def owner(user, data):
+            if user["role"] == "student":
+                if data.get("owner_id") not in (None,user["id"]):
+                    raise BoardError("Nie można zmienić właściciela tablicy.",403)
+                return user["id"]
+            raw = data.get("owner_id")
+            if isinstance(raw,str) and raw.isascii() and raw.isdigit() and len(raw)<12:
+                raw = int(raw)
+            if user["role"] == "teacher" and not can_manage_student(user, raw):
+                raise BoardError("Wybierz przypisanego ucznia.",403)
+            return checked_owner(raw)
+
+        @board.get("")
+        @guard
+        def rooms(user):
+            return jsonify(boards=list_boards(owner(user,request.args)))
+
+        @board.post("")
+        @guard
+        def new_room(user):
+            if user.get('board_link_access'):raise BoardError('Tablice tworzy nauczyciel po wybraniu ucznia.',403)
+            data = request.get_json(silent=True)
+            if not isinstance(data,dict):
+                raise BoardError("Nieprawidłowe dane.")
+            return jsonify(board=create_board(data.get("title"), owner(user,data))), 201
+
+        @board.get('/access')
+        @guard
+        def access_info(user):
+            return jsonify(authenticated=True,user={'id':user['id'],'role':user['role'],'display_name':user['display_name']})
+
+        @board.post('/students/<int:student_id>/access-link')
+        @require_staff
+        def access_link(user,student_id):
+            checked_owner(student_id)
+            if not can_manage_student(user,student_id):raise BoardError('Brak dostępu do ucznia.',403)
+            data=request.get_json(silent=True)
+            if data is None:data={}
+            if not isinstance(data,dict) or type(data.get('rotate',False)) is not bool:raise BoardError('Nieprawidłowe dane.')
+            return jsonify(token=student_link(student_id,data.get('rotate',False)))
+
+        @board.get("/students")
+        @require_staff
+        def students(_user):
+            rows = execute("SELECT id,display_name,level FROM users WHERE role='student' AND is_active=? AND (CAST(? AS INTEGER) IS NULL OR teacher_id=?) ORDER BY display_name",(True,_user["id"] if _user["role"]=="teacher" else None,_user["id"])).fetchall()
+            return jsonify(students=[dict(row) for row in rows])
+
+        @board.get("/lessons")
+        @require_staff
+        def lessons(_user):
+            return jsonify(lessons=course_catalog())
+
+        @board.get('/lessons/tasks')
+        @require_staff
+        def lesson_range(_user):
+            raw=request.args.get('lesson','')
+            if not raw.isascii() or not raw.isdigit() or len(raw)>3:raise BoardError('Wybierz lekcję.')
+            return jsonify(tasks=lesson_selection(request.args.get('course'),int(raw),request.args.get('section')))
+
+        @board.get("/<board_id>")
+        @guard
+        def room(user, board_id):
+            authorize_board(user,board_id)
+            after = request.args.get("after", "0")
+            if not after.isascii() or not after.isdigit() or len(after) > 6 or int(after) > 200000:
+                raise BoardError("Nieprawidłowa wersja tablicy.")
+            return jsonify(changes_since(board_id, int(after)))
+
+        @board.get("/<board_id>/info")
+        @guard
+        def room_info(user,board_id):
+            return jsonify(board=authorize_board(user,board_id))
+
+        @board.post("/<board_id>/objects")
+        @guard
+        def object_change(user, board_id):
+            authorize_board(user,board_id)
+            return jsonify(change=save_object(board_id, request.get_json(silent=True)))
+
+        @board.post('/<board_id>/move')
+        @guard
+        def move_selection(user,board_id):
+            authorize_board(user,board_id)
+            request.max_content_length=2*1024*1024
+            return jsonify(move_objects(board_id,request.get_json(silent=True)))
+
+        @board.post("/<board_id>/calculate")
+        @guard
+        def calculator(user,board_id):
+            authorize_board(user,board_id)
+            return jsonify(calculate(request.get_json(silent=True)))
+
+        @board.post("/<board_id>/presence")
+        @guard
+        def presence(user, board_id):
+            authorize_board(user,board_id)
+            data = request.get_json(silent=True)
+            heartbeat(board_id, data.get("client_id") if isinstance(data, dict) else None, user["id"])
+            return jsonify(ok=True,members=participants(board_id))
+
+        @board.post("/<board_id>/live")
+        @guard
+        def live(user, board_id):
+            room = authorize_board(user,board_id)
+            return jsonify(frames=exchange(board_id,user,request.get_json(silent=True)),revision=room["revision"])
+
+        @board.post("/<board_id>/lessons")
+        @require_staff
+        def material(user, board_id):
+            authorize_board(user,board_id)
+            return jsonify(import_lesson(board_id,request.get_json(silent=True)))
+
+        @board.get("/<board_id>/student-tasks")
+        @require_staff
+        def pupil_tasks(user,board_id):
+            authorize_board(user,board_id)
+            tasks=student_tasks(board_id,request.args.get("kind","review"))
+            return jsonify(tasks=[{"id":entry["id"],"title":entry["task"].get("title",""),"images":entry["images"]} for entry in tasks])
+
+        @board.post("/<board_id>/student-tasks")
+        @require_staff
+        def pupil_task_import(user,board_id):
+            authorize_board(user,board_id)
+            return jsonify(import_student_tasks(board_id,request.get_json(silent=True)))
+
+        @board.post("/<board_id>/images")
+        @guard
+        def upload(user, board_id):
+            authorize_board(user,board_id)
+            request.max_content_length = MAX_IMAGE_BYTES
+            raw = request.get_data()
+            if not raw:
+                raise BoardError("Wybierz zdjęcie.")
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error", Image.DecompressionBombWarning)
+                    with Image.open(io.BytesIO(raw)) as image:
+                        if image.format not in {"PNG", "JPEG", "WEBP"} or getattr(image, "is_animated", False):
+                            raise BoardError("Dozwolone są nieanimowane PNG, JPG i WebP.")
+                        width, height = image.size
+                        if width * height > 16_000_000 or max(width, height) > 8192:
+                            raise BoardError("Zdjęcie jest za duże (maks. 16 megapikseli).", 413)
+                        mime = Image.MIME[image.format]
+                        image.verify()
+            except (UnidentifiedImageError, OSError, SyntaxError, ValueError, Image.DecompressionBombWarning,
+                    Image.DecompressionBombError):
+                raise BoardError("Nieprawidłowy plik zdjęcia.") from None
+            image_id = hashlib.sha256(raw).hexdigest()[:32]
+            store_image(board_id, image_id, raw, mime)
+            return jsonify(image_id=image_id, width=width, height=height), 201
+
+        @board.get("/<board_id>/images/<image_id>")
+        @guard
+        def download(user, board_id, image_id):
+            authorize_board(user,board_id)
+            image_id = checked_key(image_id)
+            image = execute("""SELECT i.mime,COALESCE(b.data,i.data) AS data FROM wb_images i
+                LEFT JOIN wb_image_blobs b ON b.id=i.blob_id WHERE i.board_id=? AND i.id=?""",(board_id,image_id)).fetchone()
+            if image:
+                response = Response(bytes(image["data"]), mimetype=image["mime"])
+            else:
+                asset = execute("SELECT source_path FROM wb_assets WHERE board_id=? AND id=?",(board_id,image_id)).fetchone()
+                if not asset:
+                    raise BoardError("Nie znaleziono zdjęcia.", 404)
+                response = send_file(asset_file(asset["source_path"]))
+            response.headers["Content-Security-Policy"] = "default-src 'none'"
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
+
+        app.register_blueprint(board)
+
+    install("/api/boards","whiteboard",require_board)
+    install("/api/admin/boards","whiteboard_admin",require_staff)

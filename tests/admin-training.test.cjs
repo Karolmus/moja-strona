@@ -54,6 +54,38 @@ test('training handles no results and network errors with a working retry',async
   assert.equal(status.hidden,true);
   assert.equal(f.details.children[1].children.at(-1).textContent,'Brak zapisanych treningów szybkości.');
 });
+test('coefficient practice has a readable title in the students training history',async()=>{
+  const f=setup();
+  f.root.apiFetch=async()=>({history:[{...record(22),topic:'formulas-v1-linear_coefficients'}],
+    summary:{rounds:1,correct:12,mistakes:3,seconds:120},next_cursor:null});
+  f.open();await tick();
+  assert(f.details.children[1].querySelectorAll('td').some(node=>node.textContent==='MP · Funkcja liniowa - odczytywanie a i b'));
+  assert(fs.readFileSync('admin.html','utf8').includes('static/admin-training.js?v=20261125-active-topics'));
+});
+test('quadratic graph and sequence term practice keep readable history titles alongside archived training',async()=>{
+  const f=setup();
+  f.root.apiFetch=async()=>({history:[
+    {...record(25),topic:'formulas-v1-quadratic_parameters'},
+    {...record(24),topic:'formulas-v1-sequence_terms'},
+    {...record(23),topic:'formulas-v1-formula_quadratic'}],
+    summary:{rounds:3,correct:36,mistakes:9,seconds:360},next_cursor:null});
+  f.open();await tick();
+  const cells=f.details.children[1].querySelectorAll('td').map(node=>node.textContent);
+  for(const title of ['MP · Funkcja kwadratowa - parametry z wykresu','MP · Ciągi - wyrazy n-te i środkowe','MP · Funkcja kwadratowa']){
+    assert(cells.includes(title),title);
+  }
+});
+test('the reactivated identity exercises have readable history titles',async()=>{
+  const f=setup();
+  f.root.apiFetch=async()=>({history:[
+    {...record(27),topic:'formulas-v1-square_identities'},
+    {...record(26),topic:'formulas-v1-difference_squares'}],
+    summary:{rounds:2,correct:24,mistakes:6,seconds:240},next_cursor:null});
+  f.open();await tick();
+  const cells=f.details.children[1].querySelectorAll('td').map(node=>node.textContent);
+  assert(cells.includes('MP · Kwadrat sumy i różnicy'));
+  assert(cells.includes('MP · Różnica kwadratów'));
+});
 test('a delayed response cannot populate another student or reopen a closed preview',async()=>{
   const f=setup();let finish;
   f.root.apiFetch=()=>new Promise(resolve=>{finish=resolve;});

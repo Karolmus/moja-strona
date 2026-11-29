@@ -351,7 +351,7 @@ footer {
     </nav>
 </footer>
 
-<script src="static/auth.js?v=20261020-passive-notices"></script>
+<script src="static/auth.js?v=20261128-role-navigation"></script>
 <script src="static/analytics.js?v=20261020-passive-notices"></script>
 <script>
 const form = document.getElementById("loginForm");
@@ -432,7 +432,7 @@ async function restoreRememberedSession(){
 function loginDestination(user){
     const next = new URLSearchParams(window.location.search).get("next");
     if(next === "kalkulatory.html") return next;
-    return user.role === "admin" ? "admin.html" : "zadania.html";
+    return ["admin", "teacher"].includes(user.role) ? "admin.html" : "zadania.html";
 }
 
 function persistAuthToken(token){

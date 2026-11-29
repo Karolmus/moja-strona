@@ -27,7 +27,8 @@
 <script src="static/workspace-score.js?v=20261016"></script>
 <link rel="stylesheet" href="static/lib/katex/katex.min.css?v=0.16.22">
 <script src="static/lib/katex/katex.min.js?v=0.16.22"></script>
-<script src="static/training-tasks.js?v=20261020-variety"></script>
+<script src="static/training-tasks.js?v=20261125-short-prompts"></script>
+<script src="static/training-graphs.js?v=20261125"></script>
 
 <style>
 :root {
@@ -72,8 +73,7 @@ body {
 
 .training-panel,
 .training-overview,
-.problem-card,
-.progress-panel {
+.problem-card {
     border: 1px solid var(--line);
     border-radius: 6.8px;
     background: var(--surface);
@@ -133,7 +133,6 @@ body {
 }
 
 .panel-title,
-.stat-label,
 .section-label {
     color: var(--muted);
     font-size: 10px;
@@ -142,23 +141,10 @@ body {
     line-height: 1.1;
 }
 
-.level-tabs,
-.round-controls {
-    display: grid;
-    gap: 4px;
-}
-
-.round-controls {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.stage-round-controls {
-    width: min(100%, 320px);
-    justify-self: end;
-}
-
 .level-tabs {
+    display: grid;
     grid-template-columns: 1fr;
+    gap: 4px;
 }
 
 .level-tabs--selectable {
@@ -261,6 +247,7 @@ body {
 }
 
 .training-mode-link:focus-visible,
+.training-clock:focus-visible,
 .level-btn:focus-visible,
 .topic-btn:focus-visible,
 .control-btn:focus-visible,
@@ -288,6 +275,8 @@ body {
     grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 3px;
 }
+
+.topic-list--compact { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
 .topic-btn {
     display: grid;
@@ -328,100 +317,107 @@ body {
 
 .training-overview {
     display: grid;
-    gap: 10px;
+    justify-items: center;
+    gap: 8px;
     padding: 12px;
 }
 
-.stage-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-}
-
-.stage-title {
-    margin: 0;
-    font-size: 21px;
-    font-weight: 600;
-    line-height: 1.1;
-}
-
-.stage-subtitle {
-    margin: 3px 0 0;
-    color: var(--muted);
-    font-size: 13px;
-}
-
-.status-pill {
-    flex: 0 0 auto;
-    border-radius: 999px;
-    background: var(--surface-soft);
-    border: 1px solid var(--line);
-    padding: 6px 9px;
-    color: var(--muted);
-    font-size: 11px;
-    font-weight: 600;
-}
-
-.time-progress {
-    height: 9px;
+.training-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
     overflow: hidden;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    background: var(--surface-soft);
+    clip-path: inset(50%);
+    white-space: nowrap;
 }
 
-.time-progress-fill {
-    width: 100%;
-    height: 100%;
-    border-radius: inherit;
-    background: hsl(132, 70%, 38%);
-    transition: width 0.2s linear, background-color 0.2s linear;
-}
-
-.status-pill.good {
-    background: var(--green-soft);
-    border-color: rgba(65, 150, 90, 0.28);
-    color: var(--green-text);
-}
-
-.status-pill.bad {
-    background: var(--red-soft);
-    border-color: rgba(220, 52, 42, 0.24);
-    color: var(--red-text);
-}
-
-.stats-grid {
+.training-dashboard {
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    overflow: hidden;
-    border: 1px solid var(--line);
-    border-radius: 5.95px;
-    background: var(--surface);
+    grid-template-columns: 72px minmax(110px, 1fr) 122px;
+    align-items: center;
+    gap: 16px;
+    width: min(100%, 520px);
 }
 
-.stat-card {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 6px;
-    min-height: 50px;
-    padding: 8px 10px;
-    border-left: 1px solid var(--line);
+.training-clock {
+    display: grid;
+    justify-items: center;
+    gap: 3px;
+    width: 72px;
+    padding: 2px;
+    border: 0;
+    border-radius: 3.4px;
     background: transparent;
-}
-
-.stat-card:first-child {
-    border-left: 0;
-}
-
-.stat-value {
     color: var(--text);
-    font-size: 18px;
+    cursor: pointer;
+    font: inherit;
+}
+
+.training-clock:hover { background: var(--surface-soft); }
+.training-clock:disabled { cursor: wait; opacity: 0.6; }
+.training-clock-dial { display: block; width: 64px; height: 64px; }
+.training-clock-readout {
+    font-size: 16px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.training-clock { --clock-active: #3c8050; }
+.training-clock[data-tone="warning"] { --clock-active: #b26a1b; }
+.training-clock[data-tone="urgent"] { --clock-active: #ba3942; }
+.training-clock-face { fill: #edf1f5; }
+.training-clock-sector { fill: var(--clock-active); fill-opacity: 0.22; }
+.training-clock-ticks { stroke: var(--muted); stroke-width: 1; }
+.training-clock-hand { stroke: var(--clock-active); }
+.training-clock-pivot { fill: var(--clock-active); }
+
+.training-balance {
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 12px;
+    min-width: 0;
+}
+
+.training-balance > div { display: grid; justify-items: center; gap: 4px; min-width: 48px; }
+.training-balance strong {
+    font-size: 44px;
     font-weight: 600;
     line-height: 1;
     font-variant-numeric: tabular-nums;
 }
+
+.training-balance > div > span { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.training-balance-good strong { color: #3c8050; }
+.training-balance-bad strong { color: #ba3942; }
+.training-balance-separator { margin-top: 8px; color: var(--muted); font-size: 22px; line-height: 1; }
+.training-secondary-stats {
+    min-width: 0;
+    padding: 9px 0 9px 12px;
+    border-left: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.training-secondary-stats dl { display: grid; gap: 7px; margin: 0; }
+.training-secondary-stats dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.training-secondary-stats dt { margin: 0; font-weight: 400; white-space: nowrap; }
+.training-secondary-stats dd { margin: 0; color: var(--text); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.training-feedback { display: flex; align-items: center; gap: 8px; width: min(100%, 520px); }
+.status-pill {
+    flex: 1;
+    min-width: 0;
+    padding: 5px 8px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.status-pill.good { background: var(--green-soft); color: var(--green-text); }
+.status-pill.bad { background: var(--red-soft); color: var(--red-text); }
+.training-reset { min-height: 28px; padding: 4px 8px; font-size: 11px; }
 
 .problem-card {
     display: grid;
@@ -495,6 +491,13 @@ body {
 }
 .training-equation .katex { font-size: 1em; }
 .training-equation .katex-display { margin: 0; }
+.training-graph {
+    display: block;
+    width: min(100%, 400px);
+    height: auto;
+    aspect-ratio: 1;
+    background: white;
+}
 @media(max-width: 760px) {
     .training-equation { font-size: 23px; }
     .training-instruction { font-size: 13px; }
@@ -511,6 +514,23 @@ body {
 
 .answer-row[hidden] {
     display: none;
+}
+
+.training-answer-field {
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+    font-size: 15px;
+    font-weight: 600;
+    text-align: center;
+}
+.training-answer-field[hidden] { display: none; }
+.answer-row.coefficients {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) max-content max-content;
+    align-items: end;
+}
+@media(max-width: 760px) {
+    .answer-row.coefficients { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 .answer-input {
@@ -580,46 +600,11 @@ body {
 }
 
 .round-summary {
-    display: grid;
-    gap: 10px;
-    border: 1px solid rgba(142, 181, 222, 0.7);
-    border-radius: 8.5px;
-    background: var(--blue-soft);
-    padding: 12px;
+    padding: 6px 0;
 }
 
 .round-summary[hidden] {
     display: none;
-}
-
-.summary-grid {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 8px;
-}
-
-.summary-tile {
-    border: 1px solid rgba(142, 181, 222, 0.58);
-    border-radius: 6.8px;
-    background: rgba(255, 255, 255, 0.72);
-    padding: 8px;
-}
-
-.summary-tile span {
-    display: block;
-    color: var(--muted);
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-}
-
-.summary-tile strong {
-    display: block;
-    margin-top: 2px;
-    color: var(--text);
-    font-size: 19px;
-    line-height: 1;
 }
 
 .summary-note {
@@ -630,6 +615,8 @@ body {
 }
 
 .submit-btn {
+    min-height: 44px;
+    padding: 8px 16px;
     border: 1px solid var(--navy);
     border-radius: 6.8px;
     background: var(--navy);
@@ -684,23 +671,14 @@ body {
 }
 
 .progress-panel {
-    display: grid;
-    gap: 10px;
-    padding: 12px;
-}
-
-.progress-scope {
-    margin: -5px 0 0;
-    color: var(--muted);
-    font-size: 12px;
+    min-width: 0;
+    padding: 10px 0;
 }
 
 .progress-chart {
-    min-height: 0;
-    border: 1px solid var(--line);
-    border-radius: 6.8px;
-    background: var(--surface-soft);
-    padding: 8px;
+    width: min(100%, 760px);
+    min-width: 0;
+    margin-inline: auto;
 }
 
 .progress-chart svg {
@@ -710,63 +688,40 @@ body {
 }
 
 .progress-axis {
-    stroke: #94a3b8;
-    stroke-width: 1;
-}
-
-.progress-grid {
-    stroke: #dbe4ee;
+    stroke: #b7c4d0;
     stroke-width: 1;
 }
 
 .progress-label {
     fill: var(--muted);
     font-family: 'Poppins', sans-serif;
-    font-size: 10px;
-    font-weight: 600;
+    font-size: 11px;
+    font-weight: 400;
 }
 
-.progress-correct {
-    fill: #3b8f4f;
+.progress-axis-title { font-size: 12px; }
+
+.progress-series {
+    fill: none;
+    stroke: #3c8050;
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
 }
 
 .progress-point {
-    fill: #3b8f4f;
-    stroke: #ffffff;
-    stroke-width: 3;
+    fill: var(--surface);
+    stroke: #3c8050;
+    stroke-width: 2;
 }
 
-.progress-legend {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    margin-top: 6px;
-    color: var(--muted);
-    font-size: 11px;
-    font-weight: 600;
-}
-
-.legend-dot {
-    display: inline-block;
-    width: 10px;
-    height: 10px;
-    margin-right: 4px;
-    border-radius: 999px;
-    vertical-align: -1px;
-}
-
-.legend-dot.correct {
-    background: #3b8f4f;
-}
+.progress-point-latest { fill: #3c8050; }
 
 .training-empty {
-    border: 1px solid var(--line);
-    border-radius: 6.8px;
-    background: var(--surface-soft);
     color: var(--muted);
     font-size: 12px;
-    font-weight: 500;
-    padding: 10px;
+    padding: 8px 0;
+    text-align: center;
 }
 
 @media (max-width: 1100px) {
@@ -790,6 +745,7 @@ body {
     }
 
     .topic-list { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .topic-list--compact { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 @media (max-width: 760px) {
@@ -806,58 +762,9 @@ body {
         gap: 10px;
     }
 
-    .stage-head {
-        align-items: center;
-        flex-direction: row;
-    }
-
-    .stage-title {
-        font-size: 20px;
-    }
-
-    .stage-subtitle {
-        font-size: 11px;
-    }
-
-    .status-pill {
-        max-width: 44%;
-        padding: 5px 8px;
-        font-size: 10px;
-        overflow-wrap: anywhere;
-        text-align: center;
-    }
-
     .training-overview,
-    .problem-card,
-    .progress-panel {
+    .problem-card {
         padding: 10px;
-    }
-
-    .stats-grid {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-
-    .stat-card {
-        min-height: 46px;
-        padding: 7px 8px;
-        border-top: 1px solid var(--line);
-        border-left: 1px solid var(--line);
-    }
-
-    .stat-card:nth-child(3n + 1) {
-        border-left: 0;
-    }
-
-    .stat-card:nth-child(-n + 3) {
-        border-top: 0;
-    }
-
-    .stat-value {
-        font-size: 16px;
-    }
-
-    .stage-round-controls {
-        width: 100%;
     }
 
     .problem-card {
@@ -915,11 +822,22 @@ body {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 5px;
     }
+    .topic-list--compact { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
-    .summary-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
+}
 
+@media (max-width: 420px) {
+    .training-overview { padding-inline: 8px; }
+    .training-dashboard { grid-template-columns: 64px minmax(100px, 1fr) 96px; gap: 6px; }
+    .training-clock { width: 64px; padding-inline: 0; }
+    .training-balance { gap: 5px; }
+    .training-balance > div { min-width: 40px; }
+    .training-balance strong { font-size: 36px; }
+    .training-secondary-stats { padding-left: 8px; }
+}
+
+@media (pointer: coarse) {
+    .training-reset { min-width: 44px; min-height: 44px; }
 }
 </style>
 </head>
@@ -953,49 +871,37 @@ body {
         </aside>
 
         <section class="training-stage" aria-label="Trening szybkości">
-            <div class="training-overview">
-                <div class="stage-head">
-                    <div>
-                        <h1 class="stage-title">Trening szybkości</h1>
-                        <p class="stage-subtitle" id="stageSubtitle">Egzamin ósmoklasisty</p>
+            <div class="training-overview" aria-labelledby="trainingTitle">
+                <h1 class="training-sr-only" id="trainingTitle">Trening szybkości</h1>
+                <p class="training-sr-only" id="stageSubtitle">Egzamin ósmoklasisty</p>
+                <div class="training-dashboard">
+                    <button class="training-clock" id="startButton" type="button" aria-label="Start rundy" title="Start rundy" data-tone="normal">
+                        <svg class="training-clock-dial" viewBox="0 0 64 64" aria-hidden="true">
+                            <circle class="training-clock-face" cx="32" cy="32" r="29"></circle>
+                            <circle class="training-clock-sector" id="timeDialFull" cx="32" cy="32" r="29"></circle>
+                            <path class="training-clock-sector" id="timeDialSector" visibility="hidden"></path>
+                            <g class="training-clock-ticks" id="timeDialTicks"></g>
+                            <line class="training-clock-hand" id="timeDialHand" x1="32" y1="32" x2="32" y2="9" stroke-width="2" stroke-linecap="round"></line>
+                            <circle class="training-clock-pivot" cx="32" cy="32" r="2.5"></circle>
+                        </svg>
+                        <strong class="training-clock-readout" id="timeLeft" role="timer" aria-live="off" aria-label="Pozostały czas: 02:00">02:00</strong>
+                    </button>
+                    <div class="training-balance" role="group" aria-label="Bilans odpowiedzi" aria-live="polite" aria-atomic="true">
+                        <div class="training-balance-good"><strong id="correctCount">0</strong><span>Dobrze</span></div>
+                        <span class="training-balance-separator" aria-hidden="true">:</span>
+                        <div class="training-balance-bad"><strong id="mistakeCount">0</strong><span>Błędnie</span></div>
                     </div>
+                    <aside class="training-secondary-stats" aria-label="Dodatkowe statystyki">
+                        <dl>
+                            <div><dt>Celność</dt><dd id="accuracyValue">0%</dd></div>
+                            <div><dt>Seria</dt><dd id="streakCount">0</dd></div>
+                            <div><dt>Śr. czas</dt><dd id="averageTime">-</dd></div>
+                        </dl>
+                    </aside>
+                </div>
+                <div class="training-feedback">
                     <div class="status-pill" id="statusPill" role="status" aria-live="polite">Gotowy</div>
-                </div>
-
-                <div class="time-progress" aria-label="Pozostały czas">
-                    <div class="time-progress-fill" id="timeBar"></div>
-                </div>
-
-                <div class="stats-grid">
-                    <div class="stat-card">
-                        <span class="stat-label">Czas</span>
-                        <strong class="stat-value" id="timeLeft">120</strong>
-                    </div>
-                    <div class="stat-card">
-                        <span class="stat-label">Dobrze</span>
-                        <strong class="stat-value" id="correctCount">0</strong>
-                    </div>
-                    <div class="stat-card">
-                        <span class="stat-label">Błędy</span>
-                        <strong class="stat-value" id="mistakeCount">0</strong>
-                    </div>
-                    <div class="stat-card">
-                        <span class="stat-label">Seria</span>
-                        <strong class="stat-value" id="streakCount">0</strong>
-                    </div>
-                    <div class="stat-card">
-                        <span class="stat-label">Śr. czas</span>
-                        <strong class="stat-value" id="averageTime">-</strong>
-                    </div>
-                    <div class="stat-card">
-                        <span class="stat-label">Rekord</span>
-                        <strong class="stat-value" id="bestScore">0</strong>
-                    </div>
-                </div>
-
-                <div class="round-controls stage-round-controls">
-                    <button class="control-btn" id="startButton" type="button">Start rundy</button>
-                    <button class="secondary-btn" id="resetButton" type="button">Reset</button>
+                    <button class="secondary-btn training-reset" id="resetButton" type="button">Reset</button>
                 </div>
             </div>
 
@@ -1006,28 +912,17 @@ body {
                     <button class="problem-start-prompt" id="problemStartPrompt" type="button">Kliknij, aby rozpocząć</button>
                 </div>
                 <div class="round-summary" id="roundSummary" hidden>
-                    <div class="summary-grid">
-                        <div class="summary-tile">
-                            <span>Wynik</span>
-                            <strong id="summaryScore">0</strong>
-                        </div>
-                        <div class="summary-tile">
-                            <span>Skuteczność</span>
-                            <strong id="summaryAccuracy">0%</strong>
-                        </div>
-                        <div class="summary-tile">
-                            <span>Średnio</span>
-                            <strong id="summaryAverage">-</strong>
-                        </div>
-                        <div class="summary-tile">
-                            <span>Seria</span>
-                            <strong id="summaryStreak">0</strong>
-                        </div>
-                    </div>
                     <p class="summary-note" id="summaryNote"></p>
                 </div>
                 <div class="answer-row" id="answerRow">
-                    <input class="answer-input" id="answerInput" type="text" inputmode="decimal" autocomplete="off" aria-label="Odpowiedź">
+                    <label class="training-answer-field">
+                        <span id="answerLabel" hidden>a =</span>
+                        <input class="answer-input" id="answerInput" type="text" inputmode="decimal" autocomplete="off" aria-label="Odpowiedź">
+                    </label>
+                    <label class="training-answer-field" id="interceptField" hidden>
+                        <span>b =</span>
+                        <input class="answer-input" id="interceptInput" type="text" inputmode="decimal" autocomplete="off" aria-label="Współczynnik b">
+                    </label>
                     <button class="submit-btn" id="submitButton" type="button" hidden>OK</button>
                     <button class="skip-btn" id="skipButton" type="button">Na razie pomiń</button>
                 </div>
@@ -1051,10 +946,6 @@ body {
 
             <div class="training-insights">
                 <div class="progress-panel" aria-live="polite">
-                    <div>
-                        <div class="section-label">Postęp prób</div>
-                        <p class="progress-scope" id="progressScope"></p>
-                    </div>
                     <div class="progress-chart" id="progressChart"></div>
                 </div>
             </div>
@@ -1111,18 +1002,26 @@ const LEVELS = {
         label: "Matura podstawowa",
         shortLabel: "Matura podstawowa",
         lessons: [
-            { id: "all", label: "Tryb łączny" },
-            { id: "lesson_1", label: "Lekcja 1 · Potęgi i pierwiastki" },
-            { id: "lesson_2", label: "Lekcja 2 · Logarytmy" },
-            { id: "lesson_3", label: "Lekcja 3 · Wzory skróconego mnożenia" },
-            { id: "lesson_6", label: "Lekcja 6 · Procenty" },
-            { id: "lesson_7", label: "Lekcja 7 · Funkcje" },
-            { id: "lesson_8", label: "Lekcja 8 · Funkcja liniowa" },
-            { id: "formula_quadratic", label: "Funkcja kwadratowa · Typowe wzory" },
-            { id: "formula_sequences", label: "Ciągi · Typowe wzory" },
-            { id: "formula_geometry", label: "Geometria · Typowe wzory" },
-            { id: "formula_trig", label: "Trygonometria · Typowe wzory" },
-            { id: "formula_probability", label: "Prawdopodobieństwo · Typowe wzory" }
+            { id: "all", label: "Tryb łączny", enabled:false },
+            { id: "lesson_1", label: "Lekcja 1 · Potęgi i pierwiastki", enabled:false },
+            { id: "lesson_2", label: "Lekcja 2 · Logarytmy", enabled:false },
+            { id: "lesson_3", label: "Lekcja 3 · Wzory skróconego mnożenia", enabled:false },
+            { id: "lesson_6", label: "Lekcja 6 · Procenty", enabled:false },
+            { id: "lesson_7", label: "Lekcja 7 · Funkcje", enabled:false },
+            { id: "lesson_8", label: "Lekcja 8 · Funkcja liniowa", enabled:false },
+            { id: "linear_coefficients", label: "Funkcja liniowa", lessonNumbers:[8], familyId: "mp-linear-coefficients" },
+            { id: "quadratic_parameters", label: "Funkcja kwadratowa", lessonNumbers:[9], familyId: "mp-quadratic-parameters" },
+            { id: "sequence_terms", label: "Ciągi", lessonNumbers:[11,12], familyIds:["mp-arithmetic","mp-geometric","mp-arithmetic-middle","mp-geometric-middle"] },
+            { id: "powers", label: "Potęgi", lessonNumbers:[1], familyIds:["mp-powers","mp-power-quotient"] },
+            { id: "roots", label: "Pierwiastki", lessonNumbers:[1], familyId:"mp-root" },
+            { id: "logarithms", label: "Logarytmy", lessonNumbers:[2], familyId:"mp-log-product" },
+            { id: "square_identities", label: "Kwadrat sumy i różnicy", lessonNumbers:[3], familyId:"mp-square" },
+            { id: "difference_squares", label: "Różnica kwadratów", lessonNumbers:[3], familyId:"mp-difference-squares" },
+            { id: "formula_quadratic", label: "Funkcja kwadratowa · Typowe wzory", enabled:false },
+            { id: "formula_sequences", label: "Ciągi · Typowe wzory", enabled:false },
+            { id: "formula_geometry", label: "Geometria · Typowe wzory", enabled:false },
+            { id: "formula_trig", label: "Trygonometria · Typowe wzory", enabled:false },
+            { id: "formula_probability", label: "Prawdopodobieństwo · Typowe wzory", enabled:false }
         ]
     },
     mr: {
@@ -1150,6 +1049,7 @@ const state = {
     finished: false,
     roundEndsAt: 0,
     timerId: null,
+    animationId: null,
     currentTask: null,
     answerLocked: false,
     taskStartedAt: 0,
@@ -1172,22 +1072,25 @@ const topicList = document.getElementById("topicList");
 const stageSubtitle = document.getElementById("stageSubtitle");
 const statusPill = document.getElementById("statusPill");
 const timeLeft = document.getElementById("timeLeft");
-const timeBar = document.getElementById("timeBar");
+const timeDialFull = document.getElementById("timeDialFull");
+const timeDialSector = document.getElementById("timeDialSector");
+const timeDialHand = document.getElementById("timeDialHand");
+const timeDialTicks = document.getElementById("timeDialTicks");
+const reducedTimerMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const accuracyValue = document.getElementById("accuracyValue");
 const correctCount = document.getElementById("correctCount");
 const mistakeCount = document.getElementById("mistakeCount");
 const streakCount = document.getElementById("streakCount");
 const averageTime = document.getElementById("averageTime");
-const bestScore = document.getElementById("bestScore");
 const problemText = document.getElementById("problemText");
 const problemStartPrompt = document.getElementById("problemStartPrompt");
 const roundSummary = document.getElementById("roundSummary");
-const summaryScore = document.getElementById("summaryScore");
-const summaryAccuracy = document.getElementById("summaryAccuracy");
-const summaryAverage = document.getElementById("summaryAverage");
-const summaryStreak = document.getElementById("summaryStreak");
 const summaryNote = document.getElementById("summaryNote");
 const answerRow = document.getElementById("answerRow");
 const answerInput = document.getElementById("answerInput");
+const answerLabel = document.getElementById("answerLabel");
+const interceptField = document.getElementById("interceptField");
+const interceptInput = document.getElementById("interceptInput");
 const submitButton = document.getElementById("submitButton");
 const skipButton = document.getElementById("skipButton");
 const yesNoControls = document.getElementById("yesNoControls");
@@ -1196,11 +1099,15 @@ const noButton = document.getElementById("noButton");
 const startButton = document.getElementById("startButton");
 const resetButton = document.getElementById("resetButton");
 const keypad = document.getElementById("keypad");
-const progressScope = document.getElementById("progressScope");
 const progressChart = document.getElementById("progressChart");
 
 let progressRequestId = 0;
 let trainingUser = null;
+let activeAnswerInput = answerInput;
+let trainingGraph = null;
+let lastClockSecond = -1;
+let progressItems = [];
+let progressChartWidth = 0;
 
 const GENERATORS = DSSpeedTasks.generators;
 
@@ -1279,10 +1186,21 @@ function rememberTaskKey(key){
 }
 
 
+function enabledTrainingLessons(level = state.level){
+    return LEVELS[level].lessons.filter(lesson => lesson.enabled !== false);
+}
+
+function defaultTrainingTopic(level = state.level){
+    return enabledTrainingLessons(level)[0]?.id || "all";
+}
+
 function generatorPool(){
+    const lesson = enabledTrainingLessons().find(item => item.id === state.topic);
+    if(!lesson) return [];
+    const focusedFamilies = lesson.familyIds || (lesson.familyId ? [lesson.familyId] : null);
     const basePool = GENERATORS.filter(generator =>
         generator.level === state.level &&
-        (state.topic === "all" || generator.lesson === state.topic)
+        (state.topic === "all" || (focusedFamilies ? focusedFamilies.includes(generator.id) : generator.lesson === state.topic))
     );
 
     if(state.topic === "all" && state.reviewTopic && Math.random() < 0.45){
@@ -1326,17 +1244,19 @@ function taskKey(taskItem){
         taskItem.familyId,
         taskItem.instruction,
         taskItem.tex,
-        String(taskItem.answer)
+        taskItem.graph ? JSON.stringify(taskItem.graph) : String(taskItem.answer)
     ].join("|");
 }
 
 function showStartPrompt(){
+    clearTrainingGraph();
     problemStartPrompt.disabled = false;
     problemStartPrompt.hidden = false;
     problemText.replaceChildren(problemStartPrompt);
 }
 
 function showTask(taskItem){
+    clearTrainingGraph();
     problemStartPrompt.hidden = true;
     const instruction = document.createElement("p");
     instruction.className = "training-instruction";
@@ -1351,9 +1271,18 @@ function showTask(taskItem){
         });
         problemText.appendChild(equation);
     }
+    if(taskItem.graph){
+        trainingGraph = DSSpeedGraphs.mount(problemText, taskItem.graph);
+    }
+}
+
+function clearTrainingGraph(){
+    trainingGraph?.destroy();
+    trainingGraph = null;
 }
 
 function showRoundFinished(message){
+    clearTrainingGraph();
     problemStartPrompt.hidden = true;
     problemText.innerText = message;
 }
@@ -1411,8 +1340,11 @@ function nextTask(){
     showTask(state.currentTask);
     answerInput.value = "";
     answerInput.className = "answer-input";
+    interceptInput.value = "";
+    interceptInput.className = "answer-input";
+    activeAnswerInput = answerInput;
     updateAnswerMode();
-    setStatus("Liczenie", "");
+    setStatus("", "");
 }
 
 function normalizeAnswer(value){
@@ -1434,7 +1366,11 @@ function normalizeAnswer(value){
 }
 
 function isCorrectAnswer(value, expected){
-    return Math.abs(value - expected) < 0.000001;
+    if(expected && typeof expected === "object"){
+        return Boolean(value && Number.isFinite(value.a) && Number.isFinite(value.b) &&
+            isCorrectAnswer(value.a, expected.a) && isCorrectAnswer(value.b, expected.b));
+    }
+    return Number.isFinite(value) && Number.isFinite(expected) && Math.abs(value - expected) < 0.000001;
 }
 
 function isYesNoTask(taskItem = state.currentTask){
@@ -1444,10 +1380,17 @@ function isYesNoTask(taskItem = state.currentTask){
 function updateAnswerMode(){
     const interactionActive = state.running && Boolean(state.currentTask) && !state.finished;
     const yesNoMode = isYesNoTask();
+    const coefficients = state.currentTask?.answerMode === "coefficients";
 
     answerRow.hidden = !interactionActive || yesNoMode;
     yesNoControls.hidden = !interactionActive || !yesNoMode;
     keypad.hidden = !interactionActive || yesNoMode;
+    interceptField.hidden = !coefficients;
+    answerLabel.hidden = !coefficients;
+    answerRow.classList.toggle("coefficients", coefficients);
+    answerInput.setAttribute("aria-label", coefficients ? "Współczynnik a" : "Odpowiedź");
+    interceptInput.disabled = !interactionActive || !coefficients;
+    submitButton.hidden = !coefficients;
     answerInput.disabled = !interactionActive;
     submitButton.disabled = !interactionActive;
     skipButton.disabled = !interactionActive;
@@ -1459,7 +1402,7 @@ function updateAnswerMode(){
     if(yesNoMode){
         yesButton.focus();
     } else {
-        answerInput.focus();
+        answerInput.focus({preventScroll: coefficients});
     }
 }
 
@@ -1480,7 +1423,14 @@ function advanceAfterAnswer(delay){
 function submitAnswer(){
     if(!state.running || !state.currentTask || state.answerLocked) return;
 
-    const value = normalizeAnswer(answerInput.value);
+    const coefficients = state.currentTask.answerMode === "coefficients";
+    const value = coefficients ? {a:normalizeAnswer(answerInput.value), b:normalizeAnswer(interceptInput.value)}
+        : normalizeAnswer(answerInput.value);
+
+    if(coefficients && (value.a === null || value.b === null)){
+        (value.a === null ? answerInput : interceptInput).focus({preventScroll:true});
+        return;
+    }
 
     if(value === null){
         markWrong();
@@ -1497,6 +1447,7 @@ function submitAnswer(){
         state.answerLocked = true;
         state.reviewTopic = "";
         answerInput.className = "answer-input good";
+        if(coefficients) interceptInput.className = "answer-input good";
         setStatus(`Dobrze · ${elapsed.toFixed(1)} s`, "good");
         updateStats();
 
@@ -1516,6 +1467,10 @@ function markWrong(){
     state.answerLocked = true;
     state.reviewTopic = state.currentTask?.topicId || "";
     answerInput.className = "answer-input bad";
+    if(state.currentTask?.answerMode === "coefficients"){
+        answerInput.className = `answer-input ${isCorrectAnswer(normalizeAnswer(answerInput.value), state.currentTask.answer.a) ? "good" : "bad"}`;
+        interceptInput.className = `answer-input ${isCorrectAnswer(normalizeAnswer(interceptInput.value), state.currentTask.answer.b) ? "good" : "bad"}`;
+    }
     setStatus(`Wynik: ${formatTaskAnswer(state.currentTask)}`, "bad");
     updateStats();
 
@@ -1530,6 +1485,7 @@ function skipTask(){
     state.answerLocked = true;
     state.reviewTopic = state.currentTask.topicId || "";
     answerInput.className = "answer-input bad";
+    if(state.currentTask?.answerMode === "coefficients") interceptInput.className = "answer-input bad";
     setStatus(`Pominięto · ${formatTaskAnswer(state.currentTask)}`, "bad");
     updateStats();
 
@@ -1549,6 +1505,9 @@ function formatAnswerForMode(value, answerMode = ""){
 }
 
 function formatTaskAnswer(taskItem){
+    if(taskItem?.answerMode === "coefficients"){
+        return `a = ${formatTaskAnswer({answer:taskItem.answer.a})}, b = ${formatTaskAnswer({answer:taskItem.answer.b})}`;
+    }
     if(taskItem?.answerMode !== "yes-no" && Number.isFinite(taskItem?.answer) && !Number.isInteger(taskItem.answer)){
         for(let denominator = 2; denominator <= 24; denominator++){
             const numerator = taskItem.answer * denominator;
@@ -1567,12 +1526,6 @@ function escapeHtml(value){
         .replace(/'/g, "&#039;");
 }
 
-function progressScopeLabel(){
-    const periodLabel = state.progressPeriod === "week" ? "ostatnie 7 dni" : "całość";
-
-    return `${periodLabel} · ${LEVELS[state.level].label} · ${activeTopicLabel()} · ${state.roundSeconds}s`;
-}
-
 function progressParams(){
     return new URLSearchParams({
         level: state.level,
@@ -1587,85 +1540,82 @@ function progressParams(){
 function renderProgressMessage(message){
     if(!progressChart) return;
 
+    progressItems = [];
     progressChart.innerHTML = `<div class="training-empty">${escapeHtml(message)}</div>`;
 }
 
 function renderProgressChart(items){
     if(!progressChart) return;
 
-    if(!items.length){
-        renderProgressMessage("Brak zapisanych prób dla tego ustawienia.");
+    const results = (Array.isArray(items) ? items : []).filter(item =>
+        item?.correct_count !== null && item?.correct_count !== "" &&
+        Number.isSafeInteger(Number(item?.correct_count)) && Number(item.correct_count) >= 0);
+    if(!results.length){
+        renderProgressMessage("Brak wyników.");
         return;
     }
 
-    const width = 640;
-    const height = 216;
-    const margin = { top: 18, right: 12, bottom: 38, left: 42 };
+    progressItems = results;
+    const width = Math.max(240, Math.round(progressChart.getBoundingClientRect().width) || 640);
+    progressChartWidth = width;
+    const height = width < 420 ? 180 : 200;
+    const correctCounts = results.map(item => Number(item.correct_count));
+    const yMax = Math.ceil(Math.max(4, ...correctCounts) / 2) * 2;
+    const margin = { top: 16, right: 18, bottom: 44, left: Math.max(48, 34 + String(yMax).length * 7) };
     const plotWidth = width - margin.left - margin.right;
     const plotHeight = height - margin.top - margin.bottom;
-    const correctCounts = items.map(item => Number(item.correct_count || 0));
-    const maxCorrect = Math.max(5, ...correctCounts);
-    const yMax = Math.ceil(maxCorrect / 5) * 5;
     const baseY = margin.top + plotHeight;
-    const x = index => items.length === 1
+    const x = index => results.length === 1
         ? margin.left + plotWidth / 2
-        : margin.left + (index / (items.length - 1)) * plotWidth;
-    const y = value => baseY - (Number(value || 0) / yMax) * plotHeight;
-    const gridSteps = [0, Math.ceil(yMax / 2), yMax];
-
-    const grid = gridSteps.map(value => {
-        const lineY = y(value);
-
-        return `
-            <line class="progress-grid" x1="${margin.left}" y1="${lineY}" x2="${width - margin.right}" y2="${lineY}"></line>
-            <text class="progress-label" x="${margin.left - 8}" y="${lineY + 4}" text-anchor="end">${value}</text>
-        `;
-    }).join("");
-
-    const points = items.map((item, index) => {
-        const correct = Number(item.correct_count || 0);
-        const pointX = x(index);
-        const pointY = y(correct);
-
-        return `
-            <g>
-                <title>Próba ${index + 1}: ${correct} poprawnych odpowiedzi</title>
-                <circle class="progress-point" cx="${pointX}" cy="${pointY}" r="6"></circle>
-                <text class="progress-label" x="${pointX}" y="${height - 18}" text-anchor="middle">${index + 1}</text>
-            </g>
-        `;
-    }).join("");
+        : margin.left + 6 + (index / (results.length - 1)) * (plotWidth - 12);
+    const y = value => baseY - value / yMax * plotHeight;
+    const yLabels = [0, yMax / 2, yMax].map(value =>
+        `<text class="progress-label" x="${margin.left - 8}" y="${y(value) + 4}" text-anchor="end">${value}</text>`).join("");
+    const tickCount = Math.min(results.length, width < 420 ? 3 : 6);
+    const tickIndices = Array.from({length:tickCount}, (_,index) => tickCount === 1 ? 0
+        : Math.round(index * (results.length - 1) / (tickCount - 1)));
+    const xLabels = tickIndices.map(index =>
+        `<text class="progress-label" x="${x(index)}" y="${baseY + 18}" text-anchor="middle">${index + 1}</text>`).join("");
+    const coordinates = correctCounts.map((correct,index) => `${x(index)},${y(correct)}`).join(" ");
+    const series = results.length > 1 ? `<polyline class="progress-series" points="${coordinates}"></polyline>` : "";
+    const points = correctCounts.map((correct,index) => `
+        <circle class="progress-point${index === results.length - 1 ? " progress-point-latest" : ""}" cx="${x(index)}" cy="${y(correct)}" r="${index === results.length - 1 ? 4.5 : 3.5}">
+            <title>Próba ${index + 1}: ${correct} poprawnych odpowiedzi</title>
+        </circle>`).join("");
 
     progressChart.innerHTML = `
-        <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Wykres postępu prób czasowych">
-            ${grid}
+        <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Wyniki kolejnych prób: ${correctCounts.join(", ")} poprawnych odpowiedzi">
             <line class="progress-axis" x1="${margin.left}" y1="${margin.top}" x2="${margin.left}" y2="${baseY}"></line>
             <line class="progress-axis" x1="${margin.left}" y1="${baseY}" x2="${width - margin.right}" y2="${baseY}"></line>
+            ${yLabels}${xLabels}${series}
             ${points}
-            <text class="progress-label" x="${width / 2}" y="${height - 3}" text-anchor="middle">nr próby</text>
-            <text class="progress-label" x="10" y="${margin.top + plotHeight / 2}" transform="rotate(-90 10 ${margin.top + plotHeight / 2})" text-anchor="middle">poprawne odpowiedzi</text>
+            <text class="progress-label progress-axis-title" x="${margin.left + plotWidth / 2}" y="${height - 4}" text-anchor="middle">Próba</text>
+            <text class="progress-label progress-axis-title" x="13" y="${margin.top + plotHeight / 2}" transform="rotate(-90 13 ${margin.top + plotHeight / 2})" text-anchor="middle">Poprawne odpowiedzi</text>
         </svg>
-        <div class="progress-legend">
-            <span><span class="legend-dot correct"></span>liczba poprawnych odpowiedzi</span>
-        </div>
     `;
 }
 
-async function loadProgress(){
-    if(progressScope){
-        progressScope.innerText = progressScopeLabel();
-    }
+function resizeProgressChart(){
+    if(!progressChart || !progressItems.length) return;
+    if(Math.round(progressChart.getBoundingClientRect().width) !== progressChartWidth) renderProgressChart(progressItems);
+}
 
+function initializeProgressChart(){
     if(!progressChart) return;
+    if(window.ResizeObserver) new window.ResizeObserver(resizeProgressChart).observe(progressChart);
+    else window.addEventListener("resize", resizeProgressChart);
+}
+
+async function loadProgress(){
+    if(!progressChart) return;
+    const requestId = ++progressRequestId;
 
     if(!window.apiFetch || !window.getAuthToken || !window.getAuthToken()){
-        renderProgressMessage("Wykres działa po zalogowaniu ucznia.");
+        renderProgressMessage("Wyniki dostępne po zalogowaniu.");
         return;
     }
 
-    const requestId = ++progressRequestId;
-
-    renderProgressMessage("Ładowanie postępu...");
+    renderProgressMessage("Ładowanie...");
 
     try {
         const data = await window.apiFetch(`/api/speed-training/history?${progressParams().toString()}`);
@@ -1677,8 +1627,8 @@ async function loadProgress(){
         if(requestId !== progressRequestId) return;
 
         renderProgressMessage(error.status === 401
-            ? "Wykres działa po zalogowaniu ucznia."
-            : "Nie udało się pobrać postępu.");
+            ? "Wyniki dostępne po zalogowaniu."
+            : "Nie udało się wczytać wyników.");
     }
 }
 
@@ -1763,19 +1713,11 @@ function hideRoundSummary(){
 function renderRoundSummary(isRecord, isRejected = false){
     if(!roundSummary) return;
 
-    const attempts = state.correct + state.mistakes;
-    const accuracy = attempts ? Math.round((state.correct / attempts) * 100) : 0;
-    const average = state.correct ? `${(state.totalAnswerTime / state.correct).toFixed(1)}s` : "-";
-
-    summaryScore.innerText = String(state.correct);
-    summaryAccuracy.innerText = `${accuracy}%`;
-    summaryAverage.innerText = average;
-    summaryStreak.innerText = String(state.bestStreak);
     summaryNote.innerText = isRejected
-        ? "Próba odrzucona: błędnych odpowiedzi było więcej niż poprawnych. Powtórz próbę."
+        ? "Próba odrzucona: więcej błędnych niż poprawnych odpowiedzi."
         : isRecord
         ? "Nowy rekord w tym ustawieniu."
-        : `Próba zakończona: ${attempts} odpowiedzi, ${state.mistakes} błędów.`;
+        : "Próba zakończona.";
     roundSummary.hidden = false;
 }
 
@@ -1787,30 +1729,72 @@ function setTextIfChanged(element, value){
     }
 }
 
-function updateTimeBar(remaining){
-    if(!timeBar) return;
+function initializeTimeDial(){
+    timeDialTicks.replaceChildren();
+    for(let index = 0; index < 12; index++){
+        const angle = index * Math.PI / 6;
+        const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+        line.setAttribute("x1", String(32 + 24 * Math.sin(angle)));
+        line.setAttribute("y1", String(32 - 24 * Math.cos(angle)));
+        line.setAttribute("x2", String(32 + 27 * Math.sin(angle)));
+        line.setAttribute("y2", String(32 - 27 * Math.cos(angle)));
+        timeDialTicks.appendChild(line);
+    }
+}
 
-    const ratio = state.roundSeconds
-        ? Math.max(0, Math.min(1, remaining / state.roundSeconds))
-        : 0;
-    const hue = Math.round(4 + 128 * ratio);
+function remainingRoundTime(){
+    return state.running
+        ? Math.max(0, (state.roundEndsAt - Date.now()) / 1000)
+        : (state.finished ? 0 : state.roundSeconds);
+}
 
-    timeBar.style.width = `${ratio * 100}%`;
-    timeBar.style.backgroundColor = `hsl(${hue}, 70%, 38%)`;
+function updateTimeDial(remaining){
+    const safeRemaining = Number.isFinite(remaining) ? Math.max(0, remaining) : 0;
+    const second = Math.ceil(safeRemaining);
+    const ratio = state.roundSeconds > 0
+        ? Math.min(1, (reducedTimerMotion.matches ? second : safeRemaining) / state.roundSeconds) : 0;
+    const angle = ratio * 2 * Math.PI;
+
+    timeDialFull.setAttribute("visibility", ratio >= 0.99999 ? "visible" : "hidden");
+    timeDialSector.setAttribute("visibility", ratio > 0 && ratio < 0.99999 ? "visible" : "hidden");
+    timeDialSector.setAttribute("d", `M32 32 L32 3 A29 29 0 ${ratio > 0.5 ? 1 : 0} 1 ${32 + 29 * Math.sin(angle)} ${32 - 29 * Math.cos(angle)} Z`);
+    timeDialHand.setAttribute("x2", String(32 + 23 * Math.sin(angle)));
+    timeDialHand.setAttribute("y2", String(32 - 23 * Math.cos(angle)));
+    startButton.setAttribute("data-tone", second <= 10 ? "urgent" : second <= 20 ? "warning" : "normal");
+
+    const text = `${Math.floor(second / 60).toString().padStart(2, "0")}:${(second % 60).toString().padStart(2, "0")}`;
+    if(timeLeft.innerText !== text){
+        setTextIfChanged(timeLeft, text);
+        timeLeft.setAttribute("aria-label", `Pozostały czas: ${text}`);
+    }
+    lastClockSecond = second;
+}
+
+function animateTimeDial(){
+    state.animationId = null;
+    if(!state.running) return;
+    const remaining = remainingRoundTime();
+    if(remaining <= 0){
+        finishRound();
+        return;
+    }
+    if(!reducedTimerMotion.matches || Math.ceil(remaining) !== lastClockSecond) updateTimeDial(remaining);
+    state.animationId = requestAnimationFrame(animateTimeDial);
+}
+
+function setRoundStartLabel(text){
+    startButton.setAttribute("aria-label", text);
+    startButton.title = text;
 }
 
 function updateStats(){
-    const remaining = state.running
-        ? Math.max(0, Math.ceil((state.roundEndsAt - Date.now()) / 1000))
-        : (state.finished ? 0 : state.roundSeconds);
-
-    updateTimeBar(remaining);
-    setTextIfChanged(timeLeft, remaining);
+    updateTimeDial(remainingRoundTime());
     setTextIfChanged(correctCount, state.correct);
     setTextIfChanged(mistakeCount, state.mistakes);
     setTextIfChanged(streakCount, state.streak);
-    setTextIfChanged(averageTime, state.correct ? `${(state.totalAnswerTime / state.correct).toFixed(1)}s` : "-");
-    setTextIfChanged(bestScore, state.bestScore);
+    setTextIfChanged(averageTime, state.correct ? `${(state.totalAnswerTime / state.correct).toFixed(1).replace(".", ",")} s` : "-");
+    const attempts = state.correct + state.mistakes;
+    setTextIfChanged(accuracyValue, `${attempts ? Math.round(state.correct / attempts * 100) : 0}%`);
     updateTrainingScore();
 }
 
@@ -1872,8 +1856,9 @@ async function startRound(){
         loadTaskMemory();
         updateStats();
         nextTask();
-        startButton.innerText = "Nowa runda";
+        setRoundStartLabel("Nowa runda");
         state.timerId = setInterval(tick, 200);
+        state.animationId = requestAnimationFrame(animateTimeDial);
     } finally {
         state.starting = false;
         startButton.disabled = false;
@@ -1882,17 +1867,16 @@ async function startRound(){
 }
 
 function tick(){
-    const remaining = Math.max(0, Math.ceil((state.roundEndsAt - Date.now()) / 1000));
-
-    updateTimeBar(remaining);
-    setTextIfChanged(timeLeft, remaining);
-
+    if(!state.running) return;
+    const remaining = remainingRoundTime();
+    updateTimeDial(remaining);
     if(remaining <= 0){
         finishRound();
     }
 }
 
 function finishRound(){
+    if(!state.running) return;
     stopTimer();
     state.running = false;
     state.finished = true;
@@ -1911,7 +1895,7 @@ function finishRound(){
         isRejected ? "bad" : "good"
     );
     renderRoundSummary(isRecord, isRejected);
-    startButton.innerText = "Start rundy";
+    setRoundStartLabel("Start rundy");
     updateStats();
 
     if(!isRejected){
@@ -1944,7 +1928,7 @@ function resetRound(){
     answerInput.className = "answer-input";
     updateAnswerMode();
     setStatus("Gotowy", "");
-    startButton.innerText = "Start rundy";
+    setRoundStartLabel("Start rundy");
     updateStats();
     loadProgress();
 }
@@ -1954,16 +1938,22 @@ function stopTimer(){
         clearInterval(state.timerId);
         state.timerId = null;
     }
+    if(state.animationId !== null){
+        cancelAnimationFrame(state.animationId);
+        state.animationId = null;
+    }
 }
 
 function applyAssignedLevel(level, shouldReset = true){
     if(!LEVELS[level]) return;
 
-    const changed = state.level !== level;
+    const topic = requestedTrainingLesson(level) || defaultTrainingTopic(level);
+    const changed = state.level !== level || state.topic !== topic;
 
     state.level = level;
-    state.topic = requestedTrainingLesson(level) || "all";
+    state.topic = topic;
     state.reviewTopic = "";
+    if(!requestedTrainingLesson(level)) updateTrainingLessonUrl(topic, level);
     renderControls();
 
     if(shouldReset && changed){
@@ -1972,7 +1962,7 @@ function applyAssignedLevel(level, shouldReset = true){
 }
 
 function trainingLevelFromUser(user){
-    if(user?.role === "admin") return requestedTrainingLevel() || state.level || "eo";
+    if(["admin", "teacher"].includes(user?.role)) return requestedTrainingLevel() || state.level || "eo";
 
     return STUDENT_LEVEL_TO_TRAINING[user?.level] || state.level || "eo";
 }
@@ -1985,20 +1975,20 @@ function requestedTrainingLevel(){
 }
 
 function canSelectTrainingLevel(){
-    return trainingUser?.role === "admin";
+    return ["admin", "teacher"].includes(trainingUser?.role);
 }
 
 function setTrainingLevel(level){
     if(!canSelectTrainingLevel() || !Object.hasOwn(LEVELS, level) || state.starting || state.level === level) return;
 
-    updateTrainingLessonUrl("all", level);
+    updateTrainingLessonUrl(defaultTrainingTopic(level), level);
     applyAssignedLevel(level, true);
 }
 
 function requestedTrainingLesson(level = state.level){
     const lesson = new URLSearchParams(window.location.search).get("lesson");
 
-    return LEVELS[level].lessons.some(item => item.id === lesson)
+    return enabledTrainingLessons(level).some(item => item.id === lesson)
         ? lesson
         : "";
 }
@@ -2022,6 +2012,7 @@ async function syncTrainingLevelFromAuth(){
 }
 
 function setTopic(topic){
+    if(state.starting || !enabledTrainingLessons().some(lesson => lesson.id === topic)) return;
     state.topic = topic;
     state.reviewTopic = "";
     updateTrainingLessonUrl(topic);
@@ -2047,11 +2038,21 @@ function activeTopicLabel(){
     return LEVELS[state.level].lessons.find(lesson => lesson.id === state.topic)?.label || "Tryb łączny";
 }
 
+function trainingTileText(lesson){
+    const legacy = lesson.label.match(/^Lekcja (\d+) · (.+)$/);
+    const numbers = lesson.lessonNumbers || (legacy ? [Number(legacy[1])] : []);
+    const name = legacy ? legacy[2] : lesson.label.split(" · ")[0];
+    const lessonLabel = numbers.length === 1 ? `Lekcja ${numbers[0]}`
+        : numbers.length ? `Lekcje ${numbers.join(numbers.length === 2 ? " i " : ", ")}` : "";
+    return {name, lessonLabel};
+}
+
 function renderControls(){
     stageSubtitle.innerText = LEVELS[state.level].label;
     levelTabs.innerHTML = "";
     levelTabs.classList.toggle("level-tabs--selectable", canSelectTrainingLevel());
     topicList.innerHTML = "";
+    topicList.classList.toggle("topic-list--compact", enabledTrainingLessons().length <= 3);
 
     if(canSelectTrainingLevel()){
         Object.entries(LEVELS).forEach(([level, details]) => {
@@ -2073,49 +2074,60 @@ function renderControls(){
         levelTabs.appendChild(lockedLevel);
     }
 
-    LEVELS[state.level].lessons.forEach(lesson => {
+    enabledTrainingLessons().forEach(lesson => {
         const button = document.createElement("button");
         const name = document.createElement("span");
-        const detail = document.createElement("small");
-        const parts = lesson.label.split(" · ");
+        const text = trainingTileText(lesson);
 
         button.type = "button";
         button.className = lesson.id === state.topic ? "topic-btn active" : "topic-btn";
-        button.title = lesson.label;
+        button.title = [text.name, text.lessonLabel].filter(Boolean).join(" · ");
         button.onclick = () => setTopic(lesson.id);
-        name.innerText = parts[0];
-        detail.innerText = parts.slice(1).join(" · ") || "Wszystkie lekcje";
+        name.innerText = text.name;
         button.appendChild(name);
-        button.appendChild(detail);
+        if(text.lessonLabel){
+            const detail = document.createElement("small");
+            detail.innerText = text.lessonLabel;
+            button.appendChild(detail);
+        }
         topicList.appendChild(button);
     });
 
 }
 
 function appendKey(value){
-    if(!state.running) return;
+    if(!state.running || state.answerLocked) return;
 
-    answerInput.classList.remove("good", "bad");
+    const input = state.currentTask?.answerMode === "coefficients" ? activeAnswerInput : answerInput;
+    input.classList.remove("good", "bad");
 
     if(value === "backspace"){
-        answerInput.value = answerInput.value.slice(0, -1);
+        input.value = input.value.slice(0, -1);
     } else if(value === "clear"){
-        answerInput.value = "";
+        input.value = "";
     } else if(value === "minus"){
-        answerInput.value = answerInput.value.startsWith("-")
-            ? answerInput.value.slice(1)
-            : `-${answerInput.value}`;
+        input.value = input.value.startsWith("-")
+            ? input.value.slice(1)
+            : `-${input.value}`;
     } else if(value === "decimal"){
-        if(!/[,.]/.test(answerInput.value.split("/").pop())){
-            answerInput.value += ",";
+        if(!/[,.]/.test(input.value.split("/").pop())){
+            input.value += ",";
         }
     } else if(value === "fraction"){
-        if(answerInput.value && !answerInput.value.includes("/")) answerInput.value += "/";
+        if(input.value && !input.value.includes("/")) input.value += "/";
     } else {
-        answerInput.value += value;
+        input.value += value;
     }
 
-    answerInput.focus();
+    input.focus({preventScroll:true});
+}
+
+function submitTrainingInput(){
+    if(state.currentTask?.answerMode === "coefficients" && !interceptInput.value.trim()){
+        interceptInput.focus({preventScroll:true});
+        return;
+    }
+    submitAnswer();
 }
 
 function renderKeypad(){
@@ -2147,25 +2159,29 @@ function renderKeypad(){
                 ? "key-btn action"
                 : "key-btn";
         button.innerText = labels[key] || key;
-        button.onclick = () => key === "enter" ? submitAnswer() : appendKey(key);
+        button.onmousedown = event => event.preventDefault();
+        button.onclick = () => key === "enter" ? submitTrainingInput() : appendKey(key);
         keypad.appendChild(button);
     });
 }
 
-answerInput.addEventListener("input", () => {
-    answerInput.value = answerInput.value.replace(/−/g, "-").replace(/[^0-9,.\-/]/g, "");
-    answerInput.classList.remove("good", "bad");
-});
+for(const input of [answerInput, interceptInput]){
+    input.addEventListener("focus", () => { activeAnswerInput = input; });
+    input.addEventListener("input", () => {
+        input.value = input.value.replace(/−/g, "-").replace(/[^0-9,.\-/]/g, "");
+        input.classList.remove("good", "bad");
+    });
 
-answerInput.addEventListener("keydown", event => {
-    if(event.key === "Enter"){
-        event.preventDefault();
-        submitAnswer();
-    } else if(event.key === "Escape"){
-        event.preventDefault();
-        skipTask();
-    }
-});
+    input.addEventListener("keydown", event => {
+        if(event.key === "Enter"){
+            event.preventDefault();
+            submitTrainingInput();
+        } else if(event.key === "Escape"){
+            event.preventDefault();
+            skipTask();
+        }
+    });
+}
 
 document.addEventListener("keydown", event => {
     if(!state.running || !isYesNoTask() || state.answerLocked) return;
@@ -2191,7 +2207,9 @@ resetButton.addEventListener("click", resetRound);
 window.addEventListener("load", loadProgress);
 window.addEventListener("load", syncTrainingLevelFromAuth);
 
-state.topic = requestedTrainingLesson(state.level) || "all";
+state.topic = requestedTrainingLesson(state.level) || defaultTrainingTopic(state.level);
+initializeTimeDial();
+initializeProgressChart();
 renderControls();
 renderKeypad();
 resetRound();
@@ -2204,7 +2222,7 @@ fetch("nav.html?v=20260803-mobile-call", { cache: "no-cache" })
         document.getElementById("nav").innerHTML = html;
     });
 </script>
-<script src="static/auth.js?v=20261020-passive-notices"></script>
+<script src="static/auth.js?v=20261128-role-navigation"></script>
 <script src="static/analytics.js?v=20261020-passive-notices"></script>
 </body>
 </html>

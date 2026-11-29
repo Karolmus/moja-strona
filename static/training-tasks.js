@@ -7,6 +7,16 @@
         (n < 0 ? " - " : " + ") + (variable ? term(Math.abs(n), variable) : Math.abs(n));
     const question = (label, instruction, tex, answer, parameters = {}) =>
         ({label, instruction, tex, answer, parameters, calculator: false});
+    const numberTex = value => {
+        if(Number.isInteger(value)) return String(value);
+        for(let denominator = 2; denominator <= 12; denominator++){
+            const numerator = Math.round(Math.abs(value) * denominator);
+            if(Math.abs(numerator / denominator - Math.abs(value)) < 1e-9){
+                return `${value < 0 ? "-" : ""}\\frac{${numerator}}{${denominator}}`;
+            }
+        }
+        return String(value).replace(".", "{,}");
+    };
 
     function family(id, level, lesson, topic, build, variants = ["default"]){
         generators.push({
@@ -21,6 +31,7 @@
     }
 
     for(const level of ["eo", "mp"]){
+        const prompt = (short, original) => level === "mp" ? short : original;
         family(level + "-powers", level, level === "eo" ? "lesson_3" : "lesson_1", "powers", ({int, pick, variant}) => {
             const base = pick(["2", "3", "4", "5", "6", "7", "8", "9", "10",
                 "\\left(-2\\right)", "\\left(-3\\right)", "\\left(\\frac{1}{2}\\right)",
@@ -28,43 +39,43 @@
             const a = int(1, 5), b = int(1, 4), p = {base, a, b, variant};
             if(variant === "quotient") {
                 const exponent = a + b;
-                return question("Potęgi", "Uzupełnij wykładnik potęgi.",
+                return question("Potęgi", prompt("Wyznacz wykładnik.", "Uzupełnij wykładnik potęgi."),
                     `\\frac{${base}^{${exponent}}}{${base}^{${b}}}=${base}^{${box}}`, a, p);
             }
-            if(variant === "power") return question("Potęgi", "Uzupełnij wykładnik potęgi.",
+            if(variant === "power") return question("Potęgi", prompt("Wyznacz wykładnik.", "Uzupełnij wykładnik potęgi."),
                 `\\left(${base}^{${a}}\\right)^{${b}}=${base}^{${box}}`, a * b, p);
-            if(variant === "common-quotient") return question("Potęgi", "Uzupełnij dodatnią podstawę potęgi.",
+            if(variant === "common-quotient") return question("Potęgi", prompt("Wyznacz dodatnią podstawę.", "Uzupełnij dodatnią podstawę potęgi."),
                 `\\frac{${(a + 1) * (b + 1)}^{${b + 1}}}{${b + 1}^{${b + 1}}}=${box}^{${b + 1}}`, a + 1, p);
-            if(variant === "common-exponent") return question("Potęgi", "Uzupełnij dodatnią podstawę potęgi.",
+            if(variant === "common-exponent") return question("Potęgi", prompt("Wyznacz dodatnią podstawę.", "Uzupełnij dodatnią podstawę potęgi."),
                 `${a + 1}^{${b + 1}}\\cdot ${b + 1}^{${b + 1}}=${box}^{${b + 1}}`, (a + 1) * (b + 1), p);
-            if(variant === "zero") return question("Potęgi", "Oblicz wartość potęgi.", `${base}^{0}=${box}`, 1, p);
+            if(variant === "zero") return question("Potęgi", prompt("Oblicz.", "Oblicz wartość potęgi."), `${base}^{0}=${box}`, 1, p);
             if(variant === "negative-base" || variant === "minus-outside") {
                 const magnitude = int(2, 3), exponent = int(2, 4);
-                return question("Potęgi", "Oblicz wartość wyrażenia.",
+                return question("Potęgi", prompt("Oblicz.", "Oblicz wartość wyrażenia."),
                     `${variant === "negative-base" ? `(-${magnitude})` : `-${magnitude}`}^{${exponent}}=${box}`,
                     variant === "negative-base" ? (-magnitude) ** exponent : -(magnitude ** exponent),
                     {...p, magnitude, exponent});
             }
-            return question("Potęgi", "Uzupełnij wykładnik potęgi.",
+            return question("Potęgi", prompt("Wyznacz wykładnik.", "Uzupełnij wykładnik potęgi."),
                 `${base}^{${a}}\\cdot ${base}^{${b}}=${base}^{${box}}`, a + b, p);
         }, ["product", "quotient", "power", "common-exponent", "common-quotient", "zero", "negative-base", "minus-outside"]);
         family(level + "-root", level, level === "eo" ? "lesson_4" : "lesson_1", "roots", ({int, pick, variant}) => {
             const coefficient = int(2, 6), radicand = pick([2, 3, 5, 6, 7, 10]), p = {coefficient, radicand, variant};
-            if(variant === "product") return question("Pierwiastki", "Oblicz wartość iloczynu.",
+            if(variant === "product") return question("Pierwiastki", prompt("Oblicz.", "Oblicz wartość iloczynu."),
                 `\\sqrt{${radicand}}\\cdot\\sqrt{${coefficient ** 2 * radicand}}=${box}`, coefficient * radicand, p);
-            if(variant === "quotient") return question("Pierwiastki", "Oblicz wartość ilorazu.",
+            if(variant === "quotient") return question("Pierwiastki", prompt("Oblicz.", "Oblicz wartość ilorazu."),
                 `\\frac{\\sqrt{${coefficient ** 2 * radicand}}}{\\sqrt{${radicand}}}=${box}`, coefficient, p);
             if(variant === "sum" || variant === "difference") {
                 const other = int(1, 5), subtract = variant === "difference";
-                return question("Pierwiastki", "Uzupełnij współczynnik przed pierwiastkiem.",
+                return question("Pierwiastki", prompt("Wyznacz współczynnik.", "Uzupełnij współczynnik przed pierwiastkiem."),
                     `${coefficient}\\sqrt{${radicand}}${subtract ? "-" : "+"}${other}\\sqrt{${radicand}}=${box}\\sqrt{${radicand}}`,
                     subtract ? coefficient - other : coefficient + other, {...p, other});
             }
             if(variant === "cube") {
                 const value = int(-4, 4);
-                return question("Pierwiastki", "Oblicz wartość pierwiastka.", `\\sqrt[3]{${value ** 3}}=${box}`, value, {...p, value});
+                return question("Pierwiastki", prompt("Oblicz.", "Oblicz wartość pierwiastka."), `\\sqrt[3]{${value ** 3}}=${box}`, value, {...p, value});
             }
-            return question("Pierwiastki", "Uzupełnij współczynnik przed pierwiastkiem.",
+            return question("Pierwiastki", prompt("Wyznacz współczynnik.", "Uzupełnij współczynnik przed pierwiastkiem."),
                 `\\sqrt{${coefficient ** 2 * radicand}}=${box}\\sqrt{${radicand}}`,
                 coefficient, p);
         }, ["extract", "product", "quotient", "sum", "difference", "cube"]);
@@ -179,33 +190,33 @@
         const p = {base, exponent, divisor, variant};
         if(variant === "reciprocal") {
             const n = int(1, 3), value = pick([2, 3, 4]);
-            return question("Potęgi", "Oblicz wartość potęgi.", `${value}^{-${n}}=${box}`, 1 / value ** n, {...p, n, value});
+            return question("Potęgi", "Oblicz.", `${value}^{-${n}}=${box}`, 1 / value ** n, {...p, n, value});
         }
         if(variant === "fractional") {
             const root = int(2, 5), degree = pick([2, 3]);
-            return question("Potęgi", "Oblicz wartość potęgi.",
+            return question("Potęgi", "Oblicz.",
                 `${root ** degree}^{\\frac{1}{${degree}}}=${box}`, root, {...p, root, degree});
         }
         if(variant === "mixed-bases") {
             const factor = pick([2, 3]), n = int(2, 4);
-            return question("Potęgi", "Uzupełnij wykładnik potęgi.",
+            return question("Potęgi", "Wyznacz wykładnik.",
                 `\\frac{${base ** factor}^{${n}}}{${base}^{${n}}}=${base}^{${box}}`, (factor - 1) * n, {...p, factor, n});
         }
-        if(variant === "negative-product") return question("Potęgi", "Uzupełnij wykładnik potęgi.",
+        if(variant === "negative-product") return question("Potęgi", "Wyznacz wykładnik.",
             `${base}^{${exponent}}\\cdot ${base}^{${divisor}}=${base}^{${box}}`, exponent + divisor, p);
-        return question("Iloraz potęg", "Uzupełnij wykładnik potęgi.",
+        return question("Iloraz potęg", "Wyznacz wykładnik.",
             `\\frac{${base}^{${exponent}}}{${base}^{${divisor}}}=${base}^{${box}}`,
             exponent - divisor, p);
     }, ["quotient", "negative-product", "reciprocal", "fractional", "mixed-bases"]);
     family("mp-log-product", "mp", "lesson_2", "logs", ({int, pick, variant}) => {
         const base = pick([2, 3, 4, 5, 10]), a = int(0, 2), b = int(0, 2), p = {base, a, b, variant};
-        if(variant === "difference") return question("Logarytmy", "Oblicz wartość wyrażenia.",
+        if(variant === "difference") return question("Logarytmy", "Oblicz.",
             `\\log_{${base}}${base ** a}-\\log_{${base}}${base ** b}=${box}`, a - b, p);
-        if(variant === "reciprocal") return question("Logarytmy", "Oblicz wartość logarytmu.",
+        if(variant === "reciprocal") return question("Logarytmy", "Oblicz.",
             `\\log_{${base}}\\frac{1}{${base ** (a + 1)}}=${box}`, -a - 1, p);
-        if(variant === "fraction-base") return question("Logarytmy", "Oblicz wartość logarytmu.",
+        if(variant === "fraction-base") return question("Logarytmy", "Oblicz.",
             `\\log_{\\frac{1}{${base}}}${base ** (a + 1)}=${box}`, -a - 1, p);
-        return question("Suma logarytmów", "Oblicz wartość wyrażenia.",
+        return question("Suma logarytmów", "Oblicz.",
             `\\log_{${base}}${base ** a}+\\log_{${base}}${base ** b}=${box}`, a + b, p);
     }, ["sum", "difference", "reciprocal", "fraction-base"]);
     family("mp-log-power", "mp", "lesson_2", "logs", ({int, pick}) => {
@@ -217,14 +228,14 @@
     family("mp-square", "mp", "lesson_3", "identities", ({int, pick, variant}) => {
         const a = int(1, 5) * (variant === "difference" ? -1 : 1), k = pick([1, 2, 3]);
         const p = {a, k, variant};
-        if(variant === "constant") return question("Wzory skróconego mnożenia", "Uzupełnij wyraz wolny.",
+        if(variant === "constant") return question("Wzory skróconego mnożenia", "Wyznacz wyraz wolny.",
             `\\begin{gathered}(${term(k, "x")}${tail(a)})^2=\\\\${term(k * k, "x^2")}${tail(2 * k * a, "x")}+${box}\\end{gathered}`, a * a, p);
-        return question("Kwadrat sumy", "Uzupełnij współczynnik przy x.",
+        return question("Kwadrat sumy", "Wyznacz współczynnik przy x.",
             `\\begin{gathered}(${term(k, "x")}${tail(a)})^2=\\\\${term(k * k, "x^2")}+(${box})x+${a * a}\\end{gathered}`, 2 * k * a, p);
     }, ["sum", "difference", "constant"]);
     family("mp-difference-squares", "mp", "lesson_3", "identities", ({int}) => {
         const a = int(2, 5);
-        return question("Różnica kwadratów", "Uzupełnij brakującą liczbę.",
+        return question("Różnica kwadratów", "Wyznacz brakującą liczbę.",
             `\\begin{gathered}(x-${a})(x+${a})\\\\=x^2-${box}\\end{gathered}`, a * a, {a});
     });
     family("mp-percent-change", "mp", "lesson_6", "percents", ({pick, variant}) => {
@@ -257,6 +268,42 @@
         return question("Miejsce zerowe", "Podaj miejsce zerowe funkcji.",
             `\\begin{gathered}f(x)=${term(a, "x")}${tail(b)}\\\\x_0=${box}\\end{gathered}`, zero, {a, b});
     });
+    const fractionalSlopes = [];
+    for(let denominator = 2; denominator <= 5; denominator++){
+        for(let numerator = -5; numerator <= 5; numerator++){
+            let a = Math.abs(numerator), b = denominator;
+            while(b) [a, b] = [b, a % b];
+            if(a === 1) fractionalSlopes.push([numerator, denominator]);
+        }
+    }
+    family("mp-linear-coefficients", "mp", "lesson_8", "linear", ({int, pick, variant}) => {
+        const [numerator, denominator] = variant === "fraction" ? pick(fractionalSlopes)
+            : [int(-5, 5), 1];
+        const intercept = numerator === 0 ? pick([-5,-4,-3,-2,-1,1,2,3,4,5]) : int(-5, 5);
+        const graph = {type:"linear", numerator, denominator, intercept};
+        return {...question("Współczynniki funkcji liniowej", "Wyznacz a i b.",
+            "y=ax+b", {a:numerator / denominator, b:intercept}, {numerator, denominator, intercept}),
+            answerMode:"coefficients", graph};
+    }, ["integer", "fraction"]);
+    const quadraticGraphs = [];
+    for(const a of [-2,-1,-0.5,0.5,1,2]) for(let p = -3; p <= 3; p++) for(let distance = 0; distance <= 3; distance++){
+        const q = -a * distance ** 2;
+        const b = -2 * a * p, c = a * p ** 2 + q;
+        if(Math.abs(q) > 6 || Math.abs(c) > 6 || Math.abs(q + a) > 7) continue;
+        quadraticGraphs.push({a,p,q,b,c,x1:p-distance,x2:p+distance,distance});
+    }
+    family("mp-quadratic-parameters", "mp", "quadratic_parameters", "quadratic", ({pick, variant}) => {
+        const parameters = {...pick(quadraticGraphs), variant};
+        const {a,p,q} = parameters;
+        const root = variant === "x1" || variant === "x2";
+        const symbol = root ? `x_${variant.at(-1)}` : variant;
+        const form = root ? "x_1\\le x_2"
+            : variant === "b" || variant === "c" ? "f(x)=ax^2+bx+c" : "f(x)=a(x-p)^2+q";
+        const instruction = root ? "Wyznacz miejsce zerowe." : `Wyznacz ${variant}.`;
+        return {...question("Parametry funkcji kwadratowej", instruction,
+            `\\begin{gathered}${form}\\\\${symbol}=${box}\\end{gathered}`, parameters[variant], parameters),
+            graph:{type:"quadratic",a,p,q}};
+    }, ["a","p","q","x1","x2","b","c"]);
     family("mp-delta", "mp", "formula_quadratic", "quadratic", ({int, pick}) => {
         const a = pick([1, 2]), b = int(-5, 5), c = int(-3, 3);
         return question("Wyróżnik trójmianu", "Oblicz wyróżnik trójmianu kwadratowego.",
@@ -271,18 +318,49 @@
             `\\begin{gathered}f(x)=${term(a, "x^2")}${tail(b, "x")}${tail(c)}\\\\x_1${variant === "product" ? "\\cdot " : "+"}x_2=${box}\\end{gathered}`,
             variant === "product" ? x1 * x2 : x1 + x2, {a, b, c, variant});
     }, ["sum", "product"]);
-    family("mp-arithmetic", "mp", "formula_sequences", "sequences", ({int, pick}) => {
-        const a1 = int(1, 5), difference = pick([-2, -1, 1, 2]), n = int(2, 5);
-        return question("Ciąg arytmetyczny", "Oblicz wskazany wyraz ciągu arytmetycznego.",
-            `\\begin{gathered}a_1=${a1},\\quad r=${difference}\\\\a_{${n}}=${box}\\end{gathered}`,
-            a1 + (n - 1) * difference, {a1, difference, n});
-    });
-    family("mp-geometric", "mp", "formula_sequences", "sequences", ({int, pick}) => {
-        const ratio = pick([-3, -2, -1, 0.5, 1, 2, 3]), n = int(2, 4), a1 = int(1, 4);
-        return question("Ciąg geometryczny", "Oblicz wskazany wyraz ciągu geometrycznego.",
-            `\\begin{gathered}a_1=${a1},\\quad q=${ratio === 0.5 ? "\\frac{1}{2}" : ratio}\\\\a_{${n}}=${box}\\end{gathered}`,
-            a1 * ratio ** (n - 1), {a1, ratio, n});
-    });
+    family("mp-arithmetic", "mp", "formula_sequences", "sequences", ({int, pick, variant}) => {
+        const a1 = int(-8, 8), difference = pick([-3,-2,-1,-0.5,0.5,1,2,3]), n = int(2, 12);
+        const index = variant === "known" ? pick([2,3,4,5,6,7,8,9,10].filter(value => value !== n)) : 1;
+        const known = a1 + (index - 1) * difference;
+        const coefficient = difference === 1 ? "" : difference === -1 ? "-" : numberTex(difference);
+        const given = variant === "formula" ? `a_n=${coefficient}n${a1 === difference ? "" : `${a1-difference < 0 ? "-" : "+"}${numberTex(Math.abs(a1-difference))}`}`
+            : `a_{${index}}=${numberTex(known)},\\quad r=${numberTex(difference)}`;
+        return question("Ciąg arytmetyczny", "Oblicz wyraz ciągu arytmetycznego.",
+            `\\begin{gathered}${given}\\\\a_{${n}}=${box}\\end{gathered}`,
+            a1 + (n - 1) * difference, {a1, difference, n, index, known, variant});
+    }, ["first","known","formula"]);
+    family("mp-geometric", "mp", "formula_sequences", "sequences", ({int, pick, variant}) => {
+        const ratio = pick([-3,-2,-1,-0.5,0.5,1,2,3]), n = int(2, Math.abs(ratio) === 3 ? 4 : 5);
+        const a1 = pick([-4,-3,-2,-1,1,2,3,4]);
+        const index = variant === "known" ? pick([2,3,4].filter(value => value !== n)) : 1;
+        const known = a1 * ratio ** (index - 1);
+        return question("Ciąg geometryczny", "Oblicz wyraz ciągu geometrycznego.",
+            `\\begin{gathered}a_{${index}}=${numberTex(known)},\\quad q=${numberTex(ratio)}\\\\a_{${n}}=${box}\\end{gathered}`,
+            a1 * ratio ** (n - 1), {a1, ratio, n, index, known, variant});
+    }, ["first","known"]);
+    family("mp-arithmetic-middle", "mp", "sequence_terms", "sequences", ({int, pick, variant}) => {
+        const n = int(2, 10), step = int(1, Math.min(3, n - 1));
+        const middle = int(-12, 12) / 2, difference = pick([-4,-3,-2,-1,1,2,3,4]);
+        const left = middle - step * difference, right = middle + step * difference;
+        const target = variant === "left" ? n-step : variant === "right" ? n+step : n;
+        const values = [[n-step,left],[n,middle],[n+step,right]];
+        const given = values.filter(([index]) => index !== target).map(([index,value]) => `a_{${index}}=${numberTex(value)}`).join(",\\quad ");
+        return question("Środkowy wyraz ciągu arytmetycznego", "Oblicz wyraz ciągu arytmetycznego.",
+            `\\begin{gathered}${given}\\\\a_{${target}}=${box}\\end{gathered}`,
+            values.find(([index]) => index === target)[1], {n,step,middle,left,right,target,variant});
+    }, ["middle","left","right"]);
+    family("mp-geometric-middle", "mp", "sequence_terms", "sequences", ({int, pick, variant}) => {
+        const n = int(2, 10), step = int(1, Math.min(2, n - 1));
+        const ratio = pick([0.5,2,3]);
+        const middle = (variant === "negative" ? -1 : 1) * (ratio === 3 ? pick([3,6]) : pick([2,4,6,8]));
+        const left = middle / ratio ** step, right = middle * ratio ** step;
+        const target = variant === "neighbor" ? (pick([false,true]) ? n-step : n+step) : n;
+        const values = [[n-step,left],[n,middle],[n+step,right]];
+        const given = values.filter(([index]) => index !== target).map(([index,value]) => `a_{${index}}=${numberTex(value)}`).join(",\\quad ");
+        return question("Środkowy wyraz ciągu geometrycznego", `Oblicz wyraz ${middle < 0 ? "ujemnego" : "dodatniego"} ciągu geometrycznego.`,
+            `\\begin{gathered}${given}\\\\a_{${target}}=${box}\\end{gathered}`,
+            values.find(([index]) => index === target)[1], {n,step,middle,left,right,target,variant});
+    }, ["positive","negative","neighbor"]);
     family("mp-sum", "mp", "formula_sequences", "sequences", ({int, pick}) => {
         const n = pick([4, 6]), first = int(1, 5), last = first + (n - 1) * int(1, 2);
         return question("Suma ciągu arytmetycznego", "Oblicz sumę pierwszych n wyrazów ciągu arytmetycznego.",

@@ -31,6 +31,7 @@ function setup(user, query = '') {
     vm.runInContext(html.slice(start, html.indexOf('\n};', start) + 3), context);
   }
   for (const name of ['applyAssignedLevel', 'trainingLevelFromUser', 'requestedTrainingLevel',
+    'enabledTrainingLessons','defaultTrainingTopic','trainingTileText',
     'canSelectTrainingLevel', 'setTrainingLevel', 'requestedTrainingLesson', 'syncTrainingLevelFromAuth',
     'setTopic', 'updateTrainingLessonUrl', 'activeTopicLabel', 'renderControls']) {
     const start = html.search(new RegExp(`(?:async )?function ${name}\\(`));
@@ -44,7 +45,7 @@ test('admin can choose every training level and reload the selected level', asyn
   const context = setup({role: 'admin'}, '?level=matura_podstawowa&lesson=lesson_2');
   await context.syncTrainingLevelFromAuth();
   assert.equal(context.state.level, 'mp');
-  assert.equal(context.state.topic, 'lesson_2');
+  assert.equal(context.state.topic, 'linear_coefficients');
   assert.deepEqual(context.levelTabs.children.map(button => button.dataset.level), ['eo', 'mp', 'mr']);
   assert.equal(context.levelTabs.children[1]['aria-pressed'], 'true');
   context.state.running = true;
@@ -65,16 +66,58 @@ test('admin can choose every training level and reload the selected level', asyn
   assert.equal(context.state.level, 'eo');
 });
 
+test('teachers can preview all training levels without gaining global administrative permissions',async()=>{
+  const context=setup({role:'teacher'},'?level=mp&lesson=quadratic_parameters');
+  await context.syncTrainingLevelFromAuth();
+  assert.equal(context.state.level,'mp');assert.equal(context.levelTabs.children.length,3);
+  context.setTrainingLevel('eo');assert.equal(context.state.level,'eo');
+});
+
 test('student stays locked to the assigned course, including manipulated URLs', async () => {
   for (const [assigned, expected] of [['egzamin_osmoklasisty', 'eo'], ['matura_podstawowa', 'mp'], ['matura_rozszerzona', 'mr']]) {
     const context = setup({role: 'student', level: assigned}, '?level=mr&lesson=lesson_1');
     await context.syncTrainingLevelFromAuth();
     assert.equal(context.state.level, expected);
-    assert.equal(context.state.topic, 'lesson_1');
+    assert.equal(context.state.topic, expected === 'mp' ? 'linear_coefficients' : 'lesson_1');
     assert.equal(context.levelTabs.children.length, 1);
     assert.match(context.levelTabs.children[0].className, /level-locked/);
     context.setTrainingLevel(expected === 'eo' ? 'mp' : 'eo');
     assert.equal(context.state.level, expected);
+  }
+});
+
+test('training tiles contain only the name and assigned lesson numbers, without descriptions', async () => {
+  const context=setup({role:'student',level:'matura_podstawowa'},'?lesson=linear_coefficients');
+  await context.syncTrainingLevelFromAuth();
+  const expected=[['Funkcja liniowa','Lekcja 8'],['Funkcja kwadratowa','Lekcja 9'],['Ciągi','Lekcje 11 i 12'],
+    ['Potęgi','Lekcja 1'],['Pierwiastki','Lekcja 1'],['Logarytmy','Lekcja 2'],
+    ['Kwadrat sumy i różnicy','Lekcja 3'],['Różnica kwadratów','Lekcja 3']];
+  assert.deepEqual(context.topicList.children.map(button=>button.children.map(child=>child.innerText)),expected);
+  for(const [index,button] of context.topicList.children.entries()){
+    assert.equal(button.title,expected[index].join(' · '));
+  }
+  assert.equal(context.state.topic,'linear_coefficients');
+  for(const level of ['eo','mr']){
+    context.state.level=level;context.state.topic='all';context.renderControls();
+    assert.equal(context.topicList.children[0].children.length,1,'Mixed practice has no invented lesson or redundant subtitle');
+    assert.equal(context.topicList.children[1].children[1].innerText,'Lekcja 1');
+  }
+});
+
+test('suspended MP bookmarks select an enabled training and cannot be reopened with the topic control', async () => {
+  for(const topic of ['lesson_7','lesson_8','all','formula_quadratic','formula_sequences']){
+    const context=setup({role:'student',level:'matura_podstawowa'},`?level=mp&lesson=${topic}`);
+    await context.syncTrainingLevelFromAuth();
+    assert.equal(context.state.topic,'linear_coefficients');
+    assert.equal(new URL(context.window.location.href).searchParams.get('lesson'),'linear_coefficients');
+    assert.equal(context.topicList.children.length,8);
+    const resets=context.resets;
+    context.setTopic(topic);
+    assert.equal(context.state.topic,'linear_coefficients');assert.equal(context.resets,resets);
+    context.setTopic('quadratic_parameters');
+    assert.equal(context.state.topic,'quadratic_parameters');
+    assert.equal(context.resets,resets+1);
+    assert.equal(new URL(context.window.location.href).searchParams.get('lesson'),'quadratic_parameters');
   }
 });
 
@@ -110,7 +153,7 @@ test('course preview links retain the admin level without changing student links
     document: {getElementById: () => link}});
   vm.runInContext(tasks.slice(start, tasks.indexOf('\n}', start) + 2), context);
   context.updateTrainingLink();
-  assert.equal(link.href, 'trening.html?level=matura_podstawowa&lesson=lesson_2');
+  assert.equal(link.href, 'trening.html?level=matura_podstawowa&lesson=logarithms');
   context.selectedCategory = 'egzaminy';
   context.selectedLevel = 'matura_rozszerzona';
   context.updateTrainingLink();

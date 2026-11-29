@@ -1,0 +1,84 @@
+"""Bounded, ephemeral collaboration frames for the single-worker app server."""
+
+import copy
+import threading
+import time
+
+from whiteboard_storage import BoardError, checked_key, number, COLOR, validate_object
+
+TTL = 12
+MAX_CLIENTS = 12
+MAX_ROOMS = 128
+_rooms = {}
+_lock = threading.Lock()
+TOOLS = {"pen", "hand", "select", "eraser", "erase", "line", "arrow", "rect", "circle", "ellipse", "text"}
+
+
+def checked_frame(data, board_id, teacher):
+    if not isinstance(data, dict):
+        raise BoardError("Nieprawidłowy podgląd tablicy.")
+    client = checked_key(data.get("client_id"))
+    sequence = data.get("sequence")
+    if isinstance(sequence, bool) or not isinstance(sequence, int) or not 0 <= sequence <= 1_000_000_000:
+        raise BoardError("Nieprawidłowa kolejność podglądu.")
+    pointer = data.get("pointer")
+    if pointer is not None:
+        if not isinstance(pointer, dict) or pointer.get("tool") not in TOOLS | {"diagram"}:
+            raise BoardError("Nieprawidłowy kursor.")
+        color = pointer.get("color")
+        if not isinstance(color, str) or not COLOR.fullmatch(color):
+            raise BoardError("Nieprawidłowy kolor kursora.")
+        pointer = {"x": number(pointer.get("x")), "y": number(pointer.get("y")),
+                   "tool": pointer["tool"], "color": color, "drawing": pointer.get("drawing") is True}
+    draft = data.get("draft")
+    if draft is not None:
+        if not isinstance(draft, dict) or not isinstance(draft.get("object"), dict):
+            raise BoardError("Nieprawidłowy szkic.")
+        value = draft["object"]
+        if value.get("type") not in {"pen", "erase", "line", "arrow", "rect", "ellipse", "diagram"}:
+            raise BoardError("Nieprawidłowy szkic.")
+        if not isinstance(value.get("points", []),list) or len(value.get("points", [])) > 360:
+            raise BoardError("Podgląd kreski jest zbyt długi.")
+        draft = {"id": checked_key(draft.get("id")), "object": validate_object(value, board_id),
+                 "complete": draft.get("complete") is True}
+    view = data.get("view")
+    if view is not None:
+        if not teacher or not isinstance(view, dict):
+            raise BoardError("Tylko nauczyciel może przekazywać widok.", 403)
+        view = {"x": number(view.get("x")), "y": number(view.get("y")),
+                "width": number(view.get("width"), 1, 100000), "height": number(view.get("height"), 1, 100000)}
+    cancelled = data.get("cancelled")
+    if cancelled is not None:
+        cancelled = checked_key(cancelled)
+    return client, {"sequence": sequence, "pointer": pointer, "draft": draft, "view": view, "cancelled": cancelled}
+
+
+def exchange(board_id, user, data):
+    client, frame = checked_frame(data, board_id, user["role"] in {"admin", "teacher"})
+    now = time.monotonic()
+    with _lock:
+        for key in list(_rooms):
+            room = _rooms[key]
+            for peer in list(room):
+                if now - room[peer]["seen"] > TTL:
+                    del room[peer]
+            if not room:
+                del _rooms[key]
+        if board_id not in _rooms:
+            if len(_rooms) >= MAX_ROOMS:
+                raise BoardError("Zbyt wiele otwartych tablic. Spróbuj ponownie.", 429)
+            _rooms[board_id] = {}
+        room = _rooms[board_id]
+        previous = room.get(client)
+        if previous and previous["user_id"] != user["id"]:
+            raise BoardError("Nieprawidłowa sesja podglądu.", 403)
+        if not previous and len(room) >= MAX_CLIENTS:
+            raise BoardError("Zbyt wiele osób na jednej tablicy.", 429)
+        if not previous or frame["sequence"] > previous["sequence"]:
+            room[client] = {**frame, "seen": now,
+                            "updated": now if not previous or frame["sequence"]>previous["sequence"] else previous["updated"],
+                            "user_id": user["id"], "name": user["display_name"], "role": user["role"]}
+        else:
+            previous["seen"] = now
+        return [{"client_id": key, **{field: value for field, value in copy.deepcopy(peer).items() if field != "seen"}}
+                for key, peer in room.items() if key != client]

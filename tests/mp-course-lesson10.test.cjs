@@ -182,11 +182,11 @@ test('Homework-only access excludes main tasks; full access exposes all 29 tasks
   assert.equal((await ctx.loadTaskSource(source)).length,29);
 });
 
-test('Lesson 10 training link points to the existing quadratic training bank', () => {
+test('Lesson 10 training link points to active quadratic graph training', () => {
   const link = {};
   const ctx = vm.createContext({document:{getElementById:() => link}, URLSearchParams,
     selectedCategory:'kurs', selectedSource:sourcePath, selectedLevel:'matura_podstawowa', loggedUser:{role:'admin'}});
   vm.runInContext(functionSource('updateTrainingLink'),ctx);
   ctx.updateTrainingLink();
-  assert.equal(new URL(link.href,'https://example.test').searchParams.get('lesson'),'formula_quadratic');
+  assert.equal(new URL(link.href,'https://example.test').searchParams.get('lesson'),'quadratic_parameters');
 });

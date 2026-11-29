@@ -236,7 +236,10 @@
         const calculatorsLink = nav.querySelector("[data-auth-calculators]");
         const isAuthenticated = Boolean(user);
 
-        if(calculatorsLink) calculatorsLink.hidden = !isAuthenticated;
+        if(calculatorsLink) calculatorsLink.remove();
+        let boardLink=nav.querySelector('[data-auth-board]');
+        if(!boardLink){boardLink=document.createElement('a');boardLink.href='tablica.html';boardLink.dataset.authBoard='';boardLink.textContent='Tablica';nav.insertBefore(boardLink,panelLink||loginLink||null);}
+        boardLink.hidden=!isAuthenticated;
 
         if(!panelLink){
             panelLink = document.createElement("a");
@@ -260,11 +263,12 @@
 
         if(panelLink){
             const isAdmin = user?.role === "admin";
+            const isStaff = isAdmin || user?.role === "teacher";
             const isStudent = user?.role === "student";
             const currentPage = window.location.pathname.split("/").pop();
 
-            panelLink.hidden = !isAuthenticated || (!isAdmin && !isStudent);
-            panelLink.innerText = isAdmin ? "Mój panel" : "Mój profil";
+            panelLink.hidden = !isAuthenticated || (!isStaff && !isStudent);
+            panelLink.innerText = isStaff ? "Mój panel" : isStudent ? "Konto" : "Mój profil";
             if(isAdmin){
                 const badge = document.createElement("span");
 
@@ -274,11 +278,11 @@
                 applyProspectBadge();
                 window.refreshAdminProspectBadge();
             }
-            panelLink.href = isAdmin ? "admin.html" : "profil.html";
-            panelLink.title = isAdmin ? "Przejdź do panelu admina" : "Przejdź do profilu ucznia";
+            panelLink.href = isStaff ? "admin.html" : "profil.html";
+            panelLink.title = isStaff ? "Przejdź do panelu" : "Przejdź do konta";
             panelLink.classList.toggle(
                 "active",
-                (isAdmin && currentPage === "admin.html") ||
+                (isStaff && currentPage === "admin.html") ||
                 (isStudent && currentPage === "profil.html")
             );
             panelLink.onclick = null;
@@ -287,13 +291,13 @@
         if(userLabel){
             const name = user?.display_name || user?.email || "Zalogowano";
 
-            userLabel.hidden = !isAuthenticated;
+            userLabel.hidden = !isAuthenticated || user?.role === 'teacher';
             userLabel.innerText = isAuthenticated ? `Zalogowano: ${name}` : "";
             userLabel.title = user?.email || name;
         }
 
         if(logoutButton){
-            logoutButton.hidden = !isAuthenticated;
+            logoutButton.hidden = !isAuthenticated || user?.role === 'teacher';
             logoutButton.onclick = window.logoutCurrentUser;
         }
 
@@ -312,7 +316,15 @@
 
         const currentPage = window.location.pathname.split("/").pop() || "index.html";
 
+        const teacherVisible=new Set(['index.html','zadania.html','tablica.html','admin.html']);
         nav.querySelectorAll("a[href]").forEach(link => {
+            const page=link.getAttribute('href').split(/[?#]/)[0];
+            if(user?.role==='teacher'&&!teacherVisible.has(page)){
+                if(!link.hidden)link.dataset.teacherNavHidden='true';
+                link.hidden=true;
+            }else if(link.dataset.teacherNavHidden){
+                delete link.dataset.teacherNavHidden;link.hidden=false;
+            }
             if(link.dataset.authPanel !== undefined){
                 return;
             }

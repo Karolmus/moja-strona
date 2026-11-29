@@ -23,6 +23,7 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from werkzeug.exceptions import HTTPException, NotFound
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash
+from teaching import can_manage_student, assign_student, list_teachers, delete_teacher
 
 from auth_storage import (
     INTEGRITY_ERRORS,
@@ -204,6 +205,10 @@ def default_rate_limit_key():
 
     if token:
         return f"auth:{token_fingerprint(token)}"
+
+    board_token=request.headers.get('X-Board-Access','')
+    if request.path.startswith('/api/boards') and re.fullmatch(r'[A-Za-z0-9_-]{43}',board_token):
+        return f'board:{token_fingerprint(board_token)}'
 
     return f"ip:{client_ip()}"
 
@@ -392,7 +397,7 @@ def add_cors_headers(response):
         response.headers["Access-Control-Allow-Credentials"] = "true"
         response.headers.add("Vary", "Origin")
 
-    response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+    response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Board-Access"
     response.headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
@@ -443,6 +448,9 @@ def message_counts_payload():
 def apply_global_rate_limit():
     if request.method == "OPTIONS":
         return None
+
+    if request.path.startswith(("/api/boards/", "/api/admin/boards/")) and request.path.endswith("/live"):
+        return enforce_rate_limit(limit=480, window_seconds=60, scope="whiteboard-live", key=default_rate_limit_key())
 
     return enforce_rate_limit(
         limit=300,
@@ -585,6 +593,33 @@ def require_admin(handler):
     return wrapper
 
 
+def require_staff(handler):
+    @wraps(handler)
+    @require_auth
+    def wrapper(user, *args, **kwargs):
+        if user["role"] not in {"admin", "teacher"}:
+            return api_error("Brak uprawnień nauczyciela.", 403)
+        return handler(user, *args, **kwargs)
+    return wrapper
+
+
+def require_student_staff(handler):
+    @wraps(handler)
+    @require_staff
+    def wrapper(user, *args, **kwargs):
+        if user["role"] == "teacher":
+            student_id = kwargs.get("user_id")
+            if student_id is None:
+                from auth_storage import execute
+                table = "task_progress" if "/progress/" in request.path else "task_review_items"
+                row = execute(f"SELECT user_id FROM {table} WHERE id=?", (kwargs.get("item_id"),)).fetchone()
+                student_id = row["user_id"] if row else None
+            if not can_manage_student(user, student_id):
+                return api_error("Brak dostępu do ucznia.", 403)
+        return handler(user, *args, **kwargs)
+    return wrapper
+
+
 def validate_password(password):
     if len(password or "") < 8:
         raise ValueError("Hasło musi mieć co najmniej 8 znaków.")
@@ -638,6 +673,8 @@ def validated_task_data(data, user):
     item["file"] = file_name
     item["task_id"] = task_id
 
+    if source_id.startswith("zadania/kurs/") and user.get("role")=="student" and user.get("learning_mode")=="school":
+        raise ValueError("Konto przygotowania szkolnego nie ma dostępu do kursu.")
     if source_id.startswith("zadania/kurs/") and not has_full_course_access(user):
         manifest = read_course_json(source_id.removeprefix("zadania/kurs/"))
         if not isinstance(manifest, list) or not any(
@@ -649,7 +686,7 @@ def validated_task_data(data, user):
 
 
 def has_full_course_access(user):
-    return user.get("role") == "admin" or bool(user.get("full_course_access"))
+    return user.get("role") in {"admin", "teacher"} or user.get("learning_mode")!="school" and bool(user.get("full_course_access"))
 
 
 def is_homework_task(task):
@@ -826,8 +863,11 @@ def course_asset_allowed_for_user(asset_path, user):
     if not parts or str(asset_path).startswith("/") or "\\" in str(asset_path) or any(part in {".", ".."} for part in parts):
         return False
 
-    if user.get("role") == "admin":
+    if user.get("role") in {"admin", "teacher"}:
         return True
+
+    if user.get("learning_mode")=="school":
+        return False
 
     expected_segment = TASK_PATH_SEGMENT_BY_STUDENT_LEVEL.get(user.get("level"))
 
@@ -1301,16 +1341,68 @@ def api_me():
     })
 
 
-@app.get("/api/admin/students")
+@app.get("/api/admin/teachers")
 @require_admin
+def api_admin_teachers(_admin):
+    return jsonify(teachers=list_teachers())
+
+
+@app.post("/api/admin/teachers")
+@require_admin
+def api_admin_create_teacher(_admin):
+    def handler():
+        data = payload()
+        password = data.get("password") or generate_temporary_password()
+        validate_password(password)
+        if not str(data.get("email") or "").strip() or not str(data.get("display_name") or "").strip():
+            return api_error("Podaj nazwę i login nauczyciela.")
+        teacher = create_user(data["email"], data["display_name"], password, role="teacher", level=None)
+        return jsonify(teacher=public_user(teacher), temporary_password=password), 201
+    return safe(handler)
+
+
+@app.patch("/api/admin/teachers/<int:user_id>")
+@require_admin
+def api_admin_update_teacher(_admin, user_id):
+    def handler():
+        from auth_storage import execute, get_db, db_bool
+        from werkzeug.security import generate_password_hash
+        teacher = get_user_by_id(user_id)
+        if not teacher or teacher["role"] != "teacher":
+            return api_error("Nie znaleziono nauczyciela.", 404)
+        data = payload()
+        if "password" in data:
+            validate_password(data["password"])
+        if "is_active" in data:
+            if type(data["is_active"]) is not bool:
+                return api_error("Nieprawidłowy status konta.")
+            execute("UPDATE users SET is_active=?,auth_version=auth_version+1 WHERE id=?", (db_bool(data["is_active"]), user_id))
+        if "password" in data:
+            execute("UPDATE users SET password_hash=?,password_ciphertext=NULL,auth_version=auth_version+1 WHERE id=? AND role='teacher'",(generate_password_hash(data["password"]),user_id))
+        get_db().commit()
+        return jsonify(teacher=public_user(get_user_by_id(user_id)))
+    return safe(handler)
+
+
+@app.delete("/api/admin/teachers/<int:user_id>")
+@require_admin
+def api_admin_delete_teacher(_admin, user_id):
+    teacher = get_user_by_id(user_id)
+    if not teacher or teacher["role"] != "teacher":
+        return api_error("Nie znaleziono nauczyciela.", 404)
+    return jsonify(deleted=delete_teacher(user_id))
+
+
+@app.get("/api/admin/students")
+@require_staff
 def api_admin_students(_admin):
     return jsonify({
-        "students": list_students(),
+        "students": list_students(_admin["id"] if _admin["role"] == "teacher" else None),
     })
 
 
 @app.get("/api/admin/students/<int:user_id>/credentials")
-@require_admin
+@require_student_staff
 @rate_limit(60, 60, "admin-student-credentials")
 def api_admin_student_credentials(_admin, user_id):
     credentials = get_student_credentials(user_id)
@@ -1452,10 +1544,12 @@ def api_admin_release_schedule_reservations(_admin, message_id):
 
 
 @app.post("/api/admin/students")
-@require_admin
+@require_staff
 def api_admin_create_student(_admin):
     def handler():
         data = payload()
+        if _admin["role"] == "teacher" and set(data) - {"email", "display_name", "password", "level", "learning_mode"}:
+            return api_error("Nauczyciel nie może zmieniać dostępu do konta.", 403)
         password = data.get("password") or generate_temporary_password()
 
         validate_password(password)
@@ -1467,6 +1561,8 @@ def api_admin_create_student(_admin):
             role="student",
             level=data.get("level") or "matura_podstawowa",
             is_active=data.get("is_active", True),
+            teacher_id=_admin["id"] if _admin["role"] == "teacher" else None,
+            learning_mode=data.get("learning_mode","course"),
         )
         _access, parent_token = create_parent_access_token(student["id"])
 
@@ -1480,10 +1576,15 @@ def api_admin_create_student(_admin):
 
 
 @app.patch("/api/admin/students/<int:user_id>")
-@require_admin
+@require_student_staff
 def api_admin_update_student(_admin, user_id):
     def handler():
-        student = update_student(user_id, payload())
+        data = payload()
+        if _admin["role"] == "teacher" and set(data) - {"display_name", "level"}:
+            return api_error("Tylko administrator może zmieniać dostęp lub przypisanie ucznia.", 403)
+        if "teacher_id" in data:
+            assign_student(user_id, data["teacher_id"])
+        student = update_student(user_id, data)
 
         if not student:
             return api_error("Nie znaleziono ucznia.", 404)
@@ -1564,7 +1665,7 @@ def api_admin_disable_parent_access(_admin, user_id):
 
 
 @app.get("/api/admin/students/<int:user_id>/progress")
-@require_admin
+@require_student_staff
 def api_admin_student_progress(_admin, user_id):
     student = get_user_by_id(user_id)
 
@@ -1581,7 +1682,7 @@ def api_admin_student_progress(_admin, user_id):
 
 
 @app.get("/api/admin/students/<int:user_id>/speed-training")
-@require_admin
+@require_student_staff
 def api_admin_student_speed_training(_admin, user_id):
     student = get_user_by_id(user_id)
     if not student or student["role"] != "student":
@@ -1593,7 +1694,7 @@ def api_admin_student_speed_training(_admin, user_id):
 
 
 @app.post("/api/admin/task-catalog")
-@require_admin
+@require_staff
 def api_admin_task_catalog(_admin):
     data = payload()
     sources = data.get("sources") if isinstance(data, dict) else None
@@ -1626,7 +1727,7 @@ def api_admin_task_catalog(_admin):
 
 
 @app.get("/api/admin/students/<int:user_id>/review-tasks")
-@require_admin
+@require_student_staff
 def api_admin_student_review_tasks(_admin, user_id):
     student = get_user_by_id(user_id)
 
@@ -1640,7 +1741,7 @@ def api_admin_student_review_tasks(_admin, user_id):
 
 
 @app.patch("/api/admin/students/<int:user_id>/review-tasks")
-@require_admin
+@require_student_staff
 def api_admin_resolve_student_review_tasks(_admin, user_id):
     student = get_user_by_id(user_id)
     if not student or student["role"] != "student":
@@ -1657,7 +1758,7 @@ def api_admin_resolve_student_review_tasks(_admin, user_id):
 
 
 @app.delete("/api/admin/students/<int:user_id>/progress")
-@require_admin
+@require_student_staff
 def api_admin_reset_student_progress(_admin, user_id):
     def handler():
         student = get_user_by_id(user_id)
@@ -1698,7 +1799,7 @@ def api_admin_reset_student_progress(_admin, user_id):
 
 
 @app.patch("/api/admin/review-tasks/<int:item_id>")
-@require_admin
+@require_student_staff
 def api_admin_update_review_task(_admin, item_id):
     def handler():
         data = payload()
@@ -1716,7 +1817,7 @@ def api_admin_update_review_task(_admin, item_id):
 
 
 @app.patch("/api/admin/progress/<int:item_id>/score")
-@require_admin
+@require_student_staff
 def api_admin_score_teacher_reviewed_progress(_admin, item_id):
     def handler():
         progress = progress_by_id(item_id)
@@ -1743,7 +1844,7 @@ def api_admin_score_teacher_reviewed_progress(_admin, item_id):
 
 
 @app.post("/api/admin/students/<int:user_id>/progress/score")
-@require_admin
+@require_student_staff
 def api_admin_grade_unsubmitted_homework(_admin, user_id):
     def handler():
         student = get_user_by_id(user_id)
@@ -2302,7 +2403,7 @@ def api_parent_progress():
             )},
             "progress": progress,
             "review_tasks": review_tasks,
-            "course_lessons": parent_course_lessons(student["level"], progress),
+            "course_lessons": [] if student.get("learning_mode")=="school" else parent_course_lessons(student["level"], progress),
         })
 
     return safe(handler)
@@ -2327,6 +2428,7 @@ def api_parent_course_asset(asset_path):
             or not re.fullmatch(r"lekcja_\d+", parts[1])
             or not SAFE_TASK_FILE_RE.fullmatch(parts[2])
             or not parts[2].lower().endswith((".png", ".webp", ".jpg", ".jpeg"))
+            or student.get("learning_mode")=="school"
             or not homework_asset_allowed(asset_path)
         ):
             return api_error("Brak dostępu do tego materiału.", 403)
@@ -2599,6 +2701,10 @@ def api_angle(_user):
         })
 
     return safe(handler)
+
+
+from whiteboard import register_whiteboard_routes
+register_whiteboard_routes(app, require_auth, require_admin, require_staff)
 
 
 if __name__ == "__main__":

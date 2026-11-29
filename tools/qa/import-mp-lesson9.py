@@ -19,7 +19,9 @@ PREFIX = {'zadania': '', 'praca_domowa': 'zd', 'zadania_powtorkowe': 'zp'}
 def field(label, answer, **extra):
     if extra.get('math') and 'x' in answer:
         extra.update(math=False, inputMode='text')
-    return {'label': label, 'prompt': label, 'answer': answer, **extra}
+    prompt = {'Minimum': 'y_min', 'Argument minimum': 'x dla którego zachodzi y_min',
+              'Maksimum': 'y_max', 'Argumenty maksimum': 'x dla którego zachodzi y_max'}.get(label, label)
+    return {'label': label, 'prompt': prompt, 'answer': answer, **extra}
 
 
 def interval(label, answer):
@@ -50,7 +52,7 @@ def extrema(minimum, xmin, maximum, xmax):
         if value is None:
             result.append(field(label, 'nie istnieje', answers=['nie istnieje', 'brak', 'nie ma'], math=False))
         elif label == 'Argumenty maksimum' and ';' in value:
-            result.append(field(label, value, control='equation', math=True))
+            result.append(field(label, value, control='values', math=True))
         else:
             result.append(field(label, value, math=True))
     return result

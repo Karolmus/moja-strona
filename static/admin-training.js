@@ -1,7 +1,10 @@
 (function(){
     let generation = 0;
     const levels = {eo: "EO", mp: "MP", mr: "MR"};
-    const topics = {all: "Tryb łączny", formula_quadratic: "Funkcja kwadratowa", formula_sequences: "Ciągi",
+    const topics = {all: "Tryb łączny", linear_coefficients: "Funkcja liniowa - odczytywanie a i b",
+        quadratic_parameters: "Funkcja kwadratowa - parametry z wykresu", sequence_terms: "Ciągi - wyrazy n-te i środkowe",
+        square_identities: "Kwadrat sumy i różnicy", difference_squares: "Różnica kwadratów",
+        formula_quadratic: "Funkcja kwadratowa", formula_sequences: "Ciągi",
         formula_geometry: "Geometria", formula_trig: "Trygonometria", formula_probability: "Prawdopodobieństwo",
         powers: "Potęgi", roots: "Pierwiastki", logarithms: "Logarytmy", percentages: "Procenty"};
     const number = value => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;

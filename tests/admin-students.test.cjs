@@ -112,7 +112,7 @@ test('all screen sizes show students before the add-student form and keep the to
   assert.match(html, /\.admin-layout\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\);/s);
   assert(html.indexOf('class="panel students-panel"') < html.indexOf('<form class="panel" id="studentForm">'));
   assert(html.indexOf('id="studentTable"') < html.indexOf('id="studentForm"'));
-  assert.match(html, /\.student-form-fields\s*\{[^}]*grid-template-columns: minmax\(0, 1\.4fr\) repeat\(2, minmax\(0, 1fr\)\) auto;[^}]*align-items: end;/s);
+    assert.match(html, /\.student-form-fields\s*\{[^}]*grid-template-columns: minmax\(0, 1\.6fr\) repeat\(3, minmax\(0, 1fr\)\) auto;[^}]*align-items: end;/s);
   assert.match(html, /@media\(max-width:\s*760px\)[\s\S]*?\.student-form-fields \{ grid-template-columns: minmax\(0, 1fr\);/s);
   assert.equal((html.match(/id="studentForm"/g) || []).length, 1);
 });

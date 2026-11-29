@@ -75,6 +75,7 @@ body {
     display: grid;
 }
 
+.profile-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .profile-head {
     display: flex;
     align-items: center;
@@ -618,7 +619,7 @@ body {
                 <h1 id="profileName">Uczeń</h1>
                 <span id="profileLevel">Poziom</span>
             </div>
-            <a class="continue-button" href="zadania.html">Kontynuuj pracę</a>
+            <div class="profile-actions"><a class="continue-button" href="tablica.html">Moje tablice</a><a class="continue-button" href="zadania.html">Kontynuuj pracę</a></div>
         </section>
 
 
@@ -723,7 +724,7 @@ body {
     </nav>
 </footer>
 
-<script src="static/auth.js?v=20261020-passive-notices"></script>
+<script src="static/auth.js?v=20261128-role-navigation"></script>
 <script src="static/analytics.js?v=20261020-passive-notices"></script>
 <script>
 const levelLabels = {

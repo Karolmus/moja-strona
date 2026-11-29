@@ -1,0 +1,153 @@
+(function(root,factory){
+    const geometry=factory();
+    if(typeof module==='object' && module.exports) module.exports=geometry;
+    else root.DSWhiteboardGeometry=geometry;
+})(typeof window==='object'?window:this,function(){
+    'use strict';
+    const types=['triangle','right-triangle','square','diamond','parallelogram','trapezoid','right-trapezoid','angle','axes',
+        'number-line','double-arrow','cube','cuboid','prism','pyramid','cylinder','cone','sphere','plane'];
+    function piLabel(value){
+        if(!value)return '0';
+        const sign=value<0?'-':'';value=Math.abs(value);
+        for(const denominator of [1,2,4,8,12]){
+            const numerator=Math.round(value*denominator);
+            if(Math.abs(numerator/denominator-value)<1e-8)return sign+(numerator===1?'':numerator)+'\u03c0'+(denominator===1?'':'/'+denominator);
+        }
+        return sign+String(Number(value.toFixed(3))).replace('.',',')+'\u03c0';
+    }
+    function primitives(type,w,h,options={}){
+        const items=[];
+        const line=(points,dash=false,closed=false)=>items.push({kind:'line',points:points.map((n,i)=>n*(i%2?h:w)),dash,closed});
+        const ellipse=(x,y,rx,ry,dash=false)=>items.push({kind:'ellipse',x:x*w,y:y*h,rx:rx*w,ry:ry*h,dash});
+        const arrow=(points,both=false)=>items.push({kind:'arrow',points:points.map((n,i)=>n*(i%2?h:w)),both});
+        const text=(value,x,y)=>items.push({kind:'text',text:value,x:x*w,y:y*h,fontSize:Math.max(8,Math.min(14,Math.min(w,h)/12))});
+        const arc=(cx,cy,rx,ry,a,b,dash=false)=>{
+            const points=[];
+            for(let i=0;i<=32;i++){
+                const t=a+(b-a)*i/32;
+                points.push(cx+rx*Math.cos(t),cy+ry*Math.sin(t));
+            }
+            line(points,dash);
+        };
+        switch(type){
+        case 'triangle': line([.5,.05,.95,.95,.05,.95],false,true); break;
+        case 'right-triangle': line([.06,.06,.06,.94,.94,.94],false,true); line([.06,.82,.18,.82,.18,.94]); break;
+        case 'square': line([.08,.08,.92,.08,.92,.92,.08,.92],false,true); break;
+        case 'diamond': line([.5,.04,.96,.5,.5,.96,.04,.5],false,true); break;
+        case 'parallelogram': line([.25,.08,.96,.08,.75,.92,.04,.92],false,true); break;
+        case 'trapezoid': line([.25,.08,.75,.08,.96,.92,.04,.92],false,true); break;
+        case 'right-trapezoid': line([.08,.08,.65,.08,.96,.92,.08,.92],false,true); break;
+        case 'angle': {
+            line([.92,.88,.08,.88,.67,.08]);
+            // Compensate for nonuniform live transforms so the angle marker stays circular.
+            const sx=options.scaleX||1,sy=options.scaleY||1,r=.25*Math.min(w*sx,h*sy);
+            const start=Math.atan2(-.8*h*sy,.59*w*sx),points=[];
+            for(let i=0;i<=32;i++){
+                const t=start*(1-i/32);points.push(.08*w+r*Math.cos(t)/sx,.88*h+r*Math.sin(t)/sy);
+            }
+            items.push({kind:'line',points,arc:true});break;
+        }
+        case 'double-arrow': arrow([.04,.5,.96,.5],true); break;
+        case 'number-line':
+            arrow([.04,.5,.96,.5],true);
+            if(options.xStep){
+                for(let x=28;x<w-12;x+=28){
+                    line([x/w,.42,x/w,.58]);text(String(Number(((x-w/2)/28*options.xStep).toFixed(4))).replace('.',','),(x-4)/w,.68);
+                }
+            }else for(let i=-3;i<=3;i++){
+                const x=.5+i*.12; line([x,.44,x,.56]); text(String(i),x-.015,.61);
+            }
+            text('x',.96,.62); break;
+        case 'axes':
+            if(options.xStep){
+                const label=n=>options.xUnit==='pi'?piLabel(n):String(Number(n.toFixed(4))).replace('.',',');
+                const yLabel=n=>String(Number(n.toFixed(4))).replace('.',',');
+                const cx=w/2,cy=h/2;
+                let longest=0;for(let x=28;x<w-12;x+=28)longest=Math.max(longest,label((x-cx)/28*options.xStep).length);
+                const every=Math.max(1,Math.ceil((longest*6+4)/28));
+                arrow([0,.5,1,.5]);arrow([.5,1,.5,0]);
+                for(let x=28;x<w-12;x+=28){
+                    if(x===cx)continue;
+                    line([x/w,(cy-4)/h,x/w,(cy+4)/h]);
+                    if(Math.round((x-cx)/28)%every===0){
+                        const value=label((x-cx)/28*options.xStep),width=Math.max(40,value.length*8);
+                        text(value,(x-width/2)/w,(cy+9)/h);Object.assign(items.at(-1),{width,align:'center'});
+                    }
+                }
+                for(let y=28;y<h-12;y+=28){
+                    if(y===cy)continue;
+                    line([(cx-4)/w,y/h,(cx+4)/w,y/h]);
+                    const value=yLabel((cy-y)/28*(options.yStep||1)),width=Math.max(40,value.length*8);
+                    text(value,(cx-10-width)/w,(y-6)/h);Object.assign(items.at(-1),{width,align:'right'});
+                }
+                text('0',(cx-17)/w,(cy+9)/h);text('x',(w-12)/w,(cy+9)/h);text('y',(cx+9)/w,0);
+            } else {
+                arrow([.04,.5,.96,.5]); arrow([.5,.96,.5,.04]);
+                for(let i=-3;i<=3;i++){
+                    if(!i) continue;
+                    const t=.5+i*.12; line([t,.48,t,.52]); line([.48,t,.52,t]);
+                    text(String(i),t-.015,.55); text(String(-i),.42,t-.025);
+                }
+                text('0',.44,.55); text('x',.96,.55); text('y',.44,.01);
+            }
+            break;
+        case 'cube': case 'cuboid':
+            line([.08,.32,.70,.32,.70,.93,.08,.93],false,true);
+            line([.08,.32,.30,.09,.92,.09,.92,.70,.70,.93]); line([.70,.32,.92,.09]);
+            line([.30,.09,.30,.70,.92,.70],true); line([.08,.93,.30,.70],true); break;
+        case 'prism':
+            line([.10,.90,.70,.90,.40,.30],false,true);
+            line([.10,.90,.30,.70,.60,.10,.90,.70,.70,.90]); line([.40,.30,.60,.10]);
+            line([.30,.70,.90,.70],true); break;
+        case 'pyramid':
+            line([.12,.70,.65,.91,.92,.65]); line([.92,.65,.40,.46,.12,.70],true);
+            line([.12,.70,.52,.06,.65,.91]); line([.52,.06,.92,.65]); line([.52,.06,.40,.46],true); break;
+        case 'cylinder':
+            ellipse(.5,.18,.4,.13); line([.1,.18,.1,.82]); line([.9,.18,.9,.82]);
+            arc(.5,.82,.4,.13,0,Math.PI); arc(.5,.82,.4,.13,Math.PI,Math.PI*2,true); break;
+        case 'cone':
+            line([.1,.82,.5,.05,.9,.82]); arc(.5,.82,.4,.13,0,Math.PI);
+            arc(.5,.82,.4,.13,Math.PI,Math.PI*2,true); break;
+        case 'sphere':
+            ellipse(.5,.5,.44,.44); ellipse(.5,.5,.16,.44);
+            arc(.5,.5,.44,.15,0,Math.PI); arc(.5,.5,.44,.15,Math.PI,Math.PI*2,true); break;
+        case 'plane':
+            line([.20,.20,.96,.20,.80,.80,.04,.80],false,true);text('\u03b1',.16,.60);break;
+        }
+        if(options.dimensions&&['cylinder','cone','sphere'].includes(type)){
+            const start=items.length;
+            if(type==='sphere'){
+                line([.5,.5,.94,.5],true);text('r',.70,.52);
+            }else{
+                const top=type==='cone'?.05:.18;
+                line([.5,top,.5,.82],true);line([.5,.82,.9,.82],true);
+                line([.5,.76,.56,.76,.56,.82]);text('h',.53,.44);text('r',.70,.84);
+            }
+            items.slice(start).forEach(item=>{item.dimension=true;});
+        }
+        return items;
+    }
+    function icon(type){
+        let items=type==='rect'?[{kind:'line',points:[2,5,22,5,22,19,2,19],closed:true}]
+            :type==='circle'?[{kind:'ellipse',x:12,y:12,rx:9,ry:9}]
+            :type==='number-line'?[{kind:'arrow',points:[2,12,22,12],both:true},...[7,12,17].map(x=>({kind:'line',points:[x,9,x,15]}))]
+            :type==='arrow'?[{kind:'arrow',points:[3,21,21,3]}]
+            :type==='cuboid'?primitives(type,24,15).map(item=>item.points?{...item,points:item.points.map((n,i)=>n+(i%2?4:0))}:item):primitives(type,24,24);
+        const markup=items.filter(item=>item.kind!=='text').map(item=>{
+            if(item.kind==='ellipse')return `<ellipse cx="${item.x}" cy="${item.y}" rx="${item.rx}" ry="${item.ry}"/>`;
+            const points=item.points.map((n,i)=>`${n}${i%2?' ':','}`).join('').trim();
+            let output=`<${item.closed?'polygon':'polyline'} points="${points}"${item.dash?' stroke-dasharray="2 2"':''}/>`;
+            if(item.kind==='arrow'){
+                const ends=[[item.points.at(-4),item.points.at(-3),item.points.at(-2),item.points.at(-1)]];
+                if(item.both)ends.push([item.points[2],item.points[3],item.points[0],item.points[1]]);
+                ends.forEach(([x,y,ex,ey])=>{
+                    const angle=Math.atan2(ey-y,ex-x),size=3;
+                    output+=`<polyline points="${ex-size*Math.cos(angle-.5)},${ey-size*Math.sin(angle-.5)} ${ex},${ey} ${ex-size*Math.cos(angle+.5)},${ey-size*Math.sin(angle+.5)}"/>`;
+                });
+            }
+            return output;
+        }).join('');
+        return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="miter" stroke-linecap="butt" aria-hidden="true">${markup}</svg>`;
+    }
+    return {types,primitives,piLabel,icon};
+});

@@ -78,6 +78,14 @@ function expected(id,p) {
     case 'mp-function-value': return p.variant==='absolute' ? Math.abs(p.x+p.b) : p.variant==='square' ? p.x**2+p.b : p.variant==='exponential' ? 2**p.x+p.b : p.variant==='rational' ? p.a*p.x/p.x : p.a*p.x+p.b;
     case 'mp-slope': return ((p.y+p.slope*p.dx)-p.y)/((p.x+p.dx)-p.x);
     case 'mp-zero': return -p.b/p.a;
+    case 'mp-linear-coefficients': return {a:p.numerator/p.denominator,b:p.intercept};
+    case 'mp-quadratic-parameters': {
+      const f=x=>p.a*(x-p.p)**2+p.q;
+      const a=(f(1)-2*f(0)+f(-1))/2, b=(f(1)-f(-1))/2, c=f(0);
+      const vertex=-b/(2*a), delta=b*b-4*a*c;
+      const roots=[(-b-Math.sqrt(delta))/(2*a),(-b+Math.sqrt(delta))/(2*a)].sort((x,y)=>x-y);
+      return {a,p:vertex,q:f(vertex),b,c,x1:roots[0],x2:roots[1]}[p.variant];
+    }
     case 'mp-delta': return p.b**2-4*p.a*p.c;
     case 'mp-viete': {
       const delta=p.b**2-4*p.a*p.c;
@@ -87,6 +95,8 @@ function expected(id,p) {
     }
     case 'mp-arithmetic': return Array.from({length:p.n},(_,i)=>p.a1+i*p.difference).at(-1);
     case 'mp-geometric': return Array.from({length:p.n},(_,i)=>p.a1*p.ratio**i).at(-1);
+    case 'mp-arithmetic-middle': return p.target === p.n ? (p.left+p.right)/2 : p.target < p.n ? 2*p.middle-p.right : 2*p.middle-p.left;
+    case 'mp-geometric-middle': return p.target === p.n ? Math.sign(p.middle)*Math.sqrt(p.left*p.right) : p.middle*p.middle/(p.target<p.n?p.right:p.left);
     case 'mp-sum': return Array.from({length:p.n},(_,i)=>p.first+i*(p.last-p.first)/(p.n-1)).reduce((a,b)=>a+b,0);
     case 'mp-circle': return p.radius**2;
     case 'mp-distance': return Math.hypot(p.dx,p.dy);
@@ -108,13 +118,18 @@ function expected(id,p) {
     default: throw Error('Missing independent key check: '+id);
   }
 }
-test('all 45 active formula families have independently checked answers and short arithmetic', () => {
-  assert.equal(bank.generators.length,45);
-  assert.equal(new Set(bank.generators.map(g=>g.id)).size,45);
+test('all 49 retained formula families have independently checked answers and short arithmetic', () => {
+  assert.equal(bank.generators.length,49);
+  assert.equal(new Set(bank.generators.map(g=>g.id)).size,49);
   const random=seeded();
   for(const generator of bank.generators) {
     for(const variant of generator.variants) for(let i=0;i<100;i++) {
       const item=generator.make(random,variant);
+      if(item.answerMode==='coefficients') {
+        assert.deepEqual(item.answer,expected(generator.id,item.parameters));
+        assert.equal(item.calculator,false);
+        continue;
+      }
       assert(Number.isFinite(item.answer),generator.id);
       assert(Math.abs(item.answer-expected(generator.id,item.parameters))<(generator.id==='mr-limit'?0.0001:1e-6),item.variantId);
       assert.equal(item.variantId,`${generator.id}:${variant}`);
@@ -145,9 +160,9 @@ test('LaTeX renders with local KaTeX, including boundary values, fractions and n
 test('the renderer separates normal text from formulas and does not trust LaTeX commands', () => {
   const content={children:[],replaceChildren(node){this.children=[node];},appendChild(node){this.children.push(node);}};
   const calls=[];
-  const ctx=vm.createContext({problemStartPrompt:{},problemText:content,calculatorIndicator:{},
+  const ctx=vm.createContext({problemStartPrompt:{},problemText:content,calculatorIndicator:{},trainingGraph:null,
     document:{createElement:()=>({})},katex:{render(tex,node,options){calls.push(options);node.output=katex.renderToString(tex,options);}}});
-  load(ctx,['showTask']);
+  load(ctx,['showTask','clearTrainingGraph']);
   ctx.showTask(bank.generators.find(g=>g.id==='mr-derivative').make(()=>0.5));
   assert.equal(content.children[0].className,'training-instruction');
   assert.equal(content.children[1].className,'training-equation');
@@ -178,14 +193,15 @@ test('every visible topic has exercises; MP lesson numbers match the course and 
   ctx.Math.random=seeded();
   const start=html.indexOf('const LEVELS =');
   vm.runInContext(html.slice(start,html.indexOf('\n};',start)+3),ctx);
-  load(ctx,['rand','choice','generatorPool']);
+  load(ctx,['rand','choice','enabledTrainingLessons','generatorPool']);
   for(const level of ['eo','mp','mr']) {
     ctx.state.level=level;
     const lessons=vm.runInContext('LEVELS["'+level+'"].lessons',ctx);
     for(const lesson of lessons) {
       ctx.state.topic=lesson.id;
-      assert(ctx.generatorPool().length,level+':'+lesson.id);
+      assert.equal(Boolean(ctx.generatorPool().length),lesson.enabled !== false,level+':'+lesson.id);
     }
+    if(level === 'mp') continue;
     ctx.state.topic='all';
     const counts=new Map();
     for(let i=0;i<12000;i++) {
@@ -248,7 +264,7 @@ test('task categories are absent from the training workspace and skip labels are
   assert(!/innerText\s*=\s*state\.currentTask\.label/.test(html));
   const tasks=fs.readFileSync('zadania.html','utf8');
   for(const page of [html,tasks]) assert.match(page,/<button\b[^>]*id="skipButton"[^>]*>Na razie pomiń<\/button>/);
-  assert.match(html,/training-tasks\.js\?v=20261020-variety/);
+  assert.match(html,/training-tasks\.js\?v=20261125-short-prompts/);
 });
 test('new records are versioned without deleting historical results; old answer callbacks cannot affect a new round', () => {
   const callbacks=[];

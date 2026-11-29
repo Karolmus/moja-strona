@@ -350,6 +350,8 @@ body.admin-preview .level-btn {
     justify-content: center;
     gap: 4px;
 }
+.category-btn[hidden], .task-calculators-link[hidden] { display:none !important; }
+body.school-preparation .category-toggle { grid-template-columns:repeat(2,minmax(0,1fr)); }
 
 .task-card.test-selection-idle {
     display: grid;
@@ -2156,6 +2158,7 @@ html.task-video-open {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 10px;
+    align-items: start;
 }
 
 .input-answer-grid.assignment-fields {
@@ -2170,6 +2173,9 @@ html.task-video-open {
 .input-answer-field {
     display: grid;
     gap: 5px;
+    min-width: 0;
+    align-content: start;
+    align-items: start;
 }
 
 .assignment-answer-field {
@@ -2399,6 +2405,8 @@ html.task-video-open {
     font-size: 20px;
     padding: 4px 0;
 }
+
+.math-input-preview:empty { display: none; }
 
 .math-input-error {
     margin: 0;
@@ -3376,6 +3384,10 @@ html.task-video-open {
 }
 
 #homeworkSummaryReviewStatus { font-size: 12px; color: var(--muted); }
+#formulaSection { grid-template-columns:minmax(0,1fr) minmax(0,1fr) 38px; align-items:stretch; }
+#formulaSection:has(#extraFormulaCard[hidden]) { grid-template-columns:minmax(0,1fr) 38px; }
+.task-calculators-link { display:flex; align-items:center; justify-content:center; width:38px; min-height:38px; border:1px solid var(--border,#d6deea); border-radius:5.1px; background:#f7f9fc; color:var(--text); }
+.task-calculators-link:hover { background:#e5eef8; }
 
 .mobile-course-footer,
 .course-workspace-toolbar,
@@ -4301,6 +4313,7 @@ footer {
                 <a class="formula-card" id="extraFormulaCard" href="wzory_spoza_tablic_mp.pdf" target="_blank" rel="noopener noreferrer" aria-label="Wzory spoza tablic, otwiera się w nowej karcie" hidden>
                     <strong>Wzory spoza tablic</strong>
                 </a>
+                <a id="taskCalculatorsLink" class="task-calculators-link" href="kalkulatory.html" title="Kalkulatory" aria-label="Kalkulatory" hidden><img src="static/icons/board/calculator.svg" width="20" height="20" alt=""></a>
             </div>
 
             <template id="sourceSummarySidebarAnchor"></template>
@@ -4632,7 +4645,7 @@ footer {
     </nav>
 </footer>
 
-<script src="static/auth.js?v=20261020-passive-notices"></script>
+<script src="static/auth.js?v=20261128-role-navigation"></script>
 <script src="static/analytics.js?v=20261020-passive-notices"></script>
 <script src="static/lib/mathjs/answers.min.js?v=15.2.0-2-periodic"></script>
 <script src="static/math-answer-input.js?v=20261118-field-controls"></script>
@@ -5287,7 +5300,7 @@ function testDeadline(task = currentTask){
 
 function testRemainingSeconds(task = currentTask){
     if(task?.activityType !== "test") return null;
-    if(loggedUser?.role === "admin") return null;
+    if(["admin", "teacher"].includes(loggedUser?.role)) return null;
 
     const deadline = testDeadline(task);
 
@@ -5335,7 +5348,7 @@ async function ensureTestSourceStarted(sourceId){
     const source = getSourceMetaById(sourceId);
 
     if(source?.kind !== "test") return true;
-    if(loggedUser?.role === "admin") return true;
+    if(["admin", "teacher"].includes(loggedUser?.role)) return true;
     if(typeof ensureTaskSourceLoaded === "function"){
         await ensureTaskSourceLoaded(sourceId);
     }
@@ -5685,7 +5698,7 @@ async function loadAssignedCourse(){
         isLoggedInStudent = true;
         loggedUser = session.user || null;
 
-        if(session.user?.role === "admin"){
+        if(["admin", "teacher"].includes(session.user?.role)){
             const requestedLevel = new URLSearchParams(window.location.search).get("level");
             selectedLevel = hasSourcesForCategory("kurs", requestedLevel)
                 ? requestedLevel : "egzamin_osmoklasisty";
@@ -5693,7 +5706,7 @@ async function loadAssignedCourse(){
             selectedLevel = session.user.level;
         }
 
-        selectedCategory = "kurs";
+        selectedCategory = loggedUser?.learning_mode === "school" ? "egzaminy" : "kurs";
         selectedCoursePart = defaultCoursePart();
         taskMode = "ordered";
         setTimerVisible(false);
@@ -5725,8 +5738,10 @@ function setPanelSectionVisible(id, isVisible){
 }
 
 function updateAccessModeUI(){
+    if(loggedUser?.learning_mode==='school'&&isCourseCategory())selectedCategory='egzaminy';
+    document.body.classList.toggle('school-preparation',loggedUser?.learning_mode==='school');
     document.body.classList.toggle("guest-exam-mode", !isLoggedInStudent);
-    document.body.classList.toggle("admin-preview", loggedUser?.role === "admin");
+    document.body.classList.toggle("admin-preview", ["admin", "teacher"].includes(loggedUser?.role));
     setTimerVisible(!isLoggedInStudent);
     setPanelSectionVisible("formulaSection", isLoggedInStudent && Boolean(FORMULA_SHEETS[selectedLevel]));
     setPanelSectionVisible("categorySection", isLoggedInStudent);
@@ -5740,13 +5755,13 @@ function updateAccessModeUI(){
     const levelSection = document.getElementById("guestLevelWrapper");
 
     if(levelSection){
-        levelSection.style.display = !isLoggedInStudent || loggedUser?.role === "admin" ? "grid" : "none";
+        levelSection.style.display = !isLoggedInStudent || ["admin", "teacher"].includes(loggedUser?.role) ? "grid" : "none";
     }
 
     const reviewButton = document.getElementById("reviewButton");
 
     if(reviewButton){
-        reviewButton.hidden = !isLoggedInStudent || loggedUser?.role === "admin";
+        reviewButton.hidden = !isLoggedInStudent || ["admin", "teacher"].includes(loggedUser?.role);
     }
 
     const focusButton = document.getElementById("focusToggle");
@@ -5757,6 +5772,7 @@ function updateAccessModeUI(){
 }
 
 function updateFormulaSection(){
+    const calculators=document.getElementById('taskCalculatorsLink');if(calculators)calculators.hidden=!isLoggedInStudent;
     const section = document.getElementById("formulaSection");
     const card = document.getElementById("formulaCard");
     const extraCard = document.getElementById("extraFormulaCard");
@@ -5790,6 +5806,7 @@ function updateAssignedCourseName(user = null){
 
 async function loadCourseGradingCriteria(){
     courseGradingCriteriaByTask = new Map();
+    if(loggedUser?.learning_mode==='school')return;
 
     try {
         const data = await loadJsonSource("zadania/kurs/eo/odpowiedzi_kurs_eo.json");
@@ -6188,6 +6205,7 @@ function isCheckpointStageComplete(checkpoint){
 
 function isCourseSourceVisible(source){
     if(source.category !== "kurs") return true;
+    if(loggedUser?.learning_mode==='school')return false;
     if(!isLoggedInStudent || loggedUser?.role !== "student") return true;
 
     const sources = getCourseSourceSequence(source.level);
@@ -6315,7 +6333,7 @@ function normalizeTaskTags(task){
 
 function canFilterExamTasksByTags(){
     return selectedCategory === "egzaminy" &&
-        (!isLoggedInStudent || loggedUser?.role === "admin");
+        (!isLoggedInStudent || ["admin", "teacher"].includes(loggedUser?.role));
 }
 
 function taskMatchesTagFilters(task){
@@ -6609,6 +6627,7 @@ function isCourseCategory(category = selectedCategory){
 }
 
 function getAvailableSources(){
+    if(loggedUser?.learning_mode==='school'&&isCourseCategory())return [];
     const availableSources = TASK_SOURCES
         .map(getSourceMeta)
         .filter(source =>
@@ -6625,6 +6644,7 @@ function getAvailableSources(){
 }
 
 function getSourcePickerSources(){
+    if(loggedUser?.learning_mode==='school'&&isCourseCategory())return [];
     if(selectedCategory !== "testy") return getAvailableSources();
 
     return TASK_SOURCES.map(getSourceMeta).filter(source =>
@@ -6637,6 +6657,7 @@ function courseTestLockReason(source){
 }
 
 function hasSourcesForCategory(category, level = selectedLevel){
+    if(loggedUser?.learning_mode==='school'&&isCourseCategory(category))return false;
     return TASK_SOURCES
         .map(getSourceMeta)
         .some(source =>
@@ -6679,8 +6700,9 @@ function defaultCoursePart(){
 }
 
 function canAccessCoursePart(part){
+    if(loggedUser?.learning_mode==='school')return false;
     return STUDENT_WORK_COURSE_PARTS.includes(part) ||
-        Boolean(loggedUser?.role === "admin" || loggedUser?.full_course_access === true);
+        Boolean(["admin", "teacher"].includes(loggedUser?.role) || loggedUser?.full_course_access === true);
 }
 
 function isCoursePreviewMode(task = currentTask){
@@ -6724,7 +6746,7 @@ async function setCategory(btn, category){
 
     updateCategoryButtons();
     updateModeButtons();
-    if(loggedUser?.role === "admin" && !hasSourcesForCategory(category)){
+    if(["admin", "teacher"].includes(loggedUser?.role) && !hasSourcesForCategory(category)){
         const availableLevel = Object.keys(LEVEL_LABELS).find(level => hasSourcesForCategory(category, level));
         if(availableLevel) return setLevel(null, availableLevel);
     }
@@ -6746,7 +6768,7 @@ function updateCategoryUrl(category){
 
 async function setLevel(btn, level){
     if(!LEVEL_LABELS[level] || !hasSourcesForCategory(selectedCategory, level)) return;
-    if(isLoggedInStudent && loggedUser?.role !== "admin" && level !== loggedUser?.level) return;
+    if(isLoggedInStudent && !["admin", "teacher"].includes(loggedUser?.role) && level !== loggedUser?.level) return;
     selectedLevel = level;
     taskMode = "ordered";
 
@@ -6832,7 +6854,7 @@ function updateLevelButtons(){
     document.querySelectorAll(".level-btn")
         .forEach(b => {
             b.classList.toggle("active", b.dataset.level === selectedLevel);
-            b.hidden = loggedUser?.role === "admin" && !hasSourcesForCategory(selectedCategory, b.dataset.level);
+            b.hidden = ["admin", "teacher"].includes(loggedUser?.role) && !hasSourcesForCategory(selectedCategory, b.dataset.level);
             b.setAttribute("aria-pressed", String(b.dataset.level === selectedLevel));
         });
 }
@@ -6862,6 +6884,7 @@ function updateCategoryButtons(){
 
     document.querySelectorAll(".category-btn")
         .forEach(b => {
+            if(b.dataset.category)b.hidden=loggedUser?.learning_mode==='school'&&isCourseCategory(b.dataset.category);
             b.classList.toggle("active", b.dataset.category === selectedCategory);
             if(b.dataset.category) b.setAttribute("aria-pressed", String(b.dataset.category === selectedCategory));
         });
@@ -7067,9 +7090,15 @@ function updateTrainingLink(){
 
     const params = new URLSearchParams();
 
-    if(loggedUser?.role === "admin") params.set("level", selectedLevel);
-    if(match) params.set("lesson", selectedLevel === "matura_podstawowa" && ["9", "10"].includes(match[1])
-        ? "formula_quadratic" : `lesson_${match[1]}`);
+    if(["admin", "teacher"].includes(loggedUser?.role)) params.set("level", selectedLevel);
+    if(match){
+        if(selectedLevel === "matura_podstawowa"){
+            const topics = {"1":"powers", "2":"logarithms", "3":"square_identities"};
+            if(topics[match[1]]) params.set("lesson", topics[match[1]]);
+            if(match[1] === "8") params.set("lesson", "linear_coefficients");
+            if(["9", "10"].includes(match[1])) params.set("lesson", "quadratic_parameters");
+        } else params.set("lesson", `lesson_${match[1]}`);
+    }
     link.href = `trening.html${params.size ? `?${params.toString()}` : ""}`;
 }
 
@@ -7263,7 +7292,7 @@ function refreshTaskNavigator(){
 }
 
 async function loadStudentProgress(options = {}){
-    if(loggedUser?.role === "admin") return savedProgress = [];
+    if(["admin", "teacher"].includes(loggedUser?.role)) return savedProgress = [];
     const shouldRender = options.render !== false;
 
     if(!window.apiFetch){
@@ -7849,7 +7878,7 @@ function calculateHomeworkSummary(sourceId = selectedSource){
 }
 
 async function loadStudentReviewTasks(){
-    if(loggedUser?.role === "admin") return;
+    if(["admin", "teacher"].includes(loggedUser?.role)) return;
     if(!isLoggedInStudent || !window.apiFetch) return;
     if(reviewTasksLoadPromise) return reviewTasksLoadPromise;
 
@@ -9230,13 +9259,15 @@ function getInputFields(task){
             const symbolic = !input.options && answers.some(answer =>
                 symbolicExpressionVariables(answer).length
             );
+            const setAnswer = ["interval", "set"].includes(input.control);
+            const mathTools = Array.isArray(input.mathTools) ? input.mathTools : null;
             return {
                 label: input.label || `Odpowiedź ${index + 1}`,
                 prompt: String(input.prompt || "").trim(),
                 suffix: String(input.suffix || "").trim(),
                 suffixAliases: Array.isArray(input.suffixAliases) ? input.suffixAliases : [],
                 numericAnswer: input.numericAnswer === true,
-                mathTools: Array.isArray(input.mathTools) ? input.mathTools : null,
+                mathTools: setAnswer ? [...new Set([...(mathTools || []), "empty-set", "reals"])] : mathTools,
                 placeholder: String(input.placeholder || "").trim(),
                 options: equation ? null : Array.isArray(input.options) ? input.options : null,
                 control: equation ? "equation" : input.control || "",
@@ -9246,7 +9277,7 @@ function getInputFields(task){
                 maxLength: Number(input.maxLength) || 0,
                 exact: input.exact === true,
                 acceptedFormsOnly: input.acceptedFormsOnly === true,
-                math: equation || (input.math !== false && (input.math === true || (!input.options && !input.exact &&
+                math: equation || (!setAnswer && input.math !== false && (input.math === true || (!input.options && !input.exact &&
                     typeof DeltaSigmaMath !== "undefined" && answers.every(DeltaSigmaMath.isValid)))),
                 answers
             };
@@ -9291,6 +9322,31 @@ function getInputPrompt(field){
     if(/^odpowiedź(?: \d+)?$/i.test(label)) return "Wpisz obliczony wynik.";
 
     return `Wpisz: ${label.toLocaleLowerCase("pl-PL")}.`;
+}
+
+function setInputFieldLabel(label, field){
+    const prompt = getInputPrompt(field);
+    label.innerText = prompt;
+    if(!/y_(?:max|min)/.test(prompt)) return;
+    label.innerText = "";
+    for(const part of prompt.split(/(y_(?:max|min))/)){
+        if(/^y_(?:max|min)$/.test(part)){
+            const mathNode = name => document.createElementNS("http://www.w3.org/1998/Math/MathML", name);
+            const math = mathNode("math");
+            const subscript = mathNode("msub");
+            const variable = mathNode("mi");
+            const index = mathNode("mtext");
+            variable.textContent = "y";
+            index.textContent = part.slice(2);
+            subscript.append(variable, index);
+            math.appendChild(subscript);
+            label.appendChild(math);
+        } else if(part){
+            const text = document.createElement("span");
+            text.textContent = part;
+            label.appendChild(text);
+        }
+    }
 }
 
 function getPracticalConfig(task = currentTask){
@@ -9475,6 +9531,9 @@ function evaluateSymbolicExpression(value, variables){
 }
 
 function areSymbolicExpressionsEquivalent(value, expected){
+    const definition = /^\s*(?:[a-z]\s*\(\s*[a-z]\s*\)|y)\s*=\s*/i;
+    value = String(value).replace(definition, "");
+    expected = String(expected).replace(definition, "");
     const typedVariables = symbolicExpressionVariables(value);
     const expectedVariables = symbolicExpressionVariables(expected);
     if(!typedVariables.length || typedVariables.join(",") !== expectedVariables.join(",")) return false;
@@ -9748,6 +9807,8 @@ function isEquationSpecialAnswer(value){
 
 function parseIntegerAnswerSet(value){
     const text = String(value).trim().replace(/^\{(.*)\}$/, "$1").trim();
+    if(/^(?:∅|Ø|brak\s*rozwiązań|zbiór\s*pusty)$/i.test(text) || /^\s*\{\s*\}\s*$/.test(String(value))) return [];
+    if(/^(?:R|ℝ)$/i.test(text)) return "R";
     if(!/^[+-]?\d+(?:(?:\s*[;,]\s*|\s+)[+-]?\d+)*$/.test(text)) return null;
 
     const values = text.split(/[;,\s]+/).map(Number);
@@ -9877,6 +9938,7 @@ function isInputFieldAnswerCorrect(value, field){
         if(!submitted) return false;
         return field.answers.some(answer => {
             const expected = parseIntegerAnswerSet(answer);
+            if(submitted === "R" || expected === "R") return expected === submitted;
             return expected && expected.length === submitted.length &&
                 expected.every((number, index) => number === submitted[index]);
         });
@@ -10757,7 +10819,7 @@ function updateAnswerTools(){
     }
 
     if(reviewButton){
-        reviewButton.hidden = isTest || !isLoggedInStudent || isPreview || loggedUser?.role === "admin";
+        reviewButton.hidden = isTest || !isLoggedInStudent || isPreview || ["admin", "teacher"].includes(loggedUser?.role);
     }
 
     if(skipButton){
@@ -11390,7 +11452,7 @@ function setupInputTask(mcq){
 
         wrapper.className = "input-answer-field";
         label.htmlFor = inputId;
-        label.innerText = getInputPrompt(field);
+        setInputFieldLabel(label, field);
         input.id = inputId;
         if(field.control === "equation"){
             grid.classList.add("math-fields");
@@ -12345,7 +12407,7 @@ function submittedAnswerText(){
 }
 
 async function saveProgress(type, scoreData = null, durationSeconds = getCurrentTaskDurationSeconds(), task = currentTask, options = {}){
-    if(loggedUser?.role === "admin") return;
+    if(["admin", "teacher"].includes(loggedUser?.role)) return;
     if(isCoursePreviewMode()) return;
     if(!isLoggedInStudent) return;
     if(!task || !window.apiFetch){
@@ -12769,7 +12831,7 @@ function resetReviewButton(){
 }
 
 async function markForReview(){
-    if(loggedUser?.role === "admin") return;
+    if(["admin", "teacher"].includes(loggedUser?.role)) return;
     if(!isLoggedInStudent) return;
     if(isCoursePreviewMode()) return;
     if(!currentTask || currentTask.activityType === "test" || !window.apiFetch) return;

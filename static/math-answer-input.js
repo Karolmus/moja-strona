@@ -12,7 +12,9 @@
         { id: "bracket-left", symbol: "[", title: "Lewy nawias domknięty", before: "[", after: "", literal: true },
         { id: "bracket-right", symbol: "]", title: "Prawy nawias domknięty", before: "]", after: "", literal: true },
         { id: "infinity", symbol: "∞", title: "Nieskończoność", before: "∞", after: "", literal: true },
-        { id: "union", symbol: "∪", title: "Suma przedziałów", before: " ∪ ", after: "", literal: true }
+        { id: "union", symbol: "∪", title: "Suma przedziałów", before: " ∪ ", after: "", literal: true },
+        { id: "empty-set", symbol: "∅", title: "Zbiór pusty", before: "∅", after: "", literal: true, replace: true },
+        { id: "reals", symbol: "ℝ", title: "Zbiór liczb rzeczywistych", before: "ℝ", after: "", literal: true, replace: true }
     ];
 
     function splitValues(text) {
@@ -68,8 +70,8 @@
             button.onmousedown = event => event.preventDefault();
             button.onclick = () => {
                 if (input.disabled) return;
-                const start = input.selectionStart ?? input.value.length;
-                const end = input.selectionEnd ?? start;
+                const start = template.replace ? 0 : input.selectionStart ?? input.value.length;
+                const end = template.replace ? input.value.length : input.selectionEnd ?? start;
                 const selection = input.value.slice(start, end);
                 const insertion = template.id === "square" && selection
                     ? `(${selection})²` : template.literal ? template.before : template.before + selection + template.after;

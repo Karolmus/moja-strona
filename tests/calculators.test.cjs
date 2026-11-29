@@ -334,10 +334,12 @@ test('whole compound periods allow fractions and zero duration without forcing a
   }
 });
 
-test('navigation hides calculators from guests and login return destinations cannot redirect outside the site', () => {
+test('calculators live in tasks, whiteboard is in authenticated navigation, and login redirects remain local', () => {
   const nav = fs.readFileSync('nav.html','utf8');
-  assert.match(nav, /href="kalkulatory.html" data-auth-calculators hidden/);
-  assert.match(fs.readFileSync('static/auth.js','utf8'), /calculatorsLink\.hidden = !isAuthenticated/);
+  assert.doesNotMatch(nav, /href="kalkulatory.html"/);
+  assert.match(nav, /href="tablica.html" data-auth-board hidden/);
+  assert.match(fs.readFileSync('static/auth.js','utf8'), /boardLink\.hidden=!isAuthenticated/);
+  assert.match(fs.readFileSync('zadania.html','utf8'), /id="taskCalculatorsLink"[^>]*href="kalkulatory.html"/);
   assert.match(fs.readFileSync('nav.css','utf8'), /\.main-nav \.profile-notification-link \{[^}]*grid-template-columns: minmax\(0, 1fr\) 32px;/);
   const login = fs.readFileSync('login.html','utf8');
   const start = login.indexOf('function loginDestination(');
