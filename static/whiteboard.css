@@ -19,7 +19,7 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
 .presence { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; color: #657084; }
 .presence img { width: 16px; height: 16px; }
 .board-workspace { position: relative; height: calc(100dvh - 56px); overflow: hidden; background-color: #e4e9ef; }
-.board-paper { position:absolute; top:0; bottom:0; width:4200px; pointer-events:none; background-color:#fcfcfd; background-image:linear-gradient(#eaeef3 1px,transparent 1px),linear-gradient(90deg,#eaeef3 1px,transparent 1px); background-size:28px 28px; background-origin:border-box; border-inline:1px solid #b9c5d3; }
+.board-paper { position:absolute; top:0; bottom:0; width:7000px; pointer-events:none; background-color:#fcfcfd; background-image:linear-gradient(#eaeef3 1px,transparent 1px),linear-gradient(90deg,#eaeef3 1px,transparent 1px); background-size:28px 28px; background-origin:border-box; border-inline:1px solid #b9c5d3; }
 .board-workspace.no-grid .board-paper { background-image:none; }
 .board-empty-action { position:absolute; left:50%; top:45%; transform:translate(-50%,-50%); z-index:2; text-decoration:none; }
 .photo-layer { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }

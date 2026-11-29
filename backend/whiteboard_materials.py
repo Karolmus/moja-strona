@@ -7,7 +7,7 @@ import re
 
 from PIL import Image
 from auth_storage import execute, get_db, progress_for_user, review_tasks_for_user
-from whiteboard_storage import BoardError, MAX_OBJECTS, board_by_id, board_records, save_object, number as checked_number
+from whiteboard_storage import BoardError, MAX_OBJECTS, BOARD_WIDTH, board_by_id, board_records, save_object, number as checked_number
 
 ROOT = Path(__file__).resolve().parents[1] / "zadania" / "kurs"
 SECTIONS = {"zadania", "praca_domowa", "zadania_powtorkowe"}
@@ -131,11 +131,11 @@ def append_tasks(board_id,tasks,at=None):
             ys=value.get("points",[])[1::2]
             height=value.get('fontSize',24)*1.25*len(value.get('text','').split('\n')) if value['type']=='text' else value.get('height',max(ys,default=0))+value.get('stroke',0)/2
             bottom=max(bottom,value.get("y",0)+height)
-    x=(4200-840)/2;y=math.ceil((bottom+112)/28)*28 if occupied else 0
+    x=(BOARD_WIDTH-840)/2;y=math.ceil((bottom+112)/28)*28 if occupied else 0
     if at is not None:
         if not isinstance(at,dict):raise BoardError("Nieprawidłowy punkt wstawienia.")
         x=checked_number(at.get("x"));y=checked_number(at.get("y"))
-        if x<0 or x+840>4200 or y<0:raise BoardError('Punkt wstawienia musi mieścić się w granicach tablicy.')
+        if x<0 or x+840>BOARD_WIDTH or y<0:raise BoardError('Punkt wstawienia musi mieścić się w granicach tablicy.')
     planned=[]
     for course,number,section,task in tasks:
         title_id=hashlib.sha256(f"{section}:{course}:{number}:{task.get('file')}:title".encode()).hexdigest()[:32]

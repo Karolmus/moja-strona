@@ -21,7 +21,7 @@ async function main(){
         const chooseRange=async(a,b)=>{await t.locator('#lessonFrom').selectOption({index:a});await t.locator('#lessonTo').selectOption({index:b});};
         await chooseRange(1,2);await t.locator('#loadLesson').click();await idle(t);await t.locator('#lessonMessage').filter({hasText:'Wstawiono:'}).waitFor();
         const saved=async()=>(await api(teacher,route)).changes.filter(c=>!c.deleted);
-        let initial=await saved(),heads=initial.filter(c=>c.object.type==='header');assert.equal(heads.length,2);assert.equal(heads[0].object.y,0);assert.equal(heads[0].object.x,1680);
+        let initial=await saved(),heads=initial.filter(c=>c.object.type==='header');assert.equal(heads.length,2);assert.equal(heads[0].object.y,0);assert.equal(heads[0].object.x,3080);
         assert.ok(await t.evaluate(head=>Math.abs(Konva.stages[0].x()+(head.x+head.width/2)*Konva.stages[0].scaleX()-innerWidth/2)<1,heads[0].object));
         const group=initial.filter(c=>c.object.groupId===heads[0].id);assert.ok(group.length>=2);
         await t.locator('#closeLessons').click();await t.locator('[data-tool="select"]').click();
@@ -52,13 +52,13 @@ async function main(){
         const bottom=Math.max(...moved.map(c=>c.object.y+c.object.height));await t.locator('#loadLesson').click();await idle(t);
         let all=await saved();const appended=all.filter(c=>c.object.type==='header'&&!heads.some(h=>h.id===c.id));assert.equal(appended.length,1);assert.ok(appended[0].object.y>=bottom+112);
         await chooseRange(4,4);await t.locator('#chooseMaterialPoint').click();assert.equal(await t.locator('#lessonPanel').isVisible(),false);
-        const chosen=await t.evaluate(()=>{const s=Konva.stages[0];return{x:Math.min(3360,Math.round(((850-s.x())/s.scaleX())/28)*28),y:Math.max(0,Math.round(((460-s.y())/s.scaleY())/28)*28)};});
+        const chosen=await t.evaluate(()=>{const s=Konva.stages[0];return{x:Math.min(DSWhiteboardModel.boardWidth-840,Math.round(((850-s.x())/s.scaleX())/28)*28),y:Math.max(0,Math.round(((460-s.y())/s.scaleY())/28)*28)};});
         const canvas=await t.locator('#boardCanvas').boundingBox();await t.mouse.click(canvas.x+850,canvas.y+460);
         assert.equal(await t.locator('#lessonPanel').isVisible(),true);await t.locator('#loadLesson').click();await idle(t);
         all=await saved();const custom=all.filter(c=>c.object.type==='header'&&!moved.some(h=>h.id===c.id)&&c.id!==appended[0].id);assert.equal(custom.length,1);
         assert.equal(custom[0].object.x,chosen.x);assert.equal(custom[0].object.y,chosen.y);assert.equal(await t.locator('#materialPointLabel').textContent(),'Automatycznie');
         await t.locator('#closeLessons').click();await t.mouse.move(700,700);await t.mouse.wheel(-100000,0);await t.waitForTimeout(80);assert.equal(await t.evaluate(()=>Konva.stages[0].x()),0);
-        await t.mouse.wheel(100000,0);await t.waitForTimeout(80);assert.equal(await t.evaluate(()=>Konva.stages[0].x()),1440-4200);
+        await t.mouse.wheel(100000,0);await t.waitForTimeout(80);assert.equal(await t.evaluate(()=>Konva.stages[0].x()),1440-7000);
         assert.equal(await t.locator('#imageMoveHandle').count(),0);
         for(const [account,expected] of [[teacher,['Strona główna','Zadania','Tablica','Mój panel']],[student,null],[admin,null]]){
             const page=await open(account);await page.goto(base+'/index.html');await page.waitForFunction(()=>document.querySelector('.main-nav [data-auth-panel]')?.hidden===false);

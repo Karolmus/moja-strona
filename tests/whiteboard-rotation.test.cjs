@@ -7,7 +7,8 @@ test('rotated bounds, normalized angles and board limits agree for rectangles an
     assert.equal(M.rotation(-270),90);assert.equal(M.rotation(360),0);assert.equal(M.rotation(721.5),1.5);
     const items=M.fitTransform([{id:'a',before:{x:0,y:0,width:100,height:50},after:{x:0,y:0,width:100,height:50,rotation:90}}]);
     near(M.bounds(items[0].after).x,0);near(M.bounds(items[0].after).y,0);
-    assert.throws(()=>M.fitTransform([{before:{x:0,y:0,width:5000,height:2},after:{x:0,y:0,width:5000,height:2}}]),/nie mieści/);
+    assert.doesNotThrow(()=>M.fitTransform([{before:{x:0,y:0,width:5000,height:2},after:{x:0,y:0,width:5000,height:2}}]));
+    assert.throws(()=>M.fitTransform([{before:{x:0,y:0,width:M.boardWidth+1,height:2},after:{x:0,y:0,width:M.boardWidth+1,height:2}}]),/nie mieści/);
 });
 test('eraser coordinates follow rotated images and rotated eraser strokes',()=>{
     const image={x:200,y:100,width:120,height:80,rotation:90},e={x:180,y:110,points:[0,0,40,0],rotation:90,stroke:4};

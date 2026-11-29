@@ -14,6 +14,7 @@ from whiteboard_codec import encode_block, decode_block
 KEY = re.compile(r"^[a-zA-Z0-9_-]{8,64}$")
 COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 MAX_OBJECTS = 20000
+BOARD_WIDTH = 250 * 28
 MAX_BOARD_DATA_BYTES = 5_000_000
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
 MAX_BOARD_IMAGE_BYTES = 20 * 1024 * 1024
@@ -551,7 +552,7 @@ def move_objects(board_id,data):
                 if not value['rotation']:value.pop('rotation')
             else:value.update(x=round(value['x']+dx,2),y=round(value['y']+dy,2))
             left,top,right,_bottom=object_bounds(value)
-            if left<-.01 or right>4200.01 or top<min(0,previous_top)-.01:
+            if left<-.01 or right>BOARD_WIDTH+.01 or top<min(0,previous_top)-.01:
                 raise BoardError('Zaznaczenie wykracza poza granice tablicy.')
             updated={**record,'object':value,'version':room['revision']+index,'last_op':operation}
             chunks[object_bucket(key)]['records'][key]=updated

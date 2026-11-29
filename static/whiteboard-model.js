@@ -61,7 +61,7 @@
         return Math.max(1,Math.min(native,4,Math.sqrt(12000000/Math.max(1,width*height))));
     }
     const snap = n=>Math.round(n/28)*28;
-    const boardWidth=150*28;
+    const boardWidth=250*28;
     const clampX=x=>Math.max(0,Math.min(boardWidth,x));
     function viewX(x,scale,width){return boardWidth*scale<width?(width-boardWidth*scale)/2:Math.max(width-boardWidth*scale,Math.min(0,x));}
     function bounds(value){

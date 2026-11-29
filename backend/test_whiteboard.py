@@ -114,11 +114,28 @@ class WhiteboardTests(TestCase):
         self.assertEqual(stale.status_code,409)
         partial={**data,'op_id':secrets.token_hex(16),'items':[{'id':moved[0]['id'],'expected_version':moved[0]['version']},{'id':moved[1]['id'],'expected_version':second['version']}]}
         self.assertEqual(self.client.post(self.path+'/move',json=partial,headers=self.admin).status_code,409)
-        current={'op_id':secrets.token_hex(16),'dx':5000,'dy':0,'items':[{'id':row['id'],'expected_version':row['version']} for row in moved]}
+        current={'op_id':secrets.token_hex(16),'dx':8000,'dy':0,'items':[{'id':row['id'],'expected_version':row['version']} for row in moved]}
         self.assertEqual(self.client.post(self.path+'/move',json=current,headers=self.admin).status_code,400)
         snapshot=self.client.get(self.path,headers=self.admin).get_json()['changes']
         self.assertEqual(snapshot,moved)
         self.assertEqual(self.client.post(self.path+'/move',json=current,headers=self.student).status_code,403)
+
+    def test_moves_and_rotations_use_the_full_250_cell_board_width(self):
+        value={'type':'rect','x':6000,'y':100,'width':120,'height':80,'color':'#202631','stroke':2}
+        row=self.post(self.change(value)).get_json()['change']
+        data={'op_id':secrets.token_hex(16),'dx':880,'dy':0,'items':[{'id':row['id'],'expected_version':row['version']}]}
+        response=self.client.post(self.path+'/move',json=data,headers=self.admin)
+        self.assertEqual(response.status_code,200,response.get_json())
+        moved=response.get_json()['changes'][0];self.assertEqual(moved['object']['x'],6880)
+        outside={**data,'op_id':secrets.token_hex(16),'dx':1,'items':[{'id':row['id'],'expected_version':moved['version']}]}
+        self.assertEqual(self.client.post(self.path+'/move',json=outside,headers=self.admin).status_code,400)
+        transform={'op_id':secrets.token_hex(16),'transform':True,'items':[{'id':row['id'],'expected_version':moved['version'],'x':7000,'y':100,'rotation':90}]}
+        response=self.client.post(self.path+'/move',json=transform,headers=self.admin)
+        self.assertEqual(response.status_code,200,response.get_json())
+        rotated=response.get_json()['changes'][0]
+        outside={'op_id':secrets.token_hex(16),'transform':True,'items':[{**transform['items'][0],'expected_version':rotated['version'],'x':7001}]}
+        self.assertEqual(self.client.post(self.path+'/move',json=outside,headers=self.admin).status_code,400)
+        self.assertEqual(self.client.get(self.path,headers=self.admin).get_json()['changes'],[rotated])
 
     def test_lesson_range_and_default_append_and_grouped_task_metadata(self):
         own=self.own_board()
@@ -129,17 +146,20 @@ class WhiteboardTests(TestCase):
         self.assertEqual(len(headers),2);self.assertEqual(headers[0]['y'],0)
         for row in result['changes']:
             value=row['object']
-            self.assertEqual(value['x']+value['width']/2,2100)
+            self.assertEqual(value['x']+value['width']/2,3500)
         for row in result['changes']:self.assertIn('groupId',row['object'])
         bottom=max(c['object']['y']+c['object'].get('height',0) for c in result['changes'])
         more=self.client.post(own+'/lessons',json={**args,'from_file':data[3]['file'],'to_file':data[3]['file']},headers=self.admin).get_json()
         self.assertGreaterEqual(more['changes'][0]['object']['y'],bottom+112)
-        self.assertEqual(more['changes'][0]['object']['x'],1680)
+        self.assertEqual(more['changes'][0]['object']['x'],3080)
         custom=self.client.post(own+'/lessons',json={**args,'from_file':data[4]['file'],'to_file':data[4]['file'],'at':{'x':280,'y':560}},headers=self.admin).get_json()
         self.assertEqual(custom['changes'][0]['object']['x'],280)
         self.assertEqual(custom['changes'][0]['object']['y'],560)
         self.assertEqual(self.client.post(own+'/lessons',json={**args,'from_file':data[3]['file'],'to_file':data[0]['file']},headers=self.admin).status_code,400)
-        self.assertEqual(self.client.post(own+'/lessons',json={**args,'at':{'x':4000,'y':0}},headers=self.admin).status_code,400)
+        edge=self.client.post(own+'/lessons',json={**args,'from_file':data[5]['file'],'to_file':data[5]['file'],'at':{'x':6160,'y':840}},headers=self.admin)
+        self.assertEqual(edge.status_code,200,edge.get_json())
+        self.assertEqual(edge.get_json()['changes'][0]['object']['x'],6160)
+        self.assertEqual(self.client.post(own+'/lessons',json={**args,'at':{'x':6161,'y':0}},headers=self.admin).status_code,400)
 
     def test_rotation_roundtrips_normalizes_and_rejects_invalid_angles(self):
         value={**self.value(),'x':200,'y':200,'rotation':-270}

@@ -14,10 +14,11 @@ test('select all includes offscreen and pending objects but not deleted objects,
     assert.ok(handler.indexOf('event.target.isContentEditable')<handler.indexOf('selectAll();'));
     assert.ok(handler.indexOf('/INPUT|TEXTAREA|SELECT/')<handler.indexOf('selectAll();'));
 });
-test('physical board is 150 grid cells and all viewport edges clamp correctly',()=>{
-    assert.equal(M.boardWidth,4200);assert.equal(M.clampX(-20),0);assert.equal(M.clampX(5000),4200);
-    assert.equal(M.viewX(300,1,1000),0);assert.equal(M.viewX(-5000,1,1000),-3200);
-    assert.equal(M.viewX(-5000,.15,1000),185);
+test('physical board is 250 grid cells and all viewport edges clamp correctly',()=>{
+    assert.equal(M.boardWidth,7000);assert.equal(M.clampX(-20),0);assert.equal(M.clampX(5000),5000);assert.equal(M.clampX(8000),7000);
+    assert.equal(M.viewX(300,1,1000),0);assert.equal(M.viewX(-10000,1,1000),-6000);
+    assert.equal(M.viewX(-5000,.15,1200),75);
+    assert.match(fs.readFileSync('static/whiteboard.css','utf8'),/\.board-paper\s*\{[^}]*width:7000px/);
 });
 test('rectangle selection normalizes every drag direction',()=>{
     assert.deepEqual(M.selectionRect({x:300,y:200},{x:20,y:40}),{x:20,y:40,width:280,height:160});
