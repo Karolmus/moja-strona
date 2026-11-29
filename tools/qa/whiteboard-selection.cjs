@@ -21,23 +21,34 @@ async function main(){
         const chooseRange=async(a,b)=>{await t.locator('#lessonFrom').selectOption({index:a});await t.locator('#lessonTo').selectOption({index:b});};
         await chooseRange(1,2);await t.locator('#loadLesson').click();await idle(t);await t.locator('#lessonMessage').filter({hasText:'Wstawiono:'}).waitFor();
         const saved=async()=>(await api(teacher,route)).changes.filter(c=>!c.deleted);
-        let initial=await saved(),heads=initial.filter(c=>c.object.type==='header');assert.equal(heads.length,2);assert.equal(heads[0].object.y,0);
+        let initial=await saved(),heads=initial.filter(c=>c.object.type==='header');assert.equal(heads.length,2);assert.equal(heads[0].object.y,0);assert.equal(heads[0].object.x,1680);
+        assert.ok(await t.evaluate(head=>Math.abs(Konva.stages[0].x()+(head.x+head.width/2)*Konva.stages[0].scaleX()-innerWidth/2)<1,heads[0].object));
         const group=initial.filter(c=>c.object.groupId===heads[0].id);assert.ok(group.length>=2);
         await t.locator('#closeLessons').click();await t.locator('[data-tool="select"]').click();
         const screen=async(x,y)=>t.evaluate(({x,y})=>{const s=Konva.stages[0],r=s.container().getBoundingClientRect();return{x:r.left+s.x()+x*s.scaleX(),y:r.top+s.y()+y*s.scaleY()};},{x,y});
         const groupBottom=Math.max(...group.map(c=>c.object.y+c.object.height));
-        const from=await screen(900,-4),to=await screen(1,groupBottom+8);
+        const from=await screen(heads[0].object.x+900,-4),to=await screen(heads[0].object.x+1,groupBottom+8);
         await t.mouse.move(from.x,from.y);await t.mouse.down();await t.mouse.move(to.x,to.y,{steps:12});await t.mouse.up();
         await t.waitForFunction(()=>Konva.stages[0].findOne('.selection-region')?.visible());
         await t.screenshot({path:path.join(output,'whiteboard-task-group-selection-20261128.png')});
-        const dragStart=await screen(400,45);
+        const dragStart=await screen(heads[0].object.x+400,45);
         await t.mouse.move(dragStart.x,dragStart.y);await t.mouse.down();await t.mouse.move(dragStart.x+140,dragStart.y+84,{steps:12});await t.mouse.up();await idle(t);
         let moved=await saved();for(const before of group){const after=moved.find(c=>c.id===before.id);assert.equal(after.object.x,before.object.x+140);assert.equal(after.object.y,before.object.y+84);}
         for(const before of initial.filter(c=>c.object.groupId!==heads[0].id))assert.deepEqual(moved.find(c=>c.id===before.id).object,before.object);
         await t.locator('#boardCanvas').focus();await t.keyboard.press('Control+z');await idle(t);
         let undone=await saved();for(const before of group)assert.deepEqual(undone.find(c=>c.id===before.id).object,before.object);
         await t.keyboard.press('Control+y');await idle(t);moved=await saved();for(const before of group)assert.equal(moved.find(c=>c.id===before.id).object.x,before.object.x+140);
-        await t.locator('#showLessons').click();await chooseRange(3,3);
+        await t.keyboard.press('Control+a');await t.waitForFunction(count=>Konva.stages[0].findOne('Transformer').nodes().length===count,moved.length);
+        await t.locator('[data-tool="hand"]').click();await t.locator('#boardCanvas').focus();await t.keyboard.press('Meta+a');
+        assert.equal(await t.evaluate(()=>Konva.stages[0].findOne('Transformer').nodes().length),moved.length);
+        await t.locator('#insertFormula').click();await t.locator('#mathInput').fill('x+1');await t.locator('#mathInput').press('Meta+a');
+        assert.deepEqual(await t.locator('#mathInput').evaluate(input=>[input.selectionStart,input.selectionEnd]),[0,3]);
+        await t.locator('[data-cancel-editor="math"]').click();
+        await t.reload();await t.waitForFunction(id=>!!Konva.stages[0]?.findOne('#'+id),heads[0].id);
+        const restored=await t.evaluate(head=>({x:Konva.stages[0].x(),scale:Konva.stages[0].scaleX(),width:innerWidth,head}),moved.find(c=>c.id===heads[0].id).object);
+        assert.ok(Math.abs(restored.x+(restored.head.x+restored.head.width/2)*restored.scale-restored.width/2)<1,JSON.stringify(restored));
+        await t.locator('#showLessons').click();await t.locator('#lessonNumber option[value="10"]').waitFor({state:'attached'});await t.locator('#lessonNumber').selectOption('10');await t.locator('#lessonSection').selectOption('praca_domowa');
+        await t.waitForFunction(()=>document.querySelector('#lessonFrom').options.length>5&&!document.querySelector('#loadLesson').disabled);await chooseRange(3,3);
         const bottom=Math.max(...moved.map(c=>c.object.y+c.object.height));await t.locator('#loadLesson').click();await idle(t);
         let all=await saved();const appended=all.filter(c=>c.object.type==='header'&&!heads.some(h=>h.id===c.id));assert.equal(appended.length,1);assert.ok(appended[0].object.y>=bottom+112);
         await chooseRange(4,4);await t.locator('#chooseMaterialPoint').click();assert.equal(await t.locator('#lessonPanel').isVisible(),false);
@@ -56,7 +67,10 @@ async function main(){
             else if(account===student){assert.equal(await page.locator('[data-auth-panel]').innerText(),'Konto');assert.ok(links.some(s=>s.includes('Zapisy')));assert.ok(links.includes('Kontakt'));assert.equal(await page.locator('[data-auth-logout]').isVisible(),true);}
             else assert.match(await page.locator('[data-auth-panel]').innerText(),/Mój panel/);
         }
-        const pupil=await open(student);await pupil.setViewportSize({width:390,height:844});await pupil.goto(base+'/tablica.html?board='+board.id);await idle(pupil);
+        const pupil=await open(student);await pupil.setViewportSize({width:390,height:844});await pupil.goto(base+'/tablica.html?board='+board.id);await idle(pupil);await pupil.locator('#boardHologram').waitFor({state:'hidden'});
+        const studentHead=(await saved()).find(c=>c.id===heads[0].id).object;
+        assert.ok(await pupil.evaluate(head=>{const s=Konva.stages[0],left=s.x()+head.x*s.scaleX(),right=left+head.width*s.scaleX();return left>=15&&right<=innerWidth-15&&Math.abs((left+right)/2-innerWidth/2)<1;},studentHead));
+        await pupil.screenshot({path:path.join(output,'whiteboard-centered-task-mobile-20261129.png')});
         await pupil.locator('#moreToolsToggle').click();await pupil.locator('[data-tool="select"]').click();await pupil.locator('#moreToolsToggle').click();
         await pupil.locator('#fitBoard').click();await pupil.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
         const touch=await pupil.context().newCDPSession(pupil),current=(await saved()).filter(c=>c.object.groupId===heads[0].id);
@@ -67,7 +81,7 @@ async function main(){
         const touched=await saved(),delta=touched.find(c=>c.id===heads[0].id).object.x-current.find(c=>c.id===heads[0].id).object.x;assert.ok(delta>0);
         for(const c of current)assert.equal(touched.find(after=>after.id===c.id).object.x-c.object.x,delta);
         assert.equal(await pupil.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-        assert.deepEqual(errors,[]);console.log(JSON.stringify({url:base+'/tablica.html?board='+board.id,range:true,emptyAtTop:true,appendBelow:true,chosenPoint:true,groupMoveAndUndo:true,boundaries:true,roleNavigation:true,mobileStudent:true,errors},null,2));
+        assert.deepEqual(errors,[]);console.log(JSON.stringify({url:base+'/tablica.html?board='+board.id,range:true,centered:true,centeredOnReload:true,selectAllCtrlAndCmd:true,nativeTextSelection:true,emptyAtTop:true,appendBelow:true,chosenPoint:true,groupMoveAndUndo:true,boundaries:true,roleNavigation:true,mobileStudent:true,errors},null,2));
     }finally{for(const c of contexts)await c.close();await browser.close();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

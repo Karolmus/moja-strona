@@ -103,10 +103,17 @@ class WhiteboardTests(TestCase):
         result=self.client.post(own+'/lessons',json=args,headers=self.admin).get_json()
         headers=[c['object'] for c in result['changes'] if c['object']['type']=='header']
         self.assertEqual(len(headers),2);self.assertEqual(headers[0]['y'],0)
+        for row in result['changes']:
+            value=row['object']
+            self.assertEqual(value['x']+value['width']/2,2100)
         for row in result['changes']:self.assertIn('groupId',row['object'])
         bottom=max(c['object']['y']+c['object'].get('height',0) for c in result['changes'])
         more=self.client.post(own+'/lessons',json={**args,'from_file':data[3]['file'],'to_file':data[3]['file']},headers=self.admin).get_json()
         self.assertGreaterEqual(more['changes'][0]['object']['y'],bottom+112)
+        self.assertEqual(more['changes'][0]['object']['x'],1680)
+        custom=self.client.post(own+'/lessons',json={**args,'from_file':data[4]['file'],'to_file':data[4]['file'],'at':{'x':280,'y':560}},headers=self.admin).get_json()
+        self.assertEqual(custom['changes'][0]['object']['x'],280)
+        self.assertEqual(custom['changes'][0]['object']['y'],560)
         self.assertEqual(self.client.post(own+'/lessons',json={**args,'from_file':data[3]['file'],'to_file':data[0]['file']},headers=self.admin).status_code,400)
         self.assertEqual(self.client.post(own+'/lessons',json={**args,'at':{'x':4000,'y':0}},headers=self.admin).status_code,400)
 

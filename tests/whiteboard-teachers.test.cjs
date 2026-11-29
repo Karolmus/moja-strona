@@ -20,7 +20,7 @@ test('all normal viewport changes respect the top boundary and mouse-wheel dragg
     assert.match(js,/if\(!exporting\)stage\.y\(Math\.min\(stage\.y\(\),workspaceTop\(\)-boardTop\*stage\.scaleY\(\)\)\)/);
     assert.match(js,/event\.button!==1\|\|!boardId/);
     assert.match(js,/gesture=\{type:'middle-pan'\}/);
-    assert.match(js,/setTool\(tool\);status\(\)/);
+    assert.match(js,/setTool\(tool,true\);status\(\)/);
     assert.match(js,/canvas\.setPointerCapture\(event\.pointerId\)/);
 });
 test('older content above zero remains reachable while new empty boards start at zero',()=>{

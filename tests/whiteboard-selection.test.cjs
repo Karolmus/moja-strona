@@ -1,4 +1,19 @@
 const test=require('node:test'),assert=require('node:assert/strict'),M=require('../static/whiteboard-model.js');
+const fs=require('node:fs'),vm=require('node:vm'),source=fs.readFileSync('static/whiteboard.js','utf8');
+test('select all includes offscreen and pending objects but not deleted objects, and exits temporary placement',()=>{
+    const start=source.indexOf('    function selectAll('),end=source.indexOf('\n    function ',start+5),selectionIds=new Set();
+    const calls=[],context={boardId:'board',stopped:false,exporting:false,prepareInline:()=>true,
+        finishDrawing:save=>calls.push(['finish',save]),closeInlineEditors(){},stopFollowing(){},setTool:value=>calls.push(['tool',value]),
+        nodes:new Map([['visible',{}],['offscreen',{}],['pending',{}],['deleted',{}]]),optimistic:new Map([['pending',{}],['deleted',null]]),
+        records:new Map([['visible',{object:{}}],['offscreen',{object:{}}],['deleted',{object:{}}]]),selectionIds,
+        updateSelection(){},layer:{batchDraw(){}}};
+    vm.createContext(context);vm.runInContext(source.slice(start,end)+'\nselectAll();',context);
+    assert.deepEqual([...selectionIds],['visible','offscreen','pending']);assert.deepEqual(calls,[['finish',true],['tool','select']]);
+    assert.match(source,/if\(\(event.ctrlKey\|\|event.metaKey\)&&!event.altKey&&event.key.toLowerCase\(\)==='a'\)\{event.preventDefault\(\);selectAll\(\);return;\}/);
+    const handler=source.slice(source.indexOf('document.addEventListener("keydown"'));
+    assert.ok(handler.indexOf('event.target.isContentEditable')<handler.indexOf('selectAll();'));
+    assert.ok(handler.indexOf('/INPUT|TEXTAREA|SELECT/')<handler.indexOf('selectAll();'));
+});
 test('physical board is 150 grid cells and all viewport edges clamp correctly',()=>{
     assert.equal(M.boardWidth,4200);assert.equal(M.clampX(-20),0);assert.equal(M.clampX(5000),4200);
     assert.equal(M.viewX(300,1,1000),0);assert.equal(M.viewX(-5000,1,1000),-3200);

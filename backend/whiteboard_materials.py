@@ -131,7 +131,7 @@ def append_tasks(board_id,tasks,at=None):
             ys=value.get("points",[])[1::2]
             height=value.get('fontSize',24)*1.25*len(value.get('text','').split('\n')) if value['type']=='text' else value.get('height',max(ys,default=0))+value.get('stroke',0)/2
             bottom=max(bottom,value.get("y",0)+height)
-    x=0;y=math.ceil((bottom+112)/28)*28 if occupied else 0
+    x=(4200-840)/2;y=math.ceil((bottom+112)/28)*28 if occupied else 0
     if at is not None:
         if not isinstance(at,dict):raise BoardError("Nieprawidłowy punkt wstawienia.")
         x=checked_number(at.get("x"));y=checked_number(at.get("y"))
@@ -164,7 +164,7 @@ def append_tasks(board_id,tasks,at=None):
         for object_id,image_id,source,width,height in entries:
             display_width=min(width,840)
             display_height=round(height*display_width/width,2)
-            planned.append((object_id,{"type":"image","imageId":image_id,"groupId":title_id,"x":x,"y":y,"width":display_width,"height":display_height},source))
+            planned.append((object_id,{"type":"image","imageId":image_id,"groupId":title_id,"x":x+(840-display_width)/2,"y":y,"width":display_width,"height":display_height},source))
             y+=display_height+28
         y=round((y+336)/28)*28
     if len(current)+len(planned)>MAX_OBJECTS or board["revision"]+len(planned)>200000 or y>99000:
