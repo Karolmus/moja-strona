@@ -1,5 +1,6 @@
 import secrets
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from unittest import TestCase
 
 from test_security import app, app_module
@@ -99,6 +100,58 @@ class TeachingTests(TestCase):
         self.assertEqual(self.client.post('/api/auth/login',json={'email':email,'password':password}).status_code,401)
         self.assertEqual(self.client.post(f"/api/admin/teachers/{self.admin['id']}/password",headers=ah,json={}).status_code,404)
         self.assertEqual(self.client.post(f'/api/admin/teachers/{teacher_id}/password',headers=self.headers(self.other_teacher),json={}).status_code,403)
+
+    def test_missing_and_blank_logins_use_role_specific_name_formats(self):
+        suffix=secrets.token_hex(6)
+        name=f'  ŁUCJA{suffix}  Żółć  '
+        bases={'student':f'lucja{suffix}.z','teacher':f'lucja{suffix}_zolc'}
+        cases=[('students',{},'student'),('teachers',{'email':''},'teacher'),
+               ('students',{'email':'   '},'student'),('teachers',{'email':None},'teacher')]
+        for index,(route,extra,role) in enumerate(cases):
+            response=self.client.post('/api/admin/'+route,headers=self.headers(self.admin),json={'display_name':name,**extra})
+            self.assertEqual(response.status_code,201,response.get_json())
+            data=response.get_json();user=data[role];expected=bases[role]+('2' if index>=2 else '')
+            self.assertEqual(user['email'],expected);self.assertEqual(user['display_name'],name.strip())
+            self.assertEqual(user['role'],role);self.assertEqual(len(data['temporary_password']),14)
+            self.assertEqual(self.client.post('/api/auth/login',json={'email':expected,'password':data['temporary_password']}).status_code,200)
+            if role=='student':self.assertEqual(user['teacher_ids'],[self.admin['id']])
+
+    def test_generated_student_login_keeps_the_creating_teacher_assignment(self):
+        suffix=secrets.token_hex(6)
+        response=self.client.post('/api/admin/students',headers=self.headers(self.teacher),json={'display_name':'Jan'+suffix+' Kowalski'})
+        self.assertEqual(response.status_code,201,response.get_json());user=response.get_json()['student']
+        self.assertEqual(user['email'],'jan'+suffix+'.k')
+        self.assertEqual(user['teacher_ids'],[self.teacher['id']])
+
+    def test_explicit_logins_are_not_replaced_or_suffixed_and_blank_names_are_rejected(self):
+        for route,role in [('students','student'),('teachers','teacher')]:
+            email='EXPLICIT-'+secrets.token_hex(6)+'@example.test'
+            data={'display_name':'Inne Imię','email':' '+email+' '}
+            first=self.client.post('/api/admin/'+route,headers=self.headers(self.admin),json=data)
+            self.assertEqual(first.status_code,201,first.get_json());self.assertEqual(first.get_json()[role]['email'],email.lower())
+            self.assertEqual(self.client.post('/api/admin/'+route,headers=self.headers(self.admin),json=data).status_code,400)
+            for bad_name in ['', '   ', None]:
+                self.assertEqual(self.client.post('/api/admin/'+route,headers=self.headers(self.admin),json={'display_name':bad_name}).status_code,400)
+
+    def test_simultaneously_created_namesakes_get_separate_accounts(self):
+        suffix=secrets.token_hex(6);name='Jan'+suffix+' Równoczesny'
+        def create(role):
+            with app.app_context():
+                return create_user(None,name,'same-password',role=role)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            users=list(pool.map(create,['student','student','teacher','teacher']))
+        self.assertEqual({user['email'] for user in users},{f'jan{suffix}.r',f'jan{suffix}.r2',f'jan{suffix}_rownoczesny',f'jan{suffix}_rownoczesny2'})
+        self.assertEqual(len({user['id'] for user in users}),4)
+
+    def test_compound_names_keep_the_first_letter_of_the_full_surname_and_logins_remain_globally_unique(self):
+        suffix=secrets.token_hex(6);name=f'Anna{suffix} Maria Żółć-Kowalska'
+        with app.app_context():
+            reserved=create_user(f'anna{suffix}.z','Istniejący nauczyciel','test-password',role='teacher')
+            student=create_user('',name,'test-password')
+            teacher=create_user('',name,'test-password',role='teacher')
+        self.assertEqual(student['email'],f'anna{suffix}.z2')
+        self.assertEqual(teacher['email'],f'anna{suffix}_maria_zolc_kowalska')
+        self.assertNotEqual(reserved['id'],student['id'])
 
     def test_teacher_cannot_manage_global_accounts_and_services(self):
         headers=self.headers(self.teacher);student=self.student['id']

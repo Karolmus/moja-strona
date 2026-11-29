@@ -1355,9 +1355,9 @@ def api_admin_create_teacher(_admin):
         data = payload()
         password = data.get("password") or generate_temporary_password()
         validate_password(password)
-        if not str(data.get("email") or "").strip() or not str(data.get("display_name") or "").strip():
-            return api_error("Podaj nazwę i login nauczyciela.")
-        teacher = create_user(data["email"], data["display_name"], password, role="teacher", level=None)
+        if not str(data.get("display_name") or "").strip():
+            return api_error("Podaj imię i nazwisko nauczyciela.")
+        teacher = create_user(data.get("email"), data["display_name"], password, role="teacher", level=None)
         return jsonify(teacher=public_user(teacher), temporary_password=password), 201
     return safe(handler)
 
@@ -1570,11 +1570,13 @@ def api_admin_create_student(_admin):
 
         validate_password(password)
 
+        if not str(data.get("display_name") or "").strip():
+            return api_error("Podaj imię i nazwisko ucznia.")
         if 'teacher_ids' in data and 'teacher_id' in data:raise ValueError('Podaj jedną listę nauczycieli.')
         teacher_ids=data.get('teacher_ids',[data.get('teacher_id',_admin['id'])]) if _admin['role']=='admin' else [_admin['id']]
         teacher_ids=checked_teacher_ids(teacher_ids)
         student = create_user(
-            email=data["email"],
+            email=data.get("email"),
             display_name=data["display_name"],
             password=password,
             role="student",

@@ -4,6 +4,8 @@ import sqlite3
 import hashlib
 import json
 import math
+import re
+import unicodedata
 from base64 import urlsafe_b64encode
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -1450,13 +1452,21 @@ def create_user(email, display_name, password, role="student", level="matura_pod
     if assigned and role!='student':raise ValueError('Nauczycieli można przypisać tylko uczniowi.')
     teacher_id=assigned[0] if assigned else None
     normalized_email = normalize_email(email)
+    automatic_login = not normalized_email and role in {'student', 'teacher'}
+    if automatic_login:
+        name = unicodedata.normalize('NFKD', str(display_name or '').strip().lower().replace('ł', 'l'))
+        name = ''.join(character for character in name if not unicodedata.combining(character))
+        parts = [re.sub(r'[^a-z0-9]+', '_', part).strip('_') for part in name.split()]
+        parts = [part for part in parts if part]
+        if len(parts) < 2:
+            raise ValueError('Nie można wygenerować loginu z tego imienia i nazwiska. Wpisz login ręcznie.')
+        normalized_email = ('_'.join(parts) if role == 'teacher' else f'{parts[0]}.{parts[-1][0]}')[:230].rstrip('_')
     created_at = now_iso()
     password_ciphertext = encrypt_credential(password) if role == "student" else None
+    password_hash = generate_password_hash(password)
     db = get_db()
 
-    db.execute(
-        prepare_sql(
-            """
+    insert_sql = """
             INSERT INTO users (
                 email,
                 display_name,
@@ -1471,21 +1481,21 @@ def create_user(email, display_name, password, role="student", level="matura_pod
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """
-        ),
-        (
-            normalized_email,
-            str(display_name or normalized_email).strip(),
-            role,
-            level,
-            generate_password_hash(password),
-            password_ciphertext,
-            db_bool(is_active),
-            created_at,
-            teacher_id,
-            learning_mode,
-        ),
-    )
     try:
+        login_base = normalized_email
+        if automatic_login:
+            insert_sql += ' ON CONFLICT(email) DO NOTHING RETURNING id'
+        for attempt in range(1000):
+            normalized_email = login_base if not attempt else f'{login_base}{attempt + 1}'
+            inserted = db.execute(prepare_sql(insert_sql), (
+                normalized_email, str(display_name or normalized_email).strip(), role, level,
+                password_hash, password_ciphertext, db_bool(is_active), created_at, teacher_id, learning_mode,
+            ))
+            # The unique index also handles simultaneous creation of namesakes.
+            if not automatic_login or inserted.fetchone():
+                break
+        else:
+            raise ValueError('Nie można wygenerować wolnego loginu. Wpisz login ręcznie.')
         for assigned_id in assigned:
             db.execute(prepare_sql('''INSERT INTO student_teachers(student_id,teacher_id)
                 SELECT id,? FROM users WHERE email=?'''),(assigned_id,normalized_email))

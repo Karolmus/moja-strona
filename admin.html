@@ -2498,7 +2498,7 @@ footer {
                 </div>
                 <div class="field">
                     <label for="studentEmail">E-mail / login</label>
-                    <input id="studentEmail" name="email" type="text" inputmode="text" required maxlength="254" autocomplete="username" spellcheck="false">
+                    <input id="studentEmail" name="email" type="text" inputmode="text" maxlength="254" autocomplete="username" spellcheck="false">
                 </div>
                 <div class="field">
                     <label for="studentLearningMode">Tryb nauki</label>
@@ -2541,7 +2541,7 @@ footer {
         <form id="teacherForm" class="teacher-form">
             <h3>Dodaj nauczyciela</h3>
             <label>Imię i nazwisko<input name="display_name" maxlength="120" required></label>
-            <label>E-mail / login<input name="email" maxlength="254" required autocomplete="username"></label>
+            <label>E-mail / login<input name="email" maxlength="254" autocomplete="username" spellcheck="false"></label>
             <button class="btn" type="submit">Dodaj nauczyciela</button>
         </form>
         <div class="credentials-box" id="teacherCredentials" aria-live="polite">
