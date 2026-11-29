@@ -8,21 +8,21 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' http://127.0.0.1:5000 http://localhost:5000 https://deltasigma-calculators.onrender.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'">
 <title>Tablica | Delta Sigma</title>
 <link rel="icon" href="img/logo3.png">
-<link rel="stylesheet" href="static/whiteboard.css?v=20261129-student-links">
+<link rel="stylesheet" href="static/whiteboard.css?v=20261129-rotate-presets">
 <script src="static/security.js?v=20260914-remember" defer></script>
 <script src="static/auth.js?v=20261128-role-navigation" defer></script>
 <script src="static/whiteboard-access.js?v=20261129-student-links" defer></script>
 <script src="static/lib/konva/konva.min.js?v=10.11.0" defer></script>
-<script src="static/whiteboard-model.js?v=20261128-shortcuts" defer></script>
+<script src="static/whiteboard-model.js?v=20261129-rotate-presets" defer></script>
 <script src="static/whiteboard-live.js?v=20261128-live" defer></script>
 <script src="static/whiteboard-header.js?v=20261128-crisp-compressed" defer></script>
-<script src="static/whiteboard-geometry.js?v=20261129-student-links" defer></script>
+<script src="static/whiteboard-geometry.js?v=20261129-rotate-presets" defer></script>
 <script src="static/whiteboard-functions.js?v=20261128-asymptotes" defer></script>
-<script src="static/whiteboard-eraser.js?v=20261128-students" defer></script>
+<script src="static/whiteboard-eraser.js?v=20261129-rotate-presets" defer></script>
 <script src="static/whiteboard-math.js?v=20261128-math" defer></script>
 <script src="static/whiteboard-materials.js?v=20261128-selection" defer></script>
 <script src="static/whiteboard-pdf.js?v=20261128-async" defer></script>
-<script src="static/whiteboard.js?v=20261129-student-links" defer></script>
+<script src="static/whiteboard.js?v=20261129-rotate-presets" defer></script>
 </head>
 <body>
 <div id="accessGate" class="access-gate" role="status">Sprawdzanie dostępu...</div>
@@ -176,6 +176,7 @@
         <div id="boardToast" class="toast" role="status" hidden></div>
     </div>
 </main>
+<div id="boardHologram" class="board-hologram" aria-hidden="true" hidden><img src="img/logo3.png" alt=""></div>
 <input id="imageFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
 <dialog id="newBoardDialog">
     <form id="newBoardForm">

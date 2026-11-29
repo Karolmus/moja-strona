@@ -10,6 +10,21 @@
         records.set(change.id, {version:change.version, order:change.order || change.version, object:change.deleted ? null : change.object});
         return true;
     }
+    function sameValue(a,b){
+        if(a===b)return true;
+        if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+        const keys=Object.keys(a);
+        return keys.length===Object.keys(b).length&&keys.every(key=>Object.hasOwn(b,key)&&sameValue(a[key],b[key]));
+    }
+    function sameDrawing(a,b){
+        if(!a||!b)return false;
+        const keys=new Set([...Object.keys(a),...Object.keys(b)]);
+        for(const key of keys){
+            if(key==='x'||key==='y')continue;
+            if(!sameValue(key==='lineStyle'?a[key]||'solid':a[key],key==='lineStyle'?b[key]||'solid':b[key]))return false;
+        }
+        return true;
+    }
     function simplifyPoints(points, limit = 1200){
         if(points.length <= limit * 2) return points.slice();
         const count = points.length / 2, result = [];
@@ -50,14 +65,28 @@
     const clampX=x=>Math.max(0,Math.min(boardWidth,x));
     function viewX(x,scale,width){return boardWidth*scale<width?(width-boardWidth*scale)/2:Math.max(width-boardWidth*scale,Math.min(0,x));}
     function bounds(value){
+        let box;
         if(value.points){
             const xs=value.points.filter((_,i)=>!(i%2)),ys=value.points.filter((_,i)=>i%2);
             const left=Math.min(...xs),top=Math.min(...ys);
-            return {x:value.x+left,y:value.y+top,width:Math.max(...xs)-left,height:Math.max(...ys)-top};
+            box={x:value.x+left,y:value.y+top,width:Math.max(...xs)-left,height:Math.max(...ys)-top};
+        }else{
+            const lines=(value.text||'').split('\n');
+            box={x:value.x,y:value.y,width:value.width||Math.max(...lines.map(s=>s.length))*value.fontSize*.65||1,
+                height:value.height||lines.length*(value.fontSize||24)*1.25};
         }
-        const lines=(value.text||'').split('\n');
-        return {x:value.x,y:value.y,width:value.width||Math.max(...lines.map(s=>s.length))*value.fontSize*.65||1,
-            height:value.height||lines.length*(value.fontSize||24)*1.25};
+        if(!value.rotation)return box;
+        const angle=value.rotation*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
+        const corners=[[box.x,box.y],[box.x+box.width,box.y],[box.x,box.y+box.height],[box.x+box.width,box.y+box.height]];
+        const xs=[],ys=[];corners.forEach(([x,y])=>{xs.push(value.x+(x-value.x)*c-(y-value.y)*s);ys.push(value.y+(x-value.x)*s+(y-value.y)*c);});
+        return {x:Math.min(...xs),y:Math.min(...ys),width:Math.max(...xs)-Math.min(...xs),height:Math.max(...ys)-Math.min(...ys)};
+    }
+    const rotation=angle=>Math.round((angle%360+360)%360*100)/100%360;
+    function fitTransform(items){
+        const boxes=items.map(item=>bounds(item.after)),left=Math.min(...boxes.map(b=>b.x)),right=Math.max(...boxes.map(b=>b.x+b.width));
+        if(right-left>boardWidth+.01)throw new Error('Obrócone zaznaczenie nie mieści się na tablicy.');
+        const dx=Math.max(-left,Math.min(0,boardWidth-right)),dy=Math.max(0,...items.map((item,i)=>Math.min(0,bounds(item.before).y)-boxes[i].y));
+        return items.map(item=>({...item,after:{...item.after,x:Math.round((item.after.x+dx)*100)/100,y:Math.round((item.after.y+dy)*100)/100}}));
     }
     function selectionRect(a,b){return {x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),width:Math.abs(a.x-b.x),height:Math.abs(a.y-b.y)};}
     function linkedSelection(records,keys){
@@ -136,6 +165,7 @@
         let top=0;
         for(const value of objects){
             if(!value)continue;
+            if(value.rotation){top=Math.min(top,bounds(value).y);continue;}
             let y=value.y||0;
             if(Array.isArray(value.points)){
                 let offset=0;for(let i=1;i<value.points.length;i+=2)offset=Math.min(offset,value.points[i]);
@@ -182,5 +212,5 @@
         return {x:Math.round(left/display.width*source.width),y:Math.round(top/display.height*source.height),
             width:Math.round((right-left)/display.width*source.width),height:Math.round((bottom-top)/display.height*source.height)};
     }
-    return {applyChange,simplifyPoints,shape,zoomAround,displayPixelRatio,snap,boardWidth,clampX,viewX,bounds,selectionRect,linkedSelection,polynomial,polynomialPreset,bindFunctionRefs,graphDefinitions,topBoundary,graphShape,numberLineShape,pdfPages,cropPixels};
+    return {applyChange,sameDrawing,simplifyPoints,shape,zoomAround,displayPixelRatio,snap,boardWidth,clampX,viewX,bounds,rotation,fitTransform,selectionRect,linkedSelection,polynomial,polynomialPreset,bindFunctionRefs,graphDefinitions,topBoundary,graphShape,numberLineShape,pdfPages,cropPixels};
 });

@@ -25,7 +25,7 @@ test('angle arc is circular and meets both rays even during nonuniform resizing'
 });
 test('figure icons use sharp actual geometry and new square and right trapezoid roundtrip',()=>{
     for(const kind of ['triangle','right-triangle','square','rect','diamond','parallelogram','trapezoid','right-trapezoid','cube','cuboid']){
-        const svg=G.icon(kind);assert.match(svg,/stroke-linejoin="miter"/);assert.doesNotMatch(svg,/rx=|round|NaN|undefined/);
+        const svg=G.icon(kind);assert.match(svg,/stroke-linejoin="miter"/);assert.doesNotMatch(svg,/<rect[^>]+\brx=|stroke-linejoin="round"|stroke-linecap="round"|NaN|undefined/);
         assert.match(svg,/<(?:polygon|polyline)/);
     }
     const square=M.shape('diagram:square',{x:200,y:200},{x:100,y:250},'#202631',2);

@@ -211,6 +211,9 @@ def validate_object(value, board_id):
     if not isinstance(kind, str) or kind not in {"pen", "erase", "line", "arrow", "rect", "ellipse", "text", "image", "formula", "diagram", "calculator", "header"}:
         raise BoardError("Nieobsługiwane narzędzie.")
     result = {"type": kind, "x": number(value.get("x", 0)), "y": number(value.get("y", 0))}
+    rotation = round(number(value.get('rotation', 0), -360000, 360000) % 360, 2) % 360
+    if rotation:
+        result['rotation'] = rotation
     if 'groupId' in value:
         if kind not in {'image','header'}:raise BoardError('Nieprawidłowe grupowanie zadania.')
         result['groupId']=checked_key(value['groupId'])
@@ -481,15 +484,30 @@ def save_object(board_id, data, commit=True):
         raise
 
 
+def object_bounds(value):
+    points=value.get('points',[]);xs=points[::2];ys=points[1::2]
+    left=min(xs,default=0);top=min(ys,default=0)
+    right=max(xs) if xs else value.get('width',max(map(len,value.get('text','').split('\n')),default=1)*value.get('fontSize',24)*.65 or 1)
+    bottom=max(ys) if ys else value.get('height',len(value.get('text','').split('\n'))*value.get('fontSize',24)*1.25)
+    angle=math.radians(value.get('rotation',0));c=math.cos(angle);s=math.sin(angle)
+    corners=[(value['x']+x*c-y*s,value['y']+x*s+y*c) for x,y in [(left,top),(right,top),(left,bottom),(right,bottom)]]
+    return min(x for x,y in corners),min(y for x,y in corners),max(x for x,y in corners),max(y for x,y in corners)
+
+
 def move_objects(board_id,data):
     if not isinstance(data,dict) or not isinstance(data.get('items'),list) or not 1<=len(data['items'])<=MAX_OBJECTS:
         raise BoardError('Nieprawidłowe zaznaczenie.')
-    op_id=checked_key(data.get('op_id'));dx=number(data.get('dx'));dy=number(data.get('dy'))
+    transform=data.get('transform',False)
+    if type(transform) is not bool:raise BoardError('Nieprawidłowe zaznaczenie.')
+    op_id=checked_key(data.get('op_id'));dx=0 if transform else number(data.get('dx'));dy=0 if transform else number(data.get('dy'))
+    poses={}
     items=[];seen=set()
     for item in data['items']:
         if not isinstance(item,dict):raise BoardError('Nieprawidłowe zaznaczenie.')
         key=checked_key(item.get('id'));version=item.get('expected_version')
         if key in seen or type(version) is not int or not 1<=version<=200000:raise BoardError('Nieprawidłowe zaznaczenie.')
+        if transform:
+            poses[key]={'x':number(item.get('x')),'y':number(item.get('y')),'rotation':round(number(item.get('rotation',0),-360000,360000)%360,2)%360}
         seen.add(key);items.append((key,version,hashlib.sha256(f'{op_id}:{key}'.encode()).hexdigest()[:32]))
     db=get_db()
     try:
@@ -510,14 +528,15 @@ def move_objects(board_id,data):
         changes=[]
         for index,(key,version,operation,record) in enumerate(previous,1):
             if record['version']!=version:raise BoardError('Zaznaczenie zmieniła inna osoba. Zaznacz je ponownie.',409)
-            value={**record['object']};points=value.get('points',[])
-            xs=points[::2];ys=points[1::2]
-            left=value['x']+min(xs,default=0)+dx
-            right=value['x']+(max(xs) if xs else value.get('width',max(map(len,value.get('text','').split('\n')),default=1)*value.get('fontSize',24)*.65))+dx
-            top=value['y']+min(ys,default=0)+dy
-            if left<-.01 or right>4200.01 or top<min(0,value['y']+min(ys,default=0))-.01:
+            value={**record['object']}
+            previous_top=object_bounds(value)[1]
+            if transform:
+                value.update(poses[key])
+                if not value['rotation']:value.pop('rotation')
+            else:value.update(x=round(value['x']+dx,2),y=round(value['y']+dy,2))
+            left,top,right,_bottom=object_bounds(value)
+            if left<-.01 or right>4200.01 or top<min(0,previous_top)-.01:
                 raise BoardError('Zaznaczenie wykracza poza granice tablicy.')
-            value.update(x=round(value['x']+dx,2),y=round(value['y']+dy,2))
             updated={**record,'object':value,'version':room['revision']+index,'last_op':operation}
             chunks[object_bucket(key)]['records'][key]=updated
             changes.append(change_from_record(key,updated))

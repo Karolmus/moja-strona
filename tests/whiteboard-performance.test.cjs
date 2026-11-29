@@ -1,0 +1,103 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const M=require('../static/whiteboard-model.js');
+const source=fs.readFileSync('static/whiteboard.js','utf8');
+function code(name){const start=source.indexOf('    function '+name+'('),rest=source.slice(start),end=rest.slice(5).search(/\n    (?:async )?function /);return rest.slice(0,end<0?undefined:end+5);}
+
+test('save acknowledgements reuse geometry regardless of JSON key order or position',()=>{
+    const before={type:'pen',x:20,y:30,color:'#202631',stroke:2,smooth:true,points:[0,0,14,7]};
+    assert.ok(M.sameDrawing(before,{points:[0,0,14,7],smooth:true,stroke:2,color:'#202631',y:80,x:50,type:'pen'}));
+    assert.ok(M.sameDrawing({...before,lineStyle:'solid'},before));
+    assert.equal(M.sameDrawing(before,{...before,points:[0,0,14,8]}),false);
+    assert.equal(M.sameDrawing(before,{...before,stroke:3}),false);
+    assert.equal(M.sameDrawing(before,null),false);
+    const graph={type:'diagram',shape:'axes',functionRefs:{f:'abcdefgh'},expression:'f(x)+2'};
+    assert.equal(M.sameDrawing(graph,{...graph,functionRefs:{f:'ijklmnop'}}),false);
+});
+
+test('stable drawing order never mutates the Konva child list',()=>{
+    let mutations=0;
+    const layer={},nodes=new Map(),records=new Map();
+    for(let i=0;i<1000;i++){nodes.set('n'+i,{getLayer:()=>layer,zIndex(value){if(value===undefined)return i;mutations++;}});records.set('n'+i,{order:i+1});}
+    const context={nodes,records,selectionBox:null,transformer:{getLayer:()=>null,moveToTop(){}}};vm.createContext(context);
+    vm.runInContext(code('sortNodes')+'\nsortNodes(testLayer);',Object.assign(context,{testLayer:layer}));
+    assert.equal(mutations,0);
+});
+
+test('empty and duplicate snapshots do not redraw or reorder the board',()=>{
+    let applied=0,sorted=0,rendered=0;
+    const context={batchRendering:false,imageLayer:{},layer:{},apply(){applied++;return false;},sortNodes(){sorted++;},renderLiveFrames(){rendered++;}};
+    vm.createContext(context);vm.runInContext(code('applyChanges')+'\napplyChanges([]);applyChanges([{}]);',context);
+    assert.equal(applied,1);assert.equal(sorted,0);assert.equal(rendered,0);assert.equal(context.batchRendering,false);
+});
+
+test('an unchanged acknowledgement updates metadata without touching canvas attributes',()=>{
+    const value={type:'pen',x:10,y:20,stroke:2,color:'#202631',points:[0,0,20,4]},renderedValues=new WeakMap();
+    let mutations=0;
+    const node={x:()=>10,y:()=>20,rotation:()=>0,scaleX:()=>1,scaleY:()=>1,getLayer:()=>({}),getAttr:()=>({x:10,y:20,width:20,height:4}),
+        position(){mutations++;},setAttr(){mutations++;},visible(value){if(value!==true)mutations++;}};
+    renderedValues.set(node,value);
+    const acknowledged=structuredClone(value),context={M,gesture:null,nodes:new Map([['stroke',node]]),renderedValues,
+        records:new Map([['stroke',{object:acknowledged}]]),optimistic:new Map(),exporting:false,stage:{scaleX:()=>1,x:()=>0,y:()=>0,width:()=>1000,height:()=>1000},
+        editingSource:()=>false,intersects:()=>true,isMedia:()=>false,batchRendering:false,sortNodes(){},selectionIds:new Set()};
+    vm.createContext(context);vm.runInContext(code('renderObject')+'\nrenderObject("stroke");',context);
+    assert.equal(mutations,0);assert.equal(renderedValues.get(node),acknowledged);
+});
+
+test('pen and remote previews avoid saved-layer hit testing and redraws',()=>{
+    assert.match(source,/const hitTesting=tool==='select'\|\|tool==='eraser'/);
+    assert.match(source,/draft\.object\.type==='erase'\?layer:inkLayer/);
+    assert.match(source,/if\(move\.parents\.size\)inkLayer\.batchDraw\(\)/);
+    assert.match(source,/if\(!eraseObjects\(\)\.length\)/);
+    assert.match(source,/M\.sameDrawing\(previous,value\)/);
+    assert.match(source,/renderObject\(key,true\)/);
+    assert.match(source,/renderedValues=new WeakMap/);
+    assert.match(source,/if\(value!=='pen'\)flushInk\(true\)/);
+    assert.match(source,/inkFlushTimer=setTimeout\(flushInk,300\)/);
+    assert.doesNotMatch(code('beginSelectionMove'),/if\(dirty\(\)\)return/);
+    assert.match(code('beginSelectionMove'),/optimistic\.has\(key\)/);
+});
+
+test('loading many original images coalesces canvas redraws instead of painting synchronously per image',()=>{
+    const media=code('loadPhoto');
+    assert.match(media,/strokeEnabled\(false\);imageLayer\.batchDraw\(\)/);
+    assert.doesNotMatch(media,/imageLayer\.draw\(\)/);
+    assert.match(media,/if\(!intersects\(node\.getAttr\('worldBounds'\)/);
+    assert.match(source,/await restoreChanges\(result\.changes,currentGeneration\)/);
+    assert.match(source,/budget=gesture\?2:5/);
+    assert.match(source,/await new Promise\(resolve=>setTimeout\(resolve,0\)\)/);
+});
+
+function restoreContext(cancel=false){
+    const start=source.indexOf('    async function restoreChanges('),end=source.indexOf('\n    function commit(',start),rendered=[];
+    let time=0,y=0,yields=0;
+    const changes=Array.from({length:20},(_,i)=>({id:'object-'+i,version:i+1,object:{type:'rect',x:0,y:i===19?0:5000,width:20,height:20}}));
+    const context={M,changes,records:new Map(),generation:7,stopped:false,topInitialized:false,boardTop:0,batchRendering:false,restoringGeneration:-1,status(){},gesture:null,imageLayer:{},layer:{},
+        stage:{scaleX:()=>1,scaleY:()=>1,x:()=>0,y(value){if(value!==undefined)y=value;return y;},width:()=>1000,height:()=>1000},
+        workspaceTop:()=>100,updateView(){},intersects:(a,b)=>a.y<=b.y+b.height&&a.y+a.height>=b.y,
+        performance:{now:()=>time},renderObject(key){assert.equal(context.records.size,changes.length);rendered.push(key);time+=3;},sortNodes(){},renderLiveFrames(){},
+        setTimeout(fn){yields++;if(cancel){context.generation++;context.records.clear();}return setTimeout(fn,0);}};
+    vm.createContext(context);
+    return {run:()=>vm.runInContext(source.slice(start,end)+'\nrestoreChanges(changes,7);',context),context,rendered,yields:()=>yields};
+}
+
+test('initial restore yields between short batches and prioritizes the visible viewport',async()=>{
+    const fixture=restoreContext();await fixture.run();
+    assert.equal(fixture.rendered[0],'object-19');assert.equal(fixture.rendered.length,20);assert.ok(fixture.yields()>1);
+    assert.equal(fixture.context.batchRendering,false);assert.equal(fixture.context.restoringGeneration,-1);
+});
+
+test('switching boards cancels pending restore work without modifying the next board',async()=>{
+    const fixture=restoreContext(true);await fixture.run();
+    assert.equal(fixture.rendered.length,2);assert.equal(fixture.context.records.size,0);assert.equal(fixture.context.batchRendering,false);
+});
+
+test('offscreen pictures load only when approached and repeated viewport updates share one request',()=>{
+    let y=0,requests=0;
+    const node={getAttr:()=>({x:0,y:9000,width:840,height:300})};
+    const context={optimistic:new Map(),records:new Map([['picture',{object:{type:'image'}}]]),isMedia:v=>v?.type==='image',requestedMedia:new WeakSet(),
+        stage:{scaleX:()=>1,x:()=>0,y:()=>y,width:()=>1000,height:()=>1000},
+        intersects:(a,b)=>a.y<=b.y+b.height&&a.y+a.height>=b.y,mediaFor(){requests++;return new Promise(()=>{});}};
+    vm.createContext(context);vm.runInContext(code('loadPhoto'),context);context.node=node;
+    vm.runInContext('loadPhoto("picture",node);',context);assert.equal(requests,0);
+    y=-8500;vm.runInContext('loadPhoto("picture",node);loadPhoto("picture",node);',context);assert.equal(requests,1);
+});

@@ -31,7 +31,14 @@
         };
         switch(type){
         case 'triangle': line([.5,.05,.95,.95,.05,.95],false,true); break;
-        case 'right-triangle': line([.06,.06,.06,.94,.94,.94],false,true); line([.06,.82,.18,.82,.18,.94]); break;
+        case 'right-triangle': {
+            line([.06,.06,.06,.94,.94,.94],false,true);
+            const sx=options.scaleX||1,sy=options.scaleY||1,r=.14*Math.min(w*sx,h*sy),points=[];
+            for(let i=0;i<=20;i++){const a=-Math.PI/2+i*Math.PI/40;points.push(.06*w+r*Math.cos(a)/sx,.94*h+r*Math.sin(a)/sy);}
+            items.push({kind:'line',points,arc:true});
+            const dot=Math.max(.6,Math.min(2,r*.06));
+            items.push({kind:'ellipse',x:.06*w+r*.43/sx,y:.94*h-r*.43/sy,rx:dot/sx,ry:dot/sy,filled:true});break;
+        }
         case 'square': line([.08,.08,.92,.08,.92,.92,.08,.92],false,true); break;
         case 'diamond': line([.5,.04,.96,.5,.5,.96,.04,.5],false,true); break;
         case 'parallelogram': line([.25,.08,.96,.08,.75,.92,.04,.92],false,true); break;
@@ -134,7 +141,7 @@
             :type==='arrow'?[{kind:'arrow',points:[3,21,21,3]}]
             :type==='cuboid'?primitives(type,24,15).map(item=>item.points?{...item,points:item.points.map((n,i)=>n+(i%2?4:0))}:item):primitives(type,24,24);
         const markup=items.filter(item=>item.kind!=='text').map(item=>{
-            if(item.kind==='ellipse')return `<ellipse cx="${item.x}" cy="${item.y}" rx="${item.rx}" ry="${item.ry}"/>`;
+            if(item.kind==='ellipse')return `<ellipse cx="${item.x}" cy="${item.y}" rx="${item.rx}" ry="${item.ry}"${item.filled?' fill="currentColor" stroke="none"':''}/>`;
             const points=item.points.map((n,i)=>`${n}${i%2?' ':','}`).join('').trim();
             let output=`<${item.closed?'polygon':'polyline'} points="${points}"${item.dash?' stroke-dasharray="2 2"':''}/>`;
             if(item.kind==='arrow'){
@@ -149,5 +156,18 @@
         }).join('');
         return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="miter" stroke-linecap="butt" aria-hidden="true">${markup}</svg>`;
     }
-    return {types,primitives,piLabel,icon};
+    function graphPreview(kind){
+        const functions={linear:x=>.5*x,quadratic:x=>.45*x*x-1,sin:Math.sin,cos:Math.cos,tan:Math.tan};
+        const f=functions[kind];if(!f)return '';
+        const paths=[];let path='';
+        for(let i=0;i<=160;i++){
+            const x=-Math.PI+i*Math.PI/80,y=f(x),px=80+x*22,py=36-y*15;
+            if(Math.abs(y)>1.95){if(path)paths.push(path);path='';continue;}
+            path+=(path?' L':'M')+px.toFixed(2)+' '+py.toFixed(2);
+        }
+        if(path)paths.push(path);
+        const asymptotes=kind==='tan'?[-Math.PI/2,Math.PI/2].map(x=>`<path d="M${80+x*22} 5V66" stroke="#8b96a7" stroke-dasharray="3 3"/>`).join(''):'';
+        return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 72" aria-hidden="true"><path d="M8 36H152M80 68V4" fill="none" stroke="#96a3b3" stroke-width="1"/>${asymptotes}${paths.map(d=>`<path d="${d}" fill="none" stroke="#245e99" stroke-width="2.5"/>`).join('')}</svg>`;
+    }
+    return {types,primitives,piLabel,icon,graphPreview};
 });

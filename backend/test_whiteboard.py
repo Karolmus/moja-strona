@@ -110,6 +110,33 @@ class WhiteboardTests(TestCase):
         self.assertEqual(self.client.post(own+'/lessons',json={**args,'from_file':data[3]['file'],'to_file':data[0]['file']},headers=self.admin).status_code,400)
         self.assertEqual(self.client.post(own+'/lessons',json={**args,'at':{'x':4000,'y':0}},headers=self.admin).status_code,400)
 
+    def test_rotation_roundtrips_normalizes_and_rejects_invalid_angles(self):
+        value={**self.value(),'x':200,'y':200,'rotation':-270}
+        row=self.post(self.change(value)).get_json()['change']
+        self.assertEqual(row['object']['rotation'],90)
+        current=self.client.get(self.path,headers=self.admin).get_json()['changes'][0]
+        self.assertEqual(current['object'],row['object'])
+        for angle in [True,'90',float('inf'),float('nan'),360001]:
+            with self.subTest(angle=angle):self.assertEqual(self.post(self.change({**value,'rotation':angle})).status_code,400)
+        zero=self.post(self.change({**value,'rotation':720})).get_json()['change']
+        self.assertNotIn('rotation',zero['object'])
+
+    def test_group_rotation_is_atomic_retry_safe_and_checks_rotated_boundaries(self):
+        value={'type':'rect','x':100,'y':100,'width':120,'height':80,'color':'#202631','stroke':2}
+        rows=[self.post(self.change(value)).get_json()['change'] for _ in range(2)]
+        data={'op_id':secrets.token_hex(16),'transform':True,'items':[{'id':r['id'],'expected_version':r['version'],'x':400,'y':200+i*200,'rotation':450} for i,r in enumerate(rows)]}
+        response=self.client.post(self.path+'/move',json=data,headers=self.admin)
+        self.assertEqual(response.status_code,200,response.get_json());rotated=response.get_json()['changes']
+        self.assertTrue(all(c['object']['rotation']==90 for c in rotated))
+        self.assertEqual(self.client.post(self.path+'/move',json=data,headers=self.admin).get_json()['changes'],rotated)
+        stale={**data,'op_id':secrets.token_hex(16)}
+        self.assertEqual(self.client.post(self.path+'/move',json=stale,headers=self.admin).status_code,409)
+        invalid={**data,'op_id':secrets.token_hex(16),'items':[{**item,'x':40,'expected_version':row['version']} for item,row in zip(data['items'],rotated)]}
+        self.assertEqual(self.client.post(self.path+'/move',json=invalid,headers=self.admin).status_code,400)
+        self.assertEqual(self.client.get(self.path,headers=self.admin).get_json()['changes'],rotated)
+        move={'op_id':secrets.token_hex(16),'dx':-350,'dy':0,'items':[{'id':r['id'],'expected_version':r['version']} for r in rotated]}
+        self.assertEqual(self.client.post(self.path+'/move',json=move,headers=self.admin).status_code,400)
+
     def test_large_selection_exceeds_default_form_limit_but_moves_as_one_request(self):
         from whiteboard_storage import save_object
         from auth_storage import get_db

@@ -7,7 +7,10 @@
     let Ink;
     const inkReady = import('./whiteboard-ink.mjs?v=20261128-math').then(module=>{Ink=module;});
     const records = new Map(), nodes = new Map(), optimistic = new Map(), images = new Map();
+    const renderedValues=new WeakMap(),deferredInk=new Set();
+    let inkFlushTimer;
     const photos = new Map();
+    const requestedMedia=new WeakSet();
     const formulas = new Map();
     const headers = new Map();
     const graphRenders = new Set();
@@ -32,6 +35,8 @@
     let graphEditing=null;
     let fitReturn=null,libraryTimer,libraryPolling=false,libraryEpoch=0,librarySignature='';
     let boardTop=0,topInitialized=false;
+    let restoringGeneration=-1;
+    let studentLogoShown=false;
     let inlineDraft=false;
     let inlineSaving=false,inlineSession=0;
     let functionRefresh=false;
@@ -62,8 +67,9 @@
         disable('deleteObject',!selected||optimistic.has(selected));
         disable('newBoard',needsStudent);disable('shareBoard',!isTeacher||!ownerId);
         for(const key of ['insertFormula','insertCalculator','showSheets','showLessons'])disable(key,!boardId||stopped);
-        disable('exportPdf',!boardId||exporting);
-        $("boardApp").dataset.pending=String(dirty()||gesture?.type==='draw'||gesture?.type==='edit');
+        disable('exportPdf',!boardId||exporting||restoringGeneration===generation);
+        disable('fitBoard',!boardId||restoringGeneration===generation);
+        $("boardApp").dataset.pending=String(dirty()||['draw','edit','rotate'].includes(gesture?.type));
     }
 
     async function request(path, options = {}){
@@ -109,7 +115,7 @@
         photos.forEach((_photo,key)=>updatePhoto(key));
         calculators.forEach((_widget,key)=>positionCalculator(key));
         const viewport={x:-stage.x()/scale,y:-stage.y()/scale,width:stage.width()/scale,height:stage.height()/scale};
-        nodes.forEach((node,key)=>node.visible(!editingSource(key)&&intersects(node.getAttr('worldBounds'),viewport)));
+        nodes.forEach((node,key)=>{node.visible(!editingSource(key)&&intersects(node.getAttr('worldBounds'),viewport));loadPhoto(key,node);});
         layer.batchDraw();
         imageLayer.batchDraw();
         renderPeerCursors();
@@ -162,21 +168,21 @@
     function renderLiveFrames(frames=peerFrames){
         peerFrames=frames;
         if(exporting)return;
-        const now=Date.now();let maskDirty=false,drawDirty=false;
+        const now=Date.now();let maskDirty=false;const changedLayers=new Set();
         for(const frame of frames){
             const draft=frame.draft;
-            if(frame.cancelled&&peerDrafts.has(frame.cancelled)){maskDirty||=peerDrafts.get(frame.cancelled).object.type==='erase';peerDrafts.get(frame.cancelled).node.destroy();peerDrafts.delete(frame.cancelled);drawDirty=true;}
+            if(frame.cancelled&&peerDrafts.has(frame.cancelled)){const old=peerDrafts.get(frame.cancelled);maskDirty||=old.object.type==='erase';changedLayers.add(old.node.getLayer());old.node.destroy();peerDrafts.delete(frame.cancelled);}
             if(!draft||records.has(draft.id)||optimistic.has(draft.id))continue;
             const signature=JSON.stringify(draft.object),previous=peerDrafts.get(draft.id);
             if(previous?.signature===signature){previous.expires=now+4000;continue;}
-            previous?.node.destroy();
-            drawDirty=true;
+            if(previous){changedLayers.add(previous.node.getLayer());previous.node.destroy();}
             maskDirty||=draft.object.type==='erase';
             const node=new Konva.Group({x:draft.object.x,y:draft.object.y,listening:false,name:'peer-draft',draftId:draft.id});node.add(shapeNode(draft.object));
-            layer.add(node);peerDrafts.set(draft.id,{node,object:draft.object,signature,expires:now+4000});
+            const parent=draft.object.type==='erase'?layer:inkLayer;
+            parent.add(node);changedLayers.add(parent);peerDrafts.set(draft.id,{node,object:draft.object,signature,expires:now+4000});
         }
         for(const [key,draft] of peerDrafts){
-            if(records.has(key)||optimistic.has(key)||draft.expires<now){maskDirty||=draft.object.type==='erase';draft.node.destroy();peerDrafts.delete(key);drawDirty=true;}
+            if(records.has(key)||optimistic.has(key)||draft.expires<now){maskDirty||=draft.object.type==='erase';changedLayers.add(draft.node.getLayer());draft.node.destroy();peerDrafts.delete(key);}
         }
         const presenter=frames.filter(frame=>['admin','teacher'].includes(frame.role)&&frame.view).sort((a,b)=>b.updated-a.updated)[0];
         if(presenter){
@@ -184,7 +190,8 @@
             const key=JSON.stringify(teacherView);
             if(key!==teacherViewKey){teacherViewKey=key;followView();}
         }
-        renderPeerCursors();if(maskDirty)refreshMasks();if(drawDirty){transformer.moveToTop();layer.batchDraw();}
+        renderPeerCursors();if(maskDirty)refreshMasks();
+        changedLayers.forEach(parent=>parent?.batchDraw());
     }
 
     function trackPointer(event){
@@ -235,6 +242,9 @@
     }
 
     function publishDraft(drawing,value,complete=false){
+        const now=performance.now();
+        if(!complete&&drawing.lastPublished!==undefined&&now-drawing.lastPublished<90)return;
+        drawing.lastPublished=now;
         live?.update({draft:{id:drawing.draftId,object:window.DSWhiteboardLive.preview(value),complete},cancelled:null});
     }
 
@@ -246,10 +256,11 @@
         if(!photo || !node || !value) return;
         const scale = stage.scaleX();
         const vector=value.type==='header';
+        const angle=node.rotation()*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle),sx=vector?1:scale*node.scaleX(),sy=vector?1:scale*node.scaleY();
         photo.style.width = `${value.width*(vector?scale*node.scaleX():1)}px`;
         photo.style.height = `${value.height*(vector?scale*node.scaleY():1)}px`;
         photo.style.zIndex = String(records.get(key)?.order || 0);
-        photo.style.transform = `matrix(${vector?1:scale*node.scaleX()},0,0,${vector?1:scale*node.scaleY()},${stage.x()+node.x()*scale},${stage.y()+node.y()*scale})`;
+        photo.style.transform = `matrix(${c*sx},${s*sx},${-s*sy},${c*sy},${stage.x()+node.x()*scale},${stage.y()+node.y()*scale})`;
         photoMask(key);
     }
 
@@ -268,7 +279,7 @@
     function photoMask(key){
         const photo=photos.get(key),value=optimistic.has(key)?optimistic.get(key):records.get(key)?.object;
         if(!photo||!value)return;
-        const signature=[eraseRevision,value.x,value.y,value.width,value.height].join(':');
+        const signature=[eraseRevision,value.x,value.y,value.width,value.height,value.rotation||0].join(':');
         if(photo.dataset.maskSignature===signature)return;
         photo.dataset.maskSignature=signature;
         const svg=window.DSWhiteboardEraser.svg(value,eraseObjects(),records.get(key)?.order||Infinity);
@@ -329,13 +340,15 @@
         const objectId=selected;
         const node = nodes.get(objectId), value = optimistic.has(objectId)?optimistic.get(objectId):records.get(objectId)?.object;
         updateGraphScale();
-        transformer.enabledAnchors(value?.type==='formula'
+        transformer.enabledAnchors(selectionIds.size>1||!sizedTypes.has(value?.type)?[]:value?.type==='formula'
             ||value?.type==='diagram'&&['square','cube','sphere'].includes(value.shape)
             ? ['top-left','top-right','bottom-left','bottom-right']
             : ['top-left','top-center','top-right','middle-left','middle-right','bottom-left','bottom-center','bottom-right']);
-        transformer.nodes(selectionIds.size===1&&node && value && !optimistic.has(objectId) && sizedTypes.has(value.type) ? [node] : []);
+        const ready=[...selectionIds].every(key=>!optimistic.has(key)&&records.get(key)?.object);
+        transformer.nodes(ready?[...selectionIds].map(key=>nodes.get(key)):[]);
         const rect=selectionBounds();
-        selectionBox.setAttrs({...rect,visible:selectionIds.size>1});selectionBox.moveToTop();
+        transformer.rotateAnchorOffset(stage.y()+rect.y*stage.scaleY()-workspaceTop()<40?-30:30);
+        selectionBox.setAttrs({...rect,visible:selectionIds.size>1});selectionBox.moveToTop();transformer.moveToTop();
         status();
     }
 
@@ -346,12 +359,18 @@
     }
 
     function beginSelectionMove(point){
-        if(dirty())return;
+        if(stopped||exporting||uploads||inlineDraft||[...selectionIds].some(key=>optimistic.has(key)||!records.get(key)?.object))return;
         const items=[...selectionIds].map(key=>({id:key,before:clone(records.get(key).object),version:records.get(key).version}));
         let left=Infinity,right=-Infinity,top=Infinity;
         items.forEach(item=>{const r=M.bounds(item.before);left=Math.min(left,r.x);right=Math.max(right,r.x+r.width);top=Math.min(top,r.y);});
-        gesture={type:'selection-move',start:point,last:point,items,left,right,top,box:selectionBounds(),dx:0,dy:0};
+        gesture={type:'selection-move',start:point,last:point,items,left,right,top,box:selectionBounds(),dx:0,dy:0,parents:new Map()};
         transformer.nodes([]);status();
+        // Keep the stationary board untouched while moving the selected objects.
+        if(!eraseObjects().length){
+            items.forEach(item=>{const node=nodes.get(item.id);gesture.parents.set(item.id,node.getLayer());node.moveTo(inkLayer);});
+            selectionBox.moveTo(inkLayer);selectionBox.moveToTop();
+            imageLayer.batchDraw();layer.batchDraw();
+        }
     }
 
     function moveSelection(point){
@@ -367,7 +386,8 @@
         move.dy=round(Math.max(boardTop-move.top,point.y-move.start.y));
         move.items.forEach(({id,before})=>{const node=nodes.get(id);if(node)node.position({x:before.x+move.dx,y:before.y+move.dy});updatePhoto(id);positionCalculator(id);});
         selectionBox.setAttrs({...move.box,x:move.box.x+move.dx,y:move.box.y+move.dy,visible:true});selectionBox.moveToTop();
-        imageLayer.batchDraw();layer.batchDraw();
+        if(move.parents.size)inkLayer.batchDraw();
+        else {imageLayer.batchDraw();layer.batchDraw();}
     }
 
     function commitMove(items,dx,dy,mode='normal',history=null){
@@ -380,8 +400,45 @@
         queue.push(action);updateSelection();status();drain();
     }
 
+    function commitTransform(items,mode='normal',history=null){
+        const fitted=M.fitTransform(items);
+        if(fitted.every(item=>JSON.stringify(item.before)===JSON.stringify(item.after))){fitted.forEach(item=>renderObject(item.id));updateSelection();return;}
+        const action={batch:true,transform:true,op_id:id(),mode,history,items:fitted};
+        fitted.forEach(item=>optimistic.set(item.id,clone(item.after)));
+        batchRendering=true;
+        try{fitted.forEach(item=>renderObject(item.id));}
+        finally{batchRendering=false;sortNodes(imageLayer);sortNodes(layer);}
+        queue.push(action);updateSelection();status();drain();
+    }
+
+    function beginRotation(){
+        if(transformer.getActiveAnchor()!=='rotater')return;
+        gesture={type:'rotate',items:[...selectionIds].map(key=>({id:key,before:clone(records.get(key).object),version:records.get(key).version})),parents:new Map()};
+        selectionBox.hide();status();
+        if(!eraseObjects().length){
+            gesture.items.forEach(item=>{const node=nodes.get(item.id);gesture.parents.set(item.id,node.getLayer());node.moveTo(inkLayer);});
+            gesture.transformerLayer=transformer.getLayer();transformer.moveTo(inkLayer);
+            imageLayer.batchDraw();layer.batchDraw();
+        }
+    }
+
+    function finishRotation(event){
+        if(gesture?.type!=='rotate')return;
+        const edit=gesture;gesture=null;
+        if(edit.transformerLayer){
+            edit.parents.forEach((parent,key)=>nodes.get(key)?.moveTo(parent));transformer.moveTo(edit.transformerLayer);
+            sortNodes(imageLayer);sortNodes(layer);inkLayer.batchDraw();
+        }
+        try{
+            if(edit.cancelled||event?.evt?.type==='touchcancel'){edit.items.forEach(item=>renderObject(item.id));updateSelection();return;}
+            commitTransform(edit.items.map(item=>{const node=nodes.get(item.id),after={...item.before,x:round(node.x()),y:round(node.y())},angle=M.rotation(node.rotation());if(angle)after.rotation=angle;else delete after.rotation;return {...item,after};}));
+        }catch(error){edit.items.forEach(item=>renderObject(item.id));updateSelection();toast(error.message);}
+        finally{status();}
+    }
+
     function setTool(value){
         if(!isTeacher&&value==='text')return;
+        if(value!=='pen')flushInk(true);
         tool = value;
         deselect();
         document.querySelectorAll("[data-tool]").forEach(b => b.setAttribute("aria-pressed",String(b.dataset.tool===tool)));
@@ -389,6 +446,8 @@
         stage.container().style.cursor = ['pen','erase'].includes(tool) ? 'none'
             : tool === "hand" ? "grab" : tool === "select" ? "default" : "crosshair";
         nodes.forEach(node => node.draggable(false));
+        const hitTesting=tool==='select'||tool==='eraser';
+        layer.listening(hitTesting);imageLayer.listening(hitTesting);
         if(!['pen','erase'].includes(tool))$("localBoardCursor").hidden=true;
         positionLocalPointer();
         layer.draw();
@@ -446,7 +505,7 @@
         if(functionRefresh)return;
         functionRefresh=true;queueMicrotask(()=>{
             functionRefresh=false;
-            records.forEach((record,key)=>{if(record.object?.shape==='axes'&&record.object.expression)renderObject(key);});
+            records.forEach((record,key)=>{if(record.object?.shape==='axes'&&record.object.expression)renderObject(key,true);});
         });
     }
 
@@ -585,6 +644,23 @@
         return entry.promise;
     }
 
+    function loadPhoto(key,node){
+        const value=optimistic.has(key)?optimistic.get(key):records.get(key)?.object;
+        if(!isMedia(value)||requestedMedia.has(node))return;
+        const scale=stage.scaleX(),margin=280/scale;
+        if(!intersects(node.getAttr('worldBounds'),{x:-stage.x()/scale-margin,y:-stage.y()/scale-margin,width:stage.width()/scale+2*margin,height:stage.height()/scale+2*margin}))return;
+        requestedMedia.add(node);
+        mediaFor(value).then(image=>{
+            if(nodes.get(key)!==node)return;
+            const photo=photos.get(key)||document.createElement("img");
+            photo.alt=value.type==='formula'?'Wzór matematyczny':value.type==='header'?value.title:'Zdjęcie zadania';
+            if(photo.src!==image.src)photo.src=image.src;
+            if(!photos.has(key))$("boardImages").appendChild(photo);
+            photos.set(key,photo);photo.hidden=editingSource(key);updatePhoto(key);
+            node.getChildren()[0].strokeEnabled(false);imageLayer.batchDraw();
+        }).catch(()=>{if(nodes.get(key)===node)toast(value.type==='formula'?'Nie udało się wyświetlić wzoru.':'Nie udało się wczytać zdjęcia.');});
+    }
+
     async function headerFor(value){
         const key=JSON.stringify([value.width,value.height,value.title,value.topic,value.maxPoints,value.section,value.course]);
         if(headers.has(key))return headers.get(key).promise;
@@ -693,7 +769,8 @@
         if(!widget||!value)return;
         const scale=stage.scaleX();
         const node=nodes.get(key),x=node?.x()??value.x,y=node?.y()??value.y;
-        widget.style.transform=`matrix(${scale},0,0,${scale},${stage.x()+x*scale},${stage.y()+y*scale})`;
+        const angle=(node?.rotation()??value.rotation??0)*Math.PI/180,c=Math.cos(angle)*scale,s=Math.sin(angle)*scale;
+        widget.style.transform=`matrix(${c},${s},${-s},${c},${stage.x()+x*scale},${stage.y()+y*scale})`;
     }
 
     function queueCalculator(key,value,fields=['expression','result']){
@@ -779,7 +856,8 @@
             header.addEventListener('pointermove',event=>{
                 if(!drag)return;const scale=stage.scaleX();
                 const moved={...drag.before,x:round(drag.before.x+(event.clientX-drag.x)/scale),y:round(drag.before.y+(event.clientY-drag.y)/scale)};
-                widget.style.transform=`matrix(${scale},0,0,${scale},${stage.x()+moved.x*scale},${stage.y()+moved.y*scale})`;
+                const angle=(moved.rotation||0)*Math.PI/180,c=Math.cos(angle)*scale,s=Math.sin(angle)*scale;
+                widget.style.transform=`matrix(${c},${s},${-s},${c},${stage.x()+moved.x*scale},${stage.y()+moved.y*scale})`;
             });
             const endDrag=event=>{
                 if(!drag)return;const value={...calculatorValue(key),x:round(drag.before.x+(event.clientX-drag.x)/stage.scaleX()),y:round(drag.before.y+(event.clientY-drag.y)/stage.scaleY())};
@@ -807,7 +885,7 @@
                 ...(item.arc?{name:'angle-arc',strokeScaleEnabled:false}:{})}));
             if(item.kind==='arrow') group.add(new Konva.Arrow({...attrs,points:item.points,fill:value.color,
                 pointerAtBeginning:!!item.both,pointerWidth:8,pointerLength:9}));
-            if(item.kind==='ellipse') group.add(new Konva.Ellipse({...attrs,x:item.x,y:item.y,radiusX:item.rx,radiusY:item.ry}));
+            if(item.kind==='ellipse') group.add(new Konva.Ellipse({...attrs,x:item.x,y:item.y,radiusX:item.rx,radiusY:item.ry,...(item.filled?{fill:value.color,strokeEnabled:false,name:'right-angle-dot'}:{})}));
             if(item.kind==='text') group.add(new Konva.Text({x:item.x,y:item.y,text:item.text,fontSize:item.fontSize,
                 ...(item.width?{width:item.width,align:item.align}:{}),
                 fontFamily:/^[xyrhα]|π|2r/.test(item.text)?'Georgia':'Arial',fontStyle:/^[xyrhα]/.test(item.text)?'italic':'normal',fill:value.color}));
@@ -848,13 +926,45 @@
         return new Konva.Rect({width:value.width,height:value.height,fill:'transparent',stroke:"#c5cfdb",dash:[5,5]});
     }
 
-    function renderObject(objectId){
+    function scheduleInkFlush(){
+        clearTimeout(inkFlushTimer);
+        inkFlushTimer=setTimeout(flushInk,300);
+    }
+
+    function flushInk(force=false){
+        clearTimeout(inkFlushTimer);
+        if(!deferredInk.size)return;
+        if(!force&&(gesture||exporting)){scheduleInkFlush();return;}
+        for(const key of deferredInk){const node=nodes.get(key);if(node?.getLayer()===inkLayer)node.moveTo(layer);}
+        deferredInk.clear();sortNodes(layer);inkLayer.batchDraw();layer.batchDraw();
+    }
+
+    function renderObject(objectId,force=false){
         if(gesture?.id === objectId||gesture?.items?.some(item=>item.id===objectId)) return;
-        const previousKind=nodes.get(objectId)?.getAttr('boardType');
+        const existing=nodes.get(objectId),previous=existing&&renderedValues.get(existing);
+        const value = optimistic.has(objectId) ? optimistic.get(objectId) : records.get(objectId)?.object;
+        if(!force&&existing&&existing.scaleX()===1&&existing.scaleY()===1&&M.sameDrawing(previous,value)){
+            if(existing.x()!==value.x||existing.y()!==value.y)existing.position({x:value.x,y:value.y});
+            if(existing.rotation()!==(value.rotation||0))existing.rotation(value.rotation||0);
+            if(value.x!==previous.x||value.y!==previous.y){
+                const bounds=existing.getAttr('worldBounds');
+                existing.setAttr('worldBounds',{...bounds,x:bounds.x+value.x-previous.x,y:bounds.y+value.y-previous.y});
+            }
+            renderedValues.set(existing,value);
+            if(!exporting){const scale=stage.scaleX();existing.visible(!editingSource(objectId)&&intersects(existing.getAttr('worldBounds'),{x:-stage.x()/scale,y:-stage.y()/scale,width:stage.width()/scale,height:stage.height()/scale}));}
+            if(isMedia(value)){updatePhoto(objectId);loadPhoto(objectId,existing);}
+            if(value.type==='calculator')positionCalculator(objectId);
+            if(value.type==='erase'&&(value.x!==previous.x||value.y!==previous.y))refreshMasks();
+            if(!batchRendering)sortNodes(existing.getLayer());
+            if(!batchRendering&&selectionIds.has(objectId))updateSelection();
+            return;
+        }
+        const previousKind=existing?.getAttr('boardType');
         if(selected === objectId) transformer.nodes([]);
         nodes.get(objectId)?.destroy();
         nodes.delete(objectId);
-        const value = optimistic.has(objectId) ? optimistic.get(objectId) : records.get(objectId)?.object;
+        deferredInk.delete(objectId);
+        if(value?.type==='erase')flushInk(true);
         if(value?.type==='erase'||previousKind==='erase')refreshMasks();
         if(!isMedia(value)){
             photos.get(objectId)?.remove();
@@ -869,10 +979,13 @@
             return;
         }
         const group = new Konva.Group({id:objectId,x:value.x,y:value.y,
-            boardType:value.type,draggable:false});
+            rotation:value.rotation||0,boardType:value.type,draggable:false});
+        renderedValues.set(group,value);
         const content = shapeNode(value);
         group.add(content);
-        const parentLayer = isMedia(value) ? imageLayer : layer;
+        const deferred=value.type==='pen'&&!exporting&&(!batchRendering||gesture?.type==='draw')&&tool==='pen';
+        const parentLayer = deferred?inkLayer:isMedia(value) ? imageLayer : layer;
+        if(deferred){deferredInk.add(objectId);scheduleInkFlush();}
         parentLayer.add(group);
         group.setAttr('worldBounds',group.getClientRect({relativeTo:stage}));
         if(!exporting){
@@ -885,37 +998,29 @@
         if(!batchRendering)sortNodes(parentLayer);
         transformer.moveToTop();
         if(!batchRendering&&selectionIds.has(objectId))updateSelection();
-        if(isMedia(value)) mediaFor(value).then(image => {
-            if(nodes.get(objectId) !== group) return;
-            // Native image composition preserves original pixels independently of pen redraws.
-            const photo = photos.get(objectId) || document.createElement("img");
-            photo.alt = value.type==='formula'?'Wzór matematyczny':value.type==='header'?value.title:"Zdjęcie zadania";
-            if(photo.src !== image.src) photo.src = image.src;
-            if(!photos.has(objectId)) $("boardImages").appendChild(photo);
-            photos.set(objectId,photo);
-            photo.hidden=editingSource(objectId);
-            updatePhoto(objectId);
-            content.strokeEnabled(false);
-            imageLayer.draw();
-        }).catch(() => { if(nodes.get(objectId)===group) toast(value.type==='formula'?'Nie udało się wyświetlić wzoru.':"Nie udało się wczytać zdjęcia."); });
+        if(isMedia(value)){updatePhoto(objectId);loadPhoto(objectId,group);}
         group.on("dragstart transformstart", () => {
+            if(gesture?.type==='rotate')return;
             const record = records.get(objectId);
             gesture = {type:"edit",id:objectId,before:clone(record.object),version:record.version};
             select(objectId);
         });
         group.on("dragmove transform",()=>{
+            if(gesture?.type==='rotate')return;
             group.y(Math.max(boardTop,group.y()));updatePhoto(objectId);
             if(value.width){
                 if(value.width*group.scaleX()>M.boardWidth)group.scaleX(M.boardWidth/value.width);
                 const bounds=M.bounds({...value,x:0,y:0,width:value.width*group.scaleX(),height:value.height*group.scaleY()});
                 group.x(Math.max(-bounds.x,Math.min(M.boardWidth-bounds.x-bounds.width,group.x())));updatePhoto(objectId);
             }
-            if(value.type==='diagram'&&value.shape==='angle'){
-                const arc=Geometry.primitives('angle',value.width,value.height,{scaleX:group.scaleX(),scaleY:group.scaleY()}).find(item=>item.arc);
+            if(value.type==='diagram'&&['angle','right-triangle'].includes(value.shape)){
+                const markers=Geometry.primitives(value.shape,value.width,value.height,{scaleX:group.scaleX(),scaleY:group.scaleY()}),arc=markers.find(item=>item.arc);
                 group.findOne('.angle-arc').points(arc.points);
+                const dot=markers.find(item=>item.filled);if(dot)group.findOne('.right-angle-dot').setAttrs({x:dot.x,y:dot.y,radiusX:dot.rx,radiusY:dot.ry});
             }
         });
         group.on("dragend transformend", () => {
+            if(gesture?.type==='rotate')return;
             if(gesture?.id !== objectId) return;
             const edit = gesture;
             gesture = null;
@@ -955,17 +1060,44 @@
     }
 
     function sortNodes(parentLayer){
+        const overlays=[selectionBox,transformer].filter(node=>node?.getLayer()===parentLayer);
+        overlays.forEach((node,index)=>{if(node.zIndex()!==parentLayer.getChildren().length-overlays.length+index)node.moveToTop();});
         [...nodes.entries()].filter(([,node])=>node.getLayer()===parentLayer)
             .sort((a,b)=>(records.get(a[0])?.order??Infinity)-(records.get(b[0])?.order??Infinity))
-            .forEach(([,node],index)=>node.zIndex(index));
-        transformer.moveToTop();
+            .forEach(([,node],index)=>{if(node.zIndex()!==index)node.zIndex(index);});
     }
 
     function applyChanges(changes){
+        if(!changes.length)return;
+        let changed=false;
         batchRendering=true;
-        try {changes.forEach(apply);}
-        finally {batchRendering=false;sortNodes(imageLayer);sortNodes(layer);}
-        renderLiveFrames();
+        try {changes.forEach(change=>{changed=apply(change)||changed;});}
+        finally {batchRendering=false;if(changed){sortNodes(imageLayer);sortNodes(layer);}}
+        if(changed)renderLiveFrames();
+    }
+
+    async function restoreChanges(changes,roomGeneration){
+        restoringGeneration=roomGeneration;status();
+        try{
+            const keys=[];
+            changes.forEach(change=>{if(M.applyChange(records,change))keys.push(change.id);});
+            boardTop=M.topBoundary([...records.values()].map(record=>record.object));topInitialized=true;
+            if(!gesture)stage.y(workspaceTop()-boardTop*stage.scaleY());
+            updateView();
+            const scale=stage.scaleX(),viewport={x:-stage.x()/scale,y:-stage.y()/scale,width:stage.width()/scale,height:stage.height()/scale};
+            const pending=keys.map(key=>({key,priority:records.get(key).object&&intersects(M.bounds(records.get(key).object),viewport)?0:1})).sort((a,b)=>a.priority-b.priority);
+            let index=0;
+            while(index<pending.length){
+                if(roomGeneration!==generation||stopped)return;
+                const start=performance.now(),budget=gesture?2:5;
+                batchRendering=true;
+                try{
+                    do{renderObject(pending[index++].key);}while(index<pending.length&&performance.now()-start<budget);
+                }finally{batchRendering=false;sortNodes(imageLayer);sortNodes(layer);}
+                if(index<pending.length)await new Promise(resolve=>setTimeout(resolve,0));
+            }
+            renderLiveFrames();
+        }finally{if(restoringGeneration===roomGeneration)restoringGeneration=-1;}
     }
 
     function commit(objectId, after, before = null, expected = 0, mode = "normal", history = null){
@@ -988,11 +1120,11 @@
         let retry = false;
         try {
             if(action.batch){
-                const result=await request(`${endpoint()}/move`,{method:'POST',body:JSON.stringify({op_id:action.op_id,dx:action.dx,dy:action.dy,
-                    items:action.items.map(item=>({id:item.id,expected_version:item.version}))})});
+                const result=await request(`${endpoint()}/move`,{method:'POST',body:JSON.stringify({op_id:action.op_id,dx:action.dx,dy:action.dy,...(action.transform?{transform:true}:{}),
+                    items:action.items.map(item=>({id:item.id,expected_version:item.version,...(action.transform?{x:item.after.x,y:item.after.y,rotation:item.after.rotation||0}:{})}))})});
                 queue.shift();action.items.forEach(item=>optimistic.delete(item.id));applyChanges(result.changes);
                 const versions=new Map(result.changes.map(change=>[change.id,change.version]));
-                const entry={batch:true,dx:action.dx,dy:action.dy,items:action.items.map(item=>({...item,version:versions.get(item.id)}))};
+                const entry={batch:true,transform:!!action.transform,dx:action.dx,dy:action.dy,items:action.items.map(item=>({...item,version:versions.get(item.id)}))};
                 if(action.mode==='normal'){undo.push(entry);if(undo.length>150)undo.shift();redo.length=0;}
                 else if(action.mode==='undo')redo.push({...action.history,items:action.history.items.map(item=>({...item,version:versions.get(item.id)}))});
                 else undo.push({...action.history,items:action.history.items.map(item=>({...item,version:versions.get(item.id)}))});
@@ -1049,6 +1181,7 @@
             if(entry.items.some(item=>records.get(item.id)?.version!==item.version)){
                 toast('Obiekty zmieniła inna osoba. Zaznacz je ponownie.');status();return;
             }
+            if(entry.transform){commitTransform(entry.items.map(item=>({id:item.id,before:clone(records.get(item.id).object),after:clone(isRedo?item.after:item.before),version:item.version})),isRedo?'redo':'undo',entry);return;}
             commitMove(entry.items.map(item=>({id:item.id,before:clone(records.get(item.id).object),version:item.version})),
                 entry.dx*(isRedo?1:-1),entry.dy*(isRedo?1:-1),isRedo?'redo':'undo',entry);return;
         }
@@ -1217,6 +1350,7 @@
     }
 
     function finishDrawing(save = true,endEvent=null){
+        if(gesture?.type==='rotate'){gesture.cancelled=!save;transformer.stopTransform();return;}
         if(gesture?.type==='marquee'){
             const rect=M.selectionRect(gesture.start,worldPoint());gesture=null;marquee.hide();inkLayer.batchDraw();
             if(save&&Math.max(rect.width,rect.height)>3){
@@ -1227,6 +1361,10 @@
             if(selectionFrame){cancelAnimationFrame(selectionFrame);selectionFrame=0;}
             if(save)renderSelectionMove();
             const move=gesture;gesture=null;
+            if(move.parents.size){
+                move.parents.forEach((parent,key)=>nodes.get(key)?.moveTo(parent));selectionBox.moveTo(layer);
+                sortNodes(imageLayer);sortNodes(layer);inkLayer.batchDraw();
+            }
             if(save)commitMove(move.items,move.dx,move.dy);
             else move.items.forEach(item=>renderObject(item.id));
             updateSelection();
@@ -1246,7 +1384,6 @@
             }else live?.update({draft:null,cancelled:drawing.draftId});
             if(drawing.tool==='erase')refreshMasks();
         } else if(gesture?.type !== "edit") gesture = null;
-        layer.batchDraw();
         if(lastPointer)live?.update({pointer:{...lastPointer,drawing:false}});
         status();
     }
@@ -1260,10 +1397,13 @@
         layer = new Konva.Layer();
         inkLayer = new Konva.Layer({listening:false,name:'active-ink'});
         stage.add(imageLayer,layer,inkLayer);
-        transformer = new Konva.Transformer({rotateEnabled:false,flipEnabled:false,padding:4,
+        transformer = new Konva.Transformer({rotateEnabled:true,rotationSnaps:[0,45,90,135,180,225,270,315],rotateAnchorOffset:30,rotateAnchorCursor:'grab',flipEnabled:false,padding:4,
             borderStroke:"#2563eb",anchorStroke:"#2563eb",anchorSize:8,
-            boundBoxFunc:(oldBox,next) => next.width<8 || next.height<8 || next.width>10000 || next.height>10000 ? oldBox : next});
+            boundBoxFunc:(oldBox,next) => transformer?.getActiveAnchor()==='rotater'?next:next.width<8 || next.height<8 || next.width>10000 || next.height>10000 ? oldBox : next});
         layer.add(transformer);
+        transformer.on('transformstart',beginRotation);
+        transformer.on('transform',()=>{if(gesture?.type==='rotate')gesture.items.forEach(item=>{updatePhoto(item.id);positionCalculator(item.id);});});
+        transformer.on('transformend',finishRotation);
         selectionBox=new Konva.Rect({name:'selection-region',stroke:'#2563eb',strokeWidth:1,strokeScaleEnabled:false,dash:[6,4],fill:'rgba(37,99,235,.025)',visible:false});
         layer.add(selectionBox);
         marquee=new Konva.Rect({stroke:'#2563eb',strokeWidth:1,strokeScaleEnabled:false,dash:[5,4],fill:'rgba(37,99,235,.08)',visible:false,listening:false});inkLayer.add(marquee);
@@ -1324,7 +1464,9 @@
                 [...calculators.keys()].forEach(cleanupCalculator);
                 undo.length = 0; redo.length = 0;
             }
-            applyChanges(result.changes);
+            if(!topInitialized&&result.changes.length>40)await restoreChanges(result.changes,currentGeneration);
+            else applyChanges(result.changes);
+            if(currentGeneration!==generation)return;
             if(!topInitialized||result.reset){
                 const first=!topInitialized;
                 boardTop=M.topBoundary([...records.values()].map(record=>record.object));topInitialized=true;
@@ -1374,6 +1516,7 @@
         if(!isTeacher)setTool('hand');
         cursor = 0; lastHeartbeat = 0; emptyPolls = 0;
         records.clear(); optimistic.clear(); undo.length=0; redo.length=0;
+        clearTimeout(inkFlushTimer);deferredInk.clear();
         nodes.forEach(node=>node.destroy()); nodes.clear();
         photos.clear(); $("boardImages").replaceChildren();
         [...calculators.keys()].forEach(cleanupCalculator);
@@ -1389,6 +1532,11 @@
         if(boardId)url.searchParams.set("board",boardId);else url.searchParams.delete('board');
         history.replaceState(null,"",url);
         await poll();
+        if(next&&!isTeacher&&!studentLogoShown&&!stopped){
+            studentLogoShown=true;const logo=$("boardHologram");logo.hidden=false;
+            logo.addEventListener('animationend',()=>{logo.hidden=true;},{once:true});
+            setTimeout(()=>{logo.hidden=true;},2100);
+        }
     }
 
     async function refreshRooms(){
@@ -1513,9 +1661,10 @@
         const media=[...records.values()].filter(record=>isMedia(record.object)).sort((a,b)=>b.order-a.order);
         for(const record of media){
             const value=record.object;
-            if(value.x>rect.x+rect.width||value.y>rect.y+rect.height||value.x+value.width<rect.x||value.y+value.height<rect.y)continue;
+            if(!intersects(M.bounds(value),rect))continue;
             const image=await mediaFor(value);
-            context.drawImage(maskedMedia(value,image,record.order),(value.x-rect.x)*rect.pixelRatio,(value.y-rect.y)*rect.pixelRatio,value.width*rect.pixelRatio,value.height*rect.pixelRatio);
+            context.save();context.translate((value.x-rect.x)*rect.pixelRatio,(value.y-rect.y)*rect.pixelRatio);context.rotate((value.rotation||0)*Math.PI/180);
+            context.drawImage(maskedMedia(value,image,record.order),0,0,value.width*rect.pixelRatio,value.height*rect.pixelRatio);context.restore();
         }
         context.fillStyle='white';context.fillRect(0,0,canvas.width,canvas.height);
         context.globalCompositeOperation='source-over';
@@ -1523,7 +1672,8 @@
             if(value?.type!=='calculator'||!value.resultTex||value.y+value.height<rect.y||value.y>rect.y+rect.height||value.x>rect.x+rect.width||value.x+value.width<rect.x)continue;
             const image=await formulaFor({tex:value.resultTex,fontSize:22,color:'#202631'});
             const fit=Math.min(1,(value.width-28)/image.width,130/image.height);
-            context.drawImage(image,(value.x+14-rect.x)*rect.pixelRatio,(value.y+155-rect.y)*rect.pixelRatio,image.width*fit*rect.pixelRatio,image.height*fit*rect.pixelRatio);
+            context.save();context.translate((value.x-rect.x)*rect.pixelRatio,(value.y-rect.y)*rect.pixelRatio);context.rotate((value.rotation||0)*Math.PI/180);
+            context.drawImage(image,14*rect.pixelRatio,155*rect.pixelRatio,image.width*fit*rect.pixelRatio,image.height*fit*rect.pixelRatio);context.restore();
         }
         return canvas;
     }
@@ -1531,6 +1681,7 @@
     async function exportPdf(){
         if(!nodes.size){toast('Tablica jest pusta.');return;}
         if(dirty()){toast('Poczekaj na zapisanie zmian.');return;}
+        flushInk(true);
         const autoDraw=Konva.autoDrawEnabled;Konva.autoDrawEnabled=false;
         exporting=true;uploads++;status();transformer.hide();selectionBox.hide();
         peerDrafts.forEach(draft=>draft.node.hide());
@@ -1540,8 +1691,9 @@
             const values=[...records.values()].map(record=>record.object).filter(Boolean);
             const headers=values.filter(value=>value.type==='header').sort((a,b)=>a.y-b.y);
             const keepTogether=headers.map((header,index)=>{
-                const pictures=values.filter(value=>value.type==='image'&&value.x===header.x&&value.y>=header.y&&value.y<(headers[index+1]?.y||Infinity));
-                return {x:header.x,y:header.y,width:header.width,height:Math.max(header.height,...pictures.map(value=>value.y+value.height-header.y))+12};
+                const pictures=values.filter(value=>value.type==='image'&&(header.groupId?value.groupId===header.groupId:value.x===header.x&&value.y>=header.y&&value.y<(headers[index+1]?.y||Infinity)));
+                const boxes=[header,...pictures].map(M.bounds),x=Math.min(...boxes.map(b=>b.x)),y=Math.min(...boxes.map(b=>b.y));
+                return {x,y,width:Math.max(...boxes.map(b=>b.x+b.width))-x,height:Math.max(...boxes.map(b=>b.y+b.height))-y+12};
             });
             const blob=await window.DSWhiteboardPdf.create(contentBounds(),renderPdfRegion,(n,total)=>toast(`PDF: ${n} / ${total}`),keepTogether);
             const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=`tablica-${boardId.slice(0,8)}.pdf`;link.click();
@@ -1600,12 +1752,13 @@
         const trigLabel=document.createElement('span');trigLabel.textContent='Wykresy';trig.appendChild(trigLabel);
         for(const [mode,label] of [['linear','ax+b'],['quadratic','ax²+bx+c']]){
             const button=document.createElement('button');button.type='button';button.className='graph-preset';button.dataset.polynomial=mode;
-            button.textContent=label;button.setAttribute('aria-label',mode==='linear'?'Wykres funkcji liniowej':'Wykres funkcji kwadratowej');
+            button.innerHTML=Geometry.graphPreview(mode);const caption=document.createElement('span');caption.textContent=label;button.appendChild(caption);button.setAttribute('aria-label',mode==='linear'?'Wykres funkcji liniowej':'Wykres funkcji kwadratowej');
             button.addEventListener('click',()=>insertPolynomial(mode));trig.appendChild(button);
         }
         for(const [kind,label] of [['sin','sin'],['cos','cos'],['tan','tg']]){
-            const button=document.createElement('button');button.type='button';button.className='icon-button trig-button';button.dataset.trig=kind;
-            button.dataset.tooltip=`${label}(x)`;button.setAttribute('aria-label',`Wykres ${label}(x)`);button.textContent=label;
+            const button=document.createElement('button');button.type='button';button.className='graph-preset';button.dataset.trig=kind;
+            button.dataset.tooltip=`${label}(x)`;button.setAttribute('aria-label',`Wykres ${label}(x)`);button.innerHTML=Geometry.graphPreview(kind);
+            const caption=document.createElement('span');caption.textContent=`${label}(x)`;button.appendChild(caption);
             button.addEventListener('click',()=>insertTrig(kind));trig.appendChild(button);
         }
         $("geometryToolbar").appendChild(trig);
