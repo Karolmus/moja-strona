@@ -25,7 +25,7 @@ test('navigation and pen form a separate tool group, and role determines the ini
     const html=fs.readFileSync('tablica.html','utf8'),js=fs.readFileSync('static/whiteboard.js','utf8'),css=fs.readFileSync('static/whiteboard.css','utf8');
     const primary=html.match(/<div[^>]*class="tool-group primary-tools"[^>]*>([\s\S]*?)<\/div>/)?.[1];
     assert.ok(primary);
-    assert.deepEqual([...primary.matchAll(/data-tool="([^"]+)"/g)].map(match=>match[1]),['hand','select','pen','laser','line','eraser','erase']);
+    assert.deepEqual([...primary.matchAll(/data-tool="([^"]+)"/g)].map(match=>match[1]),['hand','select','pen','line','laser','eraser','erase']);
     assert.match(primary,/id="showLessons"/);assert.match(primary,/id="toggleGeometry"/);
     assert.match(primary,/data-tool="pen"[\s\S]*?data-line-style="solid"[\s\S]*?data-line-style="dashed"[\s\S]*?id="showLessons"/);
     assert.ok(html.indexOf('class="tool-group widths"')<html.indexOf('id="insertCalculator"'));

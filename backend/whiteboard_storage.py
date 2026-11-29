@@ -147,10 +147,11 @@ def checked_key(value):
 
 
 def board_by_id(board_id):
-    row = execute("SELECT * FROM wb_boards WHERE id = ?", (checked_key(board_id),)).fetchone()
+    row = execute('''SELECT b.*,COALESCE((SELECT SUM(i.size) FROM wb_images i WHERE i.board_id=b.id),0) AS image_bytes
+        FROM wb_boards b WHERE b.id=?''', (checked_key(board_id),)).fetchone()
     if row is None:
         raise BoardError("Nie znaleziono tablicy.", 404)
-    return dict(row)
+    item=dict(row);item['total_bytes']=item['storage_bytes']+item['image_bytes'];return item
 
 
 def authorize_board(user, board_id):
@@ -177,14 +178,45 @@ def checked_owner(value):
 
 def list_boards(owner_id=None):
     where, args = ("owner_id=?", (owner_id,)) if owner_id is not None else ("owner_id IS NULL", ())
-    return [dict(row) for row in execute(
-        f"SELECT * FROM wb_boards WHERE {where} ORDER BY created_at DESC, id DESC LIMIT 100", args
-    ).fetchall()]
+    rows=execute(f'''SELECT b.*,COALESCE((SELECT SUM(i.size) FROM wb_images i WHERE i.board_id=b.id),0) AS image_bytes
+        FROM wb_boards b WHERE {where} ORDER BY b.created_at DESC,b.id DESC LIMIT 100''',args).fetchall()
+    return [{**dict(row),'total_bytes':row['storage_bytes']+row['image_bytes']} for row in rows]
+
+
+def delete_board(board_id):
+    db=get_db()
+    try:
+        result=execute('DELETE FROM wb_boards WHERE id=?',(checked_key(board_id),))
+        if not result.rowcount:raise BoardError('Nie znaleziono tablicy.',404)
+        # Explicit cleanup also supports SQLite connections without foreign-key enforcement.
+        for table in ['wb_objects','wb_chunks','wb_images','wb_assets','wb_presence']:
+            execute(f'DELETE FROM {table} WHERE board_id=?',(board_id,))
+        db.commit()
+    except Exception:
+        db.rollback();raise
+
+
+def storage_usage(page=1):
+    page_size=50
+    overview=dict(execute('''SELECT COUNT(*) AS board_count, COALESCE(SUM(storage_bytes),0) AS drawing_bytes,
+        (SELECT COALESCE(SUM(size),0) FROM wb_image_blobs) +
+        (SELECT COALESCE(SUM(LENGTH(data)),0) FROM wb_images) AS image_bytes FROM wb_boards''').fetchone())
+    overview['total_bytes']=overview['drawing_bytes']+overview['image_bytes']
+    page_count=max(1,math.ceil(overview['board_count']/page_size));page=min(page,page_count)
+    rows=execute('''SELECT b.id,b.title,b.created_at,b.owner_id,u.display_name AS student_name,
+        b.storage_bytes AS drawing_bytes,
+        COALESCE((SELECT SUM(i.size) FROM wb_images i WHERE i.board_id=b.id),0) AS image_bytes
+        FROM wb_boards b LEFT JOIN users u ON u.id=b.owner_id
+        ORDER BY b.created_at DESC,b.id DESC LIMIT ? OFFSET ?''',(page_size,(page-1)*page_size)).fetchall()
+    boards=[]
+    for row in rows:
+        item=dict(row);item['total_bytes']=item['drawing_bytes']+item['image_bytes'];boards.append(item)
+    return {'overview':overview,'boards':boards,'page':page,'page_count':page_count,'page_size':page_size}
 
 
 def checked_title(title):
     if not isinstance(title, str) or not title.strip() or len(title.strip()) > 100:
-        raise BoardError("Podaj tytuł zajęć (do 100 znaków).")
+        raise BoardError("Podaj temat zajęć (do 100 znaków).")
     return title.strip()
 
 
@@ -207,7 +239,7 @@ def rename_board(board_id,title):
     row=execute('UPDATE wb_boards SET title=?,updated_at=? WHERE id=? RETURNING *',(title,now_iso(),board_id)).fetchone()
     if row is None:raise BoardError('Nie znaleziono tablicy.',404)
     get_db().commit()
-    return dict(row)
+    return board_by_id(board_id)
 
 
 def number(value, low=-100000, high=100000):

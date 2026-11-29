@@ -23,7 +23,7 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from werkzeug.exceptions import HTTPException, NotFound
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash
-from teaching import can_manage_student, assign_student, list_teachers, delete_teacher
+from teaching import can_manage_student, assign_student, assign_student_teachers, checked_teacher_ids, student_teacher_ids, list_teachers, delete_teacher
 
 from auth_storage import (
     INTEGRITY_ERRORS,
@@ -881,6 +881,7 @@ def student_payload(user):
 
     if item:
         item["role"] = "student"
+        item['teacher_ids']=student_teacher_ids(item['id'])
 
     return item
 
@@ -1344,7 +1345,7 @@ def api_me():
 @app.get("/api/admin/teachers")
 @require_admin
 def api_admin_teachers(_admin):
-    return jsonify(teachers=list_teachers())
+    return jsonify(teachers=list_teachers(),default_teacher_id=_admin['id'])
 
 
 @app.post("/api/admin/teachers")
@@ -1391,6 +1392,21 @@ def api_admin_delete_teacher(_admin, user_id):
     if not teacher or teacher["role"] != "teacher":
         return api_error("Nie znaleziono nauczyciela.", 404)
     return jsonify(deleted=delete_teacher(user_id))
+
+
+@app.post('/api/admin/teachers/<int:user_id>/password')
+@require_admin
+def api_admin_reset_teacher_password(_admin,user_id):
+    def handler():
+        from auth_storage import execute,get_db
+        from werkzeug.security import generate_password_hash
+        teacher=get_user_by_id(user_id)
+        if not teacher or teacher['role']!='teacher':return api_error('Nie znaleziono nauczyciela.',404)
+        password=generate_temporary_password()
+        execute("UPDATE users SET password_hash=?,password_ciphertext=NULL,auth_version=auth_version+1 WHERE id=? AND role='teacher'",(generate_password_hash(password),user_id))
+        get_db().commit()
+        return jsonify(teacher=public_user(get_user_by_id(user_id)),temporary_password=password)
+    return safe(handler)
 
 
 @app.get("/api/admin/students")
@@ -1554,6 +1570,9 @@ def api_admin_create_student(_admin):
 
         validate_password(password)
 
+        if 'teacher_ids' in data and 'teacher_id' in data:raise ValueError('Podaj jedną listę nauczycieli.')
+        teacher_ids=data.get('teacher_ids',[data.get('teacher_id',_admin['id'])]) if _admin['role']=='admin' else [_admin['id']]
+        teacher_ids=checked_teacher_ids(teacher_ids)
         student = create_user(
             email=data["email"],
             display_name=data["display_name"],
@@ -1561,7 +1580,7 @@ def api_admin_create_student(_admin):
             role="student",
             level=data.get("level") or "matura_podstawowa",
             is_active=data.get("is_active", True),
-            teacher_id=_admin["id"] if _admin["role"] == "teacher" else None,
+            teacher_ids=teacher_ids,
             learning_mode=data.get("learning_mode","course"),
         )
         _access, parent_token = create_parent_access_token(student["id"])
@@ -1582,7 +1601,11 @@ def api_admin_update_student(_admin, user_id):
         data = payload()
         if _admin["role"] == "teacher" and set(data) - {"display_name", "level"}:
             return api_error("Tylko administrator może zmieniać dostęp lub przypisanie ucznia.", 403)
-        if "teacher_id" in data:
+        if 'teacher_ids' in data and 'teacher_id' in data:
+            raise ValueError('Podaj jedną listę nauczycieli.')
+        if 'teacher_ids' in data:
+            assign_student_teachers(user_id,data['teacher_ids'])
+        elif "teacher_id" in data:
             assign_student(user_id, data["teacher_id"])
         student = update_student(user_id, data)
 

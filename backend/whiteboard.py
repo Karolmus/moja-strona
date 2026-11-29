@@ -10,11 +10,11 @@ from auth_storage import execute
 from teaching import can_manage_student
 from whiteboard_storage import (
     BoardError, MAX_IMAGE_BYTES, authorize_board, changes_since, checked_key, checked_owner,
-    create_board, rename_board, heartbeat, list_boards, save_object, store_image, participants, move_objects,
+    create_board, rename_board, delete_board, heartbeat, list_boards, save_object, store_image, participants, move_objects, storage_usage,
 )
 from whiteboard_materials import course_catalog, import_lesson, asset_file, student_tasks, import_student_tasks, lesson_selection
 from whiteboard_calculator import calculate
-from whiteboard_live import exchange
+from whiteboard_live import exchange,forget
 from whiteboard_access import student_link, user_by_board_link
 
 
@@ -79,8 +79,18 @@ def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
         @board.get("/students")
         @require_staff
         def students(_user):
-            rows = execute("SELECT id,display_name,level FROM users WHERE role='student' AND is_active=? AND (CAST(? AS INTEGER) IS NULL OR teacher_id=?) ORDER BY display_name",(True,_user["id"] if _user["role"]=="teacher" else None,_user["id"])).fetchall()
+            rows = execute('''SELECT id,display_name,level FROM users WHERE role='student' AND is_active=?
+                AND (CAST(? AS INTEGER) IS NULL OR EXISTS (SELECT 1 FROM student_teachers st WHERE st.student_id=users.id AND st.teacher_id=?))
+                ORDER BY display_name''',(True,_user["id"] if _user["role"]=="teacher" else None,_user["id"])).fetchall()
             return jsonify(students=[dict(row) for row in rows])
+
+        @board.get('/storage')
+        @require_admin
+        def storage(_user):
+            raw=request.args.get('page','1')
+            if not raw.isascii() or not raw.isdigit() or len(raw)>6 or int(raw)<1:
+                raise BoardError('Nieprawidłowa strona.')
+            return jsonify(storage_usage(int(raw)))
 
         @board.get("/lessons")
         @require_staff
@@ -107,6 +117,13 @@ def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
         @guard
         def room_info(user,board_id):
             return jsonify(board=authorize_board(user,board_id))
+
+        @board.delete('/<board_id>')
+        @require_staff
+        def delete_room(user,board_id):
+            authorize_board(user,board_id)
+            delete_board(board_id);forget(board_id)
+            return jsonify(deleted=True)
 
         @board.patch('/<board_id>/info')
         @require_staff

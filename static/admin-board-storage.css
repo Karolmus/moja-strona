@@ -1,0 +1,33 @@
+.board-storage-overview { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px; padding:14px 0; border-bottom:1px solid var(--line); }
+.board-storage-overview > div { display:grid; gap:4px; min-width:0; }
+.board-storage-overview span { font-size:12px; color:var(--muted); }
+.board-storage-overview strong { font-size:20px; overflow-wrap:anywhere; }
+.board-storage-note,.board-storage-status { margin:0; font-size:12px; color:var(--muted); }
+.board-storage-status:empty { display:none; }
+.board-storage-table { width:100%; min-width:0; border-collapse:collapse; table-layout:fixed; font-size:13px; }
+.board-storage-table th,.board-storage-table td { padding:10px 8px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; overflow-wrap:anywhere; }
+.board-storage-table th { font-size:12px; color:var(--muted); }
+.board-storage-table th:first-child { width:22%; }
+.board-storage-table th:nth-child(n+3) { width:90px; text-align:right; }
+.board-storage-table td:nth-child(n+3) { text-align:right; font-variant-numeric:tabular-nums; }
+.board-storage-table td:last-child { font-weight:600; }
+.board-storage-meta { display:flex; align-items:center; flex-wrap:wrap; gap:4px 10px; margin-top:4px; color:var(--muted); font-size:11px; }
+.board-storage-meta time { font-size:11px; }
+.board-storage-meta > span { font-variant-numeric:tabular-nums; }
+.board-storage-delete.btn { display:grid; place-items:center; width:26px; height:26px; min-height:26px; padding:4px; }
+.board-storage-delete img { width:16px; height:16px; }
+.board-storage-pages { display:flex; gap:10px; align-items:center; justify-content:flex-end; font-size:12px; }
+.board-storage-pages .btn { display:grid; place-items:center; width:34px; min-height:34px; padding:6px; }
+.board-storage-pages img { width:18px; height:18px; }
+#boardStorageNext img { transform:rotate(180deg); }
+@media(max-width:650px) {
+    .board-storage-overview { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+    .board-storage-table thead { display:none; }
+    .board-storage-table,.board-storage-table tbody { display:block; }
+    .board-storage-table tr { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; padding:12px 0; border-bottom:1px solid var(--line); }
+    .board-storage-table td { display:block; min-width:0; padding:0; border:0; }
+    .board-storage-table td:nth-child(-n+2) { grid-column:1 / -1; }
+    .board-storage-table td:first-child { font-weight:600; }
+    .board-storage-table td:nth-child(n+3) { text-align:left; }
+    .board-storage-table td[data-label]::before { display:block; content:attr(data-label); margin-bottom:2px; font-size:11px; color:var(--muted); font-weight:400; }
+}

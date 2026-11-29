@@ -1,4 +1,4 @@
-"""Teacher accounts and single-teacher student assignments."""
+"""Teacher accounts and shared student assignments."""
 
 import re
 
@@ -48,44 +48,87 @@ def migrate_roles(db):
         if "teacher_id" not in {row["name"] for row in db.execute("PRAGMA table_info(users)")}:
             db.execute("ALTER TABLE users ADD COLUMN teacher_id INTEGER REFERENCES users(id) ON DELETE SET NULL")
     db.execute("CREATE INDEX IF NOT EXISTS idx_users_teacher ON users(teacher_id,role)")
+    db.execute('''CREATE TABLE IF NOT EXISTS student_teachers (
+        student_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        teacher_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        PRIMARY KEY(student_id,teacher_id))''')
+    db.execute('CREATE INDEX IF NOT EXISTS idx_student_teachers_teacher ON student_teachers(teacher_id,student_id)')
+    db.execute('''INSERT INTO student_teachers(student_id,teacher_id)
+        SELECT s.id,s.teacher_id FROM users s JOIN users t ON t.id=s.teacher_id
+        WHERE s.role='student' AND t.role IN ('teacher','admin')
+        ON CONFLICT(student_id,teacher_id) DO NOTHING''')
 
 
 def can_manage_student(user, student_id):
-    student = get_user_by_id(student_id)
-    return bool(student and student["role"] == "student" and (
-        user["role"] == "admin" or user["role"] == "teacher" and student.get("teacher_id") == user["id"]))
+    if user['role']=='admin':
+        return bool(execute("SELECT 1 FROM users WHERE id=? AND role='student'",(student_id,)).fetchone())
+    if user['role']=='teacher':
+        return bool(execute('''SELECT 1 FROM student_teachers st JOIN users u ON u.id=st.student_id
+            WHERE st.student_id=? AND st.teacher_id=? AND u.role='student' ''',(student_id,user['id'])).fetchone())
+    return False
+
+
+def student_teacher_ids(student_id):
+    return [row['teacher_id'] for row in execute('SELECT teacher_id FROM student_teachers WHERE student_id=? ORDER BY teacher_id',(student_id,))]
+
+
+def checked_teacher_ids(teacher_ids, current=()):
+    if not isinstance(teacher_ids,list) or len(teacher_ids)>100 or any(type(key) is not int for key in teacher_ids):
+        raise ValueError('Wybierz nauczycieli.')
+    teacher_ids=list(dict.fromkeys(teacher_ids))
+    for key in teacher_ids:
+        teacher=get_user_by_id(key)
+        if not teacher or teacher['role'] not in {'teacher','admin'} or not teacher['is_active'] and key not in current:
+            raise ValueError('Nie znaleziono aktywnego nauczyciela.')
+    return teacher_ids
+
+
+def assign_student_teachers(student_id, teacher_ids):
+    db=get_db()
+    try:
+        student=execute("UPDATE users SET teacher_id=teacher_id WHERE id=? AND role='student' RETURNING id,teacher_id",(student_id,)).fetchone()
+        if not student:raise ValueError('Nie znaleziono ucznia.')
+        current=set(student_teacher_ids(student_id))
+        teacher_ids=checked_teacher_ids(teacher_ids,current)
+        execute('DELETE FROM student_teachers WHERE student_id=?',(student_id,))
+        for key in teacher_ids:
+            execute('INSERT INTO student_teachers(student_id,teacher_id) VALUES(?,?)',(student_id,key))
+        # Retain the primary assignment for older clients; authorization uses the full relation.
+        primary=student['teacher_id'] if student['teacher_id'] in teacher_ids else teacher_ids[0] if teacher_ids else None
+        execute("UPDATE users SET teacher_id=? WHERE id=?",(primary,student_id))
+        db.commit()
+        return get_user_by_id(student_id)
+    except Exception:
+        db.rollback();raise
 
 
 def assign_student(student_id, teacher_id):
-    if teacher_id is not None:
-        if type(teacher_id) is not int:
-            raise ValueError("Wybierz nauczyciela.")
-        teacher = get_user_by_id(teacher_id)
-        if not teacher or teacher["role"] != "teacher" or not teacher["is_active"]:
-            raise ValueError("Nie znaleziono aktywnego nauczyciela.")
-    student = get_user_by_id(student_id)
-    if not student or student["role"] != "student":
-        raise ValueError("Nie znaleziono ucznia.")
-    execute("UPDATE users SET teacher_id=? WHERE id=? AND role='student'", (teacher_id, student_id))
-    get_db().commit()
-    return get_user_by_id(student_id)
+    return assign_student_teachers(student_id,[] if teacher_id is None else [teacher_id])
 
 
 def list_teachers():
-    teachers = [public_user(row) for row in execute("SELECT * FROM users WHERE role='teacher' ORDER BY display_name,id")]
+    teachers = [public_user(row) for row in execute("SELECT * FROM users WHERE role IN ('teacher','admin') ORDER BY CASE WHEN role='admin' THEN 0 ELSE 1 END,display_name,id")]
     by_id = {teacher["id"]: teacher for teacher in teachers}
     for teacher in teachers:
         teacher["students"] = []
-    for row in execute("SELECT id,display_name,level,teacher_id FROM users WHERE role='student' AND teacher_id IS NOT NULL ORDER BY display_name,id"):
-        if row["teacher_id"] in by_id:
-            by_id[row["teacher_id"]]["students"].append(dict(row))
+    rows=execute('''SELECT u.id,u.display_name,u.level,u.teacher_id,st.teacher_id AS assigned_teacher_id
+        FROM users u JOIN student_teachers st ON st.student_id=u.id WHERE u.role='student' ORDER BY u.display_name,u.id,st.teacher_id''').fetchall()
+    assignments={}
+    for row in rows:assignments.setdefault(row['id'],[]).append(row['assigned_teacher_id'])
+    for row in rows:
+        item=dict(row);teacher_id=item.pop('assigned_teacher_id');item['teacher_ids']=assignments[row['id']]
+        if teacher_id in by_id:by_id[teacher_id]['students'].append(item)
     return teachers
 
 
 def delete_teacher(teacher_id):
     db = get_db()
     try:
-        execute("UPDATE users SET teacher_id=NULL WHERE teacher_id=?", (teacher_id,))
+        teacher=get_user_by_id(teacher_id)
+        if not teacher or teacher['role']!='teacher':return False
+        execute('DELETE FROM student_teachers WHERE teacher_id=?',(teacher_id,))
+        execute('''UPDATE users SET teacher_id=(SELECT MIN(st.teacher_id) FROM student_teachers st WHERE st.student_id=users.id)
+            WHERE teacher_id=?''',(teacher_id,))
         deleted = execute("DELETE FROM users WHERE id=? AND role='teacher'", (teacher_id,)).rowcount
         db.commit()
         return bool(deleted)

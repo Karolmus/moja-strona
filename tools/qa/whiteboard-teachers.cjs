@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const {chromium}=require('/Users/karolmusiol/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 const base='http://127.0.0.1:8799',output='/Users/karolmusiol/.codex/visualizations/2026/06/17/019ed65b-3fac-7f30-8716-ce10ae8cf6bf';
 const password='local-preview-password';
-async function login(email){const r=await fetch(base+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password})});assert.equal(r.status,200);return r.json();}
+async function login(email,secret=password){const r=await fetch(base+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password:secret})});assert.equal(r.status,200);return r.json();}
 async function main(){
     const admin=await login('board-preview@example.test'),teacher=await login('board-teacher@example.test'),student=await login('board-student-mp@example.test');
     const api=async(account,route,method='GET',body)=>{
@@ -103,15 +103,15 @@ async function main(){
         await a.locator('[data-admin-tab="teachers"]').click();await a.locator('.teacher-entry').first().waitFor();
         const teacherEmail='qa-teacher-'+Date.now();
         await a.locator('#teacherForm [name="display_name"]').fill('Nowy nauczyciel QA');await a.locator('#teacherForm [name="email"]').fill(teacherEmail);
-        await a.locator('#teacherForm [name="password"]').fill('local-preview-password');await a.locator('#teacherForm [type="submit"]').click();
-        await a.locator('#teacherStatus').filter({hasText:teacherEmail}).waitFor();
+        await a.locator('#teacherForm [type="submit"]').click();
+        await a.locator('#teacherCredentialsLogin').filter({hasText:teacherEmail}).waitFor();
         const newTeacher=(await api(admin,'/api/admin/teachers')).teachers.find(p=>p.email===teacherEmail);assert.ok(newTeacher);
-        const emptyTeacher=await pageFor(await login(teacherEmail),{width:390,height:844});
+        const emptyTeacher=await pageFor(await login(teacherEmail,await a.locator('#teacherCredentialsPassword').innerText()),{width:390,height:844});
         await emptyTeacher.goto(base+'/tablica.html');await emptyTeacher.locator('#boardApp').waitFor({state:'visible'});
         assert.equal(await emptyTeacher.locator('#newBoard').isDisabled(),true);
         assert.equal(await emptyTeacher.locator('#addFirstStudent').isVisible(),true);
-        const row=a.locator(`.teacher-students > div[data-student-id="${newStudent.id}"]`);
-        await row.locator('select').selectOption(String(newTeacher.id));
+        const row=a.locator(`.teacher-students > div[data-student-id="${newStudent.id}"]`).first();
+        await row.locator(`input[type="checkbox"][value="${newTeacher.id}"]`).check();
         await a.waitForFunction(async({id,teacherId})=>{
             const data=await window.apiFetch('/api/admin/teachers');return data.teachers.some(t=>t.id===teacherId&&t.students.some(s=>s.id===id));
         },{id:newStudent.id,teacherId:newTeacher.id});

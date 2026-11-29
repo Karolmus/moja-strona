@@ -8,23 +8,23 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' http://127.0.0.1:5000 http://localhost:5000 https://deltasigma-calculators.onrender.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'">
 <title>Tablica | Delta Sigma</title>
 <link rel="icon" href="img/logo3.png">
-<link rel="stylesheet" href="static/whiteboard.css?v=20261129-width-250">
+<link rel="stylesheet" href="static/whiteboard.css?v=20261129-graph-pdf">
 <script src="static/security.js?v=20260914-remember" defer></script>
 <script src="static/auth.js?v=20261128-role-navigation" defer></script>
 <script src="static/whiteboard-access.js?v=20261129-student-links" defer></script>
 <script src="static/lib/konva/konva.min.js?v=10.11.0" defer></script>
-<script src="static/whiteboard-model.js?v=20261129-width-250" defer></script>
+<script src="static/whiteboard-model.js?v=20261129-graph-pdf" defer></script>
 <script src="static/whiteboard-live.js?v=20261129-laser" defer></script>
 <script src="static/whiteboard-backup.js?v=20261129-backup-laser" defer></script>
 <script src="static/whiteboard-laser.js?v=20261129-backup-laser" defer></script>
 <script src="static/whiteboard-header.js?v=20261128-crisp-compressed" defer></script>
 <script src="static/whiteboard-geometry.js?v=20261129-rotate-presets" defer></script>
-<script src="static/whiteboard-functions.js?v=20261128-asymptotes" defer></script>
+<script src="static/whiteboard-functions.js?v=20261129-absolute-latex" defer></script>
 <script src="static/whiteboard-eraser.js?v=20261129-rotate-presets" defer></script>
 <script src="static/whiteboard-math.js?v=20261128-math" defer></script>
 <script src="static/whiteboard-materials.js?v=20261128-selection" defer></script>
 <script src="static/whiteboard-pdf.js?v=20261128-async" defer></script>
-<script src="static/whiteboard.js?v=20261129-pen-width-3" defer></script>
+<script src="static/whiteboard.js?v=20261129-graph-pdf" defer></script>
 </head>
 <body>
 <div id="accessGate" class="access-gate" role="status">Sprawdzanie dostępu...</div>
@@ -46,7 +46,7 @@
     <section id="boardLibrary" class="board-library" aria-label="Moje tablice" hidden>
         <h1 id="boardLibraryStudentName"></h1>
         <p id="boardLibraryStatus" role="status">Wczytywanie...</p>
-        <div id="boardLibraryColumns" class="board-library-columns" aria-hidden="true" hidden><span>Tytuł zajęć</span><span>Data utworzenia</span></div>
+        <div id="boardLibraryColumns" class="board-library-columns" aria-hidden="true" hidden><span>Temat zajęć</span><span>Data utworzenia</span><span>Rozmiar</span></div>
         <div id="boardLibraryList" class="board-library-list"></div>
     </section>
     <div class="board-workspace" id="workspace">
@@ -62,8 +62,8 @@
                 <button class="icon-button" data-tool="hand" aria-label="Przesuń tablicę" data-tooltip="Przesuń tablicę" aria-pressed="false"><img src="static/icons/board/hand.svg" alt=""></button>
                 <button class="icon-button mobile-extra" data-tool="select" aria-label="Zaznacz" data-tooltip="Zaznacz" aria-pressed="false"><img src="static/icons/board/mouse-pointer-2.svg" alt=""></button>
                 <button class="icon-button" data-tool="pen" aria-label="Pisak" data-tooltip="Pisak" aria-pressed="true"><img src="static/icons/board/pencil.svg" alt=""></button>
-                <button class="icon-button mobile-extra" data-tool="laser" aria-label="Laser" data-tooltip="Laser" aria-pressed="false"><img src="static/icons/board/flashlight.svg" alt=""></button>
                 <button class="icon-button mobile-extra" data-tool="line" aria-label="Linia" data-tooltip="Linia" aria-pressed="false"><img src="static/icons/board/minus.svg" alt=""></button>
+                <button class="icon-button mobile-extra" data-tool="laser" aria-label="Laser" data-tooltip="Laser" aria-pressed="false"><img src="static/icons/board/flashlight.svg" alt=""></button>
                 <button class="icon-button mobile-extra" data-line-style="solid" aria-label="Linia ciągła" data-tooltip="Linia ciągła" aria-pressed="true"><span class="line-sample solid"></span></button>
                 <button class="icon-button mobile-extra" data-line-style="dashed" data-shortcut="s" aria-keyshortcuts="S" aria-label="Linia przerywana" data-tooltip="Linia przerywana (S)" aria-pressed="false"><span class="line-sample dashed"></span></button>
                 <button class="icon-button mobile-extra" id="showLessons" data-teacher-tool aria-label="Lekcje MP i EO" data-tooltip="Lekcje MP i EO" aria-expanded="false" hidden><img src="static/icons/board/book-open.svg" alt=""></button>
@@ -137,6 +137,8 @@
                 <select id="graphMode"><option value="custom">Własny wzór</option><option value="linear">Liniowa</option><option value="quadratic">Kwadratowa</option></select>
                 <div class="graph-definition"><input id="graphName" value="f" maxlength="1" pattern="[a-df-wyz]" aria-label="Oznaczenie funkcji" autocomplete="off" required><span><math><mo>(</mo><mi>x</mi><mo>)</mo><mo>=</mo></math></span><span id="graphPresetExpression" hidden></span></div>
                 <input id="graphExpression" maxlength="200" autocomplete="off" spellcheck="false" placeholder="x^2 - 4" aria-label="Wzór funkcji">
+                <button id="graphAbsolute" type="button" class="secondary" aria-label="Wstaw wartość bezwzględną" title="Wartość bezwzględna">|x|</button>
+                <div id="graphPreview" class="graph-preview" aria-label="Podgląd wzoru"></div>
                 <div id="graphCoefficients" class="graph-coefficients" hidden>
                     <label>a<input id="graphA" value="1" maxlength="24" inputmode="text" autocomplete="off" aria-label="Współczynnik a"></label>
                     <label>b<input id="graphB" value="0" maxlength="24" inputmode="text" autocomplete="off" aria-label="Współczynnik b"></label>
@@ -172,6 +174,7 @@
             <button class="icon-button" id="editGraph" aria-label="Edytuj wzór funkcji" data-tooltip="Edytuj wzór funkcji"><img src="static/icons/board/pencil.svg" alt=""></button>
         </div>
         <div class="zoom-toolbar" role="toolbar" aria-label="Widok tablicy">
+            <time id="boardClock" class="board-clock" aria-label="Zegar, czas w Polsce" hidden></time>
             <button class="icon-button" id="followTeacher" aria-label="Śledź widok nauczyciela" aria-pressed="true" data-tooltip="Śledź widok nauczyciela" hidden><img src="static/icons/board/users.svg" alt=""></button>
             <button class="icon-button" id="toggleGrid" aria-label="Kratka" aria-pressed="true" data-tooltip="Kratka"><img src="static/icons/board/grid-2x2.svg" alt=""></button>
             <button class="icon-button" id="fitBoard" aria-label="Pokaż całą tablicę" data-tooltip="Pokaż całą tablicę" aria-pressed="false"><img src="static/icons/board/scan.svg" alt=""></button>
@@ -188,7 +191,7 @@
 <dialog id="newBoardDialog">
     <form id="newBoardForm">
         <h2 id="boardTitleDialogHeading">Nowe zajęcia</h2>
-        <label for="boardTitle">Tytuł zajęć</label>
+        <label for="boardTitle">Temat zajęć</label>
         <input id="boardTitle" maxlength="100" value="" required autocomplete="off">
         <div class="dialog-actions"><button type="button" class="secondary" data-close="newBoardDialog">Anuluj</button><button id="saveBoardTitle" type="submit">Utwórz</button></div>
     </form>

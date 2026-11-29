@@ -29,7 +29,7 @@ async function runBoot(apiFetch, catalogLoader) {
     loadAnalyticsBadge: () => { analyticsLoads += 1; return new Promise(() => {}); },
     showStatus(message) { statusMessages.push(message); },
     document: {body:{classList:{toggle(){}}},querySelectorAll:()=>[]},
-    window: {location: {href: 'admin.html'},DSTeachers:{create:()=>({refresh:async()=>{}})}}
+    window: {location: {href: 'admin.html'},DSTeachers:{create:()=>({refresh:async()=>{}})},DSBoardStorage:{create:()=>({load:async()=>{}})}}
   });
 
   vm.runInContext(source('boot'), context);

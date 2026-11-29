@@ -14,6 +14,41 @@ const math = create({parseDependencies, addDependencies, subtractDependencies,
 const functions={sqrt:[1],cbrt:[1],abs:[1],sin:[1],cos:[1],tan:[1],log:[1,2],log10:[1],exp:[1]};
 const operators=new Set(['+','-','*','/','^']);
 
+function latexInput(value){
+  let text=value.replace(/^\$([\s\S]*)\$$/,'$1').replace(/\\(?:left|right)\b/g,'')
+    .replace(/\\(?:lvert|rvert|vert)\b/g,'|').replace(/\\(?:cdot|times)\b/g,'*').replace(/\\div\b/g,'/')
+    .replace(/\\pi\b/g,'pi').replace(/\\[,;!:]/g,'').replace(/\\(?:sin|cos|tan|tg|ln|log|exp)\b/g,match=>match.slice(1));
+  let i=0;
+  const group=()=>{
+    while(/\s/.test(text[i]||'')&&i<text.length)i++;
+    if(text[i++]!=='{')throw new Error('Sprawdź nawiasy we wzorze.');
+    let result='',depth=1;
+    while(i<text.length&&depth){const ch=text[i++];if(ch==='{')depth++;if(ch==='}')depth--;if(depth)result+=ch;}
+    if(depth)throw new Error('Sprawdź nawiasy we wzorze.');return latexInput(result);
+  };
+  let result='';
+  while(i<text.length){
+    if(text.startsWith('\\frac',i)){i+=5;const a=group(),b=group();result+=`((${a})/(${b}))`;}
+    else if(text.startsWith('\\sqrt',i)){i+=5;let root='sqrt';if(text.startsWith('[3]',i)){i+=3;root='cbrt';}result+=`${root}(${group()})`;}
+    else if(text.startsWith('\\operatorname',i)){i+=13;const name=group();if(!Object.hasOwn(functions,name))throw new Error('Nieobsługiwana funkcja.');result+=name;}
+    else if(text[i]==='{')result+=`(${group()})`;
+    else if(text[i]==='}'||text[i]==='\\')throw new Error('Sprawdź wzór funkcji.');
+    else result+=text[i++];
+  }
+  return result;
+}
+
+function absoluteBars(text){
+  let result='',open=0,expectValue=true;
+  for(const ch of text){
+    if(ch==='|'){
+      if(expectValue||!open){result+='abs(';open++;expectValue=true;}
+      else {result+=')';open--;expectValue=false;}
+    }else {result+=ch;if(!/\s/.test(ch))expectValue=/[+*/^(,;=-]/.test(ch);}
+  }
+  if(open)throw new Error('Domknij wartość bezwzględną.');return result;
+}
+
 function affine(node){
   if(node.isParenthesisNode)return affine(node.content);
   if(node.isConstantNode)return [0,Number(node.value)];
@@ -29,7 +64,8 @@ function affine(node){
 }
 
 export function normalize(value){
-  const text=String(value).trim().replace(/^(?:[a-z]\s*\(\s*x\s*\)|y)\s*=\s*/i,'')
+  let raw=String(value).trim();if(!raw||raw.length>200)throw new Error('Sprawdź wzór funkcji.');
+  const text=absoluteBars(latexInput(raw)).replace(/^(?:[a-z]\s*\(\s*x\s*\)|y)\s*=\s*/i,'')
     .replace(/[−–]/g,'-').replace(/[×·]/g,'*').replace(/²/g,'^2').replace(/³/g,'^3')
     .replace(/(\d),(?=\d)/g,'$1.').replace(/;/g,',').replace(/\bln\b/g,'log').replace(/\btg\b/g,'tan')
     .replace(/√/g,'sqrt').replace(/∛/g,'cbrt').replace(/π/g,'pi').replace(/\bx\s*\(/g,'x*(');
@@ -66,7 +102,7 @@ export function compile(value,definitions={},ownName=null,stack=[],context={memo
   }
   for(const [name,arg] of calls)if(arg)for(const [a,b] of dependencies[name].tangents)tangents.push([a*arg[0],a*arg[1]+b]);
   const compiled=root.compile();
-  const result={expression,tangents,at(x,budget={remaining:128}){
+  const result={expression,tex:root.toTex({parenthesis:'auto',implicit:'hide'}),tangents,at(x,budget={remaining:128}){
     if(--budget.remaining<0)return NaN;
     const scope={};
     for(const [name,referenced] of Object.entries(dependencies))scope[name]=arg=>referenced.at(arg,budget);

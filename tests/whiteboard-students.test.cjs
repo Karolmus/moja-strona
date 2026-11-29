@@ -23,7 +23,7 @@ test('graph origins, dimensions and every tick remain on the world grid in all d
     assert.ok(labels.includes('0,5'));assert.ok(labels.includes('10'));
 });
 
-test('PDF export paginates long and wide boards at 300 dpi without scaling down the whole document',()=>{
+test('PDF export follows one vertical strip at 300 dpi and never tiles the writing into horizontal columns',()=>{
     const pages=model.pdfPages({x:-150,y:-200,width:840,height:14000});
     assert.ok(pages.length>8);
     for(const page of pages){
@@ -33,7 +33,7 @@ test('PDF export paginates long and wide boards at 300 dpi without scaling down 
     assert.equal(pages[0].x,-170);assert.equal(pages[0].y,-220);
     assert.ok(pages.at(-1).y+pages.at(-1).height>=13820);
     const wide=model.pdfPages({x:0,y:0,width:2800,height:600});
-    assert.equal(wide.length,3);assert.equal(wide[1].x-wide[0].x,wide[0].width);
+    assert.equal(wide.length,1);assert.equal(wide[0].width,2840);
     assert.throws(()=>model.pdfPages({x:0,y:0,width:0,height:10}));
     assert.throws(()=>model.pdfPages({x:0,y:0,width:Infinity,height:10}));
     assert.throws(()=>model.pdfPages({x:0,y:0,width:100000,height:100000}));

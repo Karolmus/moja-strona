@@ -60,7 +60,20 @@
         const native=Number.isFinite(deviceRatio)&&deviceRatio>0?deviceRatio:1;
         return Math.max(1,Math.min(native,4,Math.sqrt(12000000/Math.max(1,width*height))));
     }
+    function formatBytes(bytes){
+        if(!Number.isFinite(bytes)||bytes<0)return '-';
+        const units=['B','kB','MB','GB','TB'];let unit=0;
+        while(bytes>=1000&&unit<units.length-1){bytes/=1000;unit++;}
+        return `${new Intl.NumberFormat('pl-PL',{maximumFractionDigits:2}).format(bytes)} ${units[unit]}`;
+    }
     const snap = n=>Math.round(n/28)*28;
+    function snapDiagram(value,scale=1,minY=0){
+        if(value.type!=='diagram'||!['axes','number-line'].includes(value.shape)||value.rotation)return value;
+        const step=28/scale,cx=value.width/2,cy=value.height/2;
+        const firstX=Math.ceil(cx/step),lastX=Math.floor((boardWidth-value.width+cx)/step),firstY=Math.ceil((minY+cy)/step);
+        return {...value,x:Math.max(firstX,Math.min(lastX,Math.round((value.x+cx)/step)))*step-cx,
+            y:Math.max(firstY,Math.round((value.y+cy)/step))*step-cy};
+    }
     const boardWidth=250*28;
     const clampX=x=>Math.max(0,Math.min(boardWidth,x));
     function viewX(x,scale,width){return boardWidth*scale<width?(width-boardWidth*scale)/2:Math.max(width-boardWidth*scale,Math.min(0,x));}
@@ -182,25 +195,23 @@
     }
     function pdfPages(bounds,keepTogether=[]){
         if(!bounds || ![bounds.x,bounds.y,bounds.width,bounds.height].every(Number.isFinite) || bounds.width<=0 || bounds.height<=0) throw new Error('Tablica jest pusta.');
-        const columns=Math.max(1,Math.ceil((bounds.width+40)/1400));
-        const width=Math.max(400,(bounds.width+40)/columns),height=width*277/190;
-        const rows=Math.ceil((bounds.height+40)/height);
-        if(columns*rows>120) throw new Error('Tablica jest za duża. Wyeksportuj mniejszy fragment.');
-        if(!keepTogether.length)return Array.from({length:columns*rows},(_,i)=>({x:bounds.x-20+(i%columns)*width,
-            y:bounds.y-20+Math.floor(i/columns)*height,width,height,pixelRatio:2244/width}));
-        const pages=[],bottom=bounds.y+bounds.height+20;
-        for(let column=0;column<columns;column++){
-            const x=bounds.x-20+column*width;
-            for(let y=bounds.y-20;y<bottom;){
-                let cut=Math.min(bottom,y+height);
-                keepTogether.filter(area=>area.x<x+width&&area.x+area.width>x&&area.height<=height).forEach(area=>{
-                    if(area.y>y+40&&area.y<cut&&area.y+area.height>cut)cut=Math.max(y+40,area.y-12);
-                });
-                pages.push({x,y,width,height:cut-y,pixelRatio:2244/width});y=cut;
-                if(pages.length>120)throw new Error('Tablica jest za duża. Wyeksportuj mniejszy fragment.');
-            }
+        if(bounds.width>20000||bounds.height>100000)throw new Error('Tablica jest za duża. Wyeksportuj mniejszy fragment.');
+        const width=Math.max(400,bounds.width+40),height=width*277/190;
+        if(Math.ceil((bounds.height+40)/height)>120)throw new Error('Tablica jest za duża. Wyeksportuj mniejszy fragment.');
+        const pages=[],bottom=bounds.y+bounds.height+20,areas=keepTogether.filter(area=>area.height<=height).sort((a,b)=>b.y-a.y);
+        for(let y=bounds.y-20;y<bottom;){
+            let cut=Math.min(bottom,y+height);
+            for(const area of areas)if(area.y>y+Math.min(40,height*.1)&&area.y<cut&&area.y+area.height>cut)cut=area.y-12;
+            pages.push({x:bounds.x-20,y,width,height:cut-y,pixelRatio:2244/width});y=cut;
+            if(pages.length>120)throw new Error('Tablica jest za duża. Wyeksportuj mniejszy fragment.');
         }
-        return pages.sort((a,b)=>a.y-b.y||a.x-b.x);
+        return pages;
+    }
+    function pdfFilename(name,created,topic){
+        const safe=value=>String(value||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[łŁ]/g,'l').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,100);
+        const parts=new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Europe/Warsaw'}).formatToParts(new Date(created));
+        const part=type=>parts.find(value=>value.type===type).value;
+        return `${safe(name)||'uczen'}_${part('year')}-${part('month')}-${part('day')}_${safe(topic)||'zajecia'}.pdf`;
     }
     function numberLineShape(start,end,color,stroke,xStep=1){
         return {type:'diagram',shape:'number-line',x:snap(Math.min(start.x,end.x)),y:snap(start.y)-28,
@@ -212,5 +223,5 @@
         return {x:Math.round(left/display.width*source.width),y:Math.round(top/display.height*source.height),
             width:Math.round((right-left)/display.width*source.width),height:Math.round((bottom-top)/display.height*source.height)};
     }
-    return {applyChange,sameDrawing,simplifyPoints,shape,zoomAround,displayPixelRatio,snap,boardWidth,clampX,viewX,bounds,rotation,fitTransform,selectionRect,linkedSelection,polynomial,polynomialPreset,bindFunctionRefs,graphDefinitions,topBoundary,graphShape,numberLineShape,pdfPages,cropPixels};
+    return {applyChange,sameDrawing,simplifyPoints,shape,zoomAround,displayPixelRatio,formatBytes,snap,snapDiagram,boardWidth,clampX,viewX,bounds,rotation,fitTransform,selectionRect,linkedSelection,polynomial,polynomialPreset,bindFunctionRefs,graphDefinitions,topBoundary,graphShape,numberLineShape,pdfPages,pdfFilename,cropPixels};
 });

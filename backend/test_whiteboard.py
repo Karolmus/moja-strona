@@ -78,6 +78,103 @@ class WhiteboardTests(TestCase):
         response=self.client.get('/api/admin/boards?owner_id='+str(self.board_owner_id),headers=self.admin).get_json()
         self.assertEqual([board['id'] for board in response['boards']],[second['id'],self.board['id']])
 
+    def test_board_metadata_includes_total_size_and_delete_is_staff_only_and_cleans_related_data(self):
+        own=self.own_board();board_id=own.rsplit('/',1)[1]
+        self.client.post(own+'/objects',json=self.change(),headers=self.admin)
+        raw=io.BytesIO();Image.new('RGB',(2,2),'red').save(raw,format='PNG');raw=raw.getvalue()
+        upload=self.client.post(own+'/images',data=raw,content_type='image/png',headers=self.admin);self.assertEqual(upload.status_code,201)
+        snapshot=self.client.get(own,headers=self.student).get_json()['board']
+        self.assertGreater(snapshot['storage_bytes'],0);self.assertEqual(snapshot['image_bytes'],len(raw))
+        self.assertEqual(snapshot['total_bytes'],snapshot['storage_bytes']+len(raw))
+        listing=self.client.get('/api/boards',headers=self.student).get_json()['boards'];self.assertEqual(listing[0]['total_bytes'],snapshot['total_bytes'])
+        self.assertEqual(self.client.delete(own).status_code,401)
+        self.assertEqual(self.client.delete(own,headers=self.student).status_code,403)
+        token=self.client.post(f'/api/boards/students/{self.student_id}/access-link',json={},headers=self.admin).get_json()['token']
+        self.assertEqual(self.client.delete(own,headers={'X-Board-Access':token}).status_code,401)
+        with app.app_context():
+            from teaching import assign_student
+            tutor=create_user('delete-tutor-'+secrets.token_hex(4),'Nauczyciel','test-password',role='teacher')
+            teacher={'Authorization':'Bearer '+app_module.create_auth_token(tutor)}
+        self.assertEqual(self.client.delete(own,headers=teacher).status_code,403)
+        with app.app_context():assign_student(self.student_id,tutor['id'])
+        self.client.post(own+'/presence',json={'client_id':secrets.token_hex(16)},headers=self.student)
+        self.client.post(own+'/live',json={'client_id':secrets.token_hex(16),'sequence':1},headers=teacher)
+        self.assertEqual(self.client.delete(own,headers=teacher).status_code,200)
+        self.assertEqual(self.client.get(own,headers=self.admin).status_code,404)
+        self.assertEqual(self.client.get(self.path,headers=self.admin).status_code,200)
+        with sqlite3.connect(TEST_DB) as db:
+            for table in ['wb_objects','wb_chunks','wb_images','wb_assets','wb_presence']:
+                self.assertEqual(db.execute(f'SELECT COUNT(*) FROM {table} WHERE board_id=?',(board_id,)).fetchone()[0],0)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM wb_image_blobs').fetchone()[0],0)
+        import whiteboard_live
+        with whiteboard_live._lock:self.assertNotIn(board_id,whiteboard_live._rooms)
+        self.assertEqual(self.client.get('/api/boards',headers={'X-Board-Access':token}).get_json()['boards'],[])
+        self.assertEqual(self.client.delete(own,headers=self.admin).status_code,404)
+
+    def test_deleting_a_board_keeps_shared_uploaded_images_until_the_last_reference_is_deleted(self):
+        raw=io.BytesIO();Image.new('RGB',(2,2),'blue').save(raw,format='PNG');raw=raw.getvalue()
+        second=self.client.post('/api/boards',json={'title':'Druga tablica','owner_id':self.board_owner_id},headers=self.admin).get_json()['board']
+        routes=[self.path,'/api/boards/'+second['id']]
+        for route in routes:self.assertEqual(self.client.post(route+'/images',data=raw,content_type='image/png',headers=self.admin).status_code,201)
+        image_id=self.client.post(routes[1]+'/images',data=raw,content_type='image/png',headers=self.admin).get_json()['image_id']
+        self.assertEqual(self.client.delete(routes[0],headers=self.admin).status_code,200)
+        self.assertEqual(self.client.get(routes[1]+'/images/'+image_id,headers=self.admin).data,raw)
+        self.assertEqual(self.client.get('/api/admin/boards/storage',headers=self.admin).get_json()['overview']['image_bytes'],len(raw))
+        self.assertEqual(self.client.delete(routes[1],headers=self.admin).status_code,200)
+        self.assertEqual(self.client.get('/api/admin/boards/storage',headers=self.admin).get_json()['overview']['total_bytes'],0)
+
+    def test_storage_report_is_admin_only_and_counts_compressed_data_and_unique_images(self):
+        route='/api/admin/boards/storage'
+        self.assertEqual(self.client.get(route).status_code,401)
+        self.assertEqual(self.client.get(route,headers=self.student).status_code,403)
+        with app.app_context():
+            tutor=create_user('storage-tutor-'+secrets.token_hex(4),'Nauczyciel','test-password',role='teacher')
+            teacher={'Authorization':'Bearer '+app_module.create_auth_token(tutor)}
+        self.assertEqual(self.client.get(route,headers=teacher).status_code,403)
+        token=self.client.post(f'/api/boards/students/{self.student_id}/access-link',json={},headers=self.admin).get_json()['token']
+        self.assertEqual(self.client.get(route,headers={'X-Board-Access':token}).status_code,401)
+        second=self.client.post('/api/admin/boards',json={'title':'Druga lekcja','owner_id':self.board_owner_id},headers=self.admin).get_json()['board']
+        self.post(self.change())
+        self.client.post('/api/admin/boards/'+second['id']+'/objects',json=self.change(),headers=self.admin)
+        def image(color):
+            stream=io.BytesIO();Image.new('RGB',(3,2),color).save(stream,format='PNG');return stream.getvalue()
+        shared,unique=image('red'),image('blue')
+        for board_id,raw in [(self.board['id'],shared),(second['id'],shared),(second['id'],unique)]:
+            response=self.client.post('/api/admin/boards/'+board_id+'/images',data=raw,content_type='image/png',headers=self.admin)
+            self.assertEqual(response.status_code,201,response.get_json())
+        with patch('whiteboard_storage.decode_block',side_effect=AssertionError('Storage reporting must not unpack board content')):
+            response=self.client.get(route,headers=self.admin)
+        self.assertEqual(response.status_code,200,response.get_json())
+        data=response.get_json();overview=data['overview'];boards={row['id']:row for row in data['boards']}
+        with sqlite3.connect(TEST_DB) as db:
+            drawing_bytes=db.execute('SELECT SUM(size) FROM wb_chunks').fetchone()[0]
+        self.assertEqual(overview,{'board_count':2,'drawing_bytes':drawing_bytes,'image_bytes':len(shared)+len(unique),'total_bytes':drawing_bytes+len(shared)+len(unique)})
+        self.assertEqual(boards[self.board['id']]['image_bytes'],len(shared))
+        self.assertEqual(boards[second['id']]['image_bytes'],len(shared)+len(unique))
+        self.assertEqual(boards[second['id']]['student_name'],'Właściciel tablicy')
+        for board in boards.values():
+            self.assertEqual(board['total_bytes'],board['drawing_bytes']+board['image_bytes'])
+            self.assertNotIn('changes',board);self.assertNotIn('data',board)
+        for raw in ['0','-1','1.5','abc','', '1000000']:
+            with self.subTest(page=raw):self.assertEqual(self.client.get(route+'?page='+raw,headers=self.admin).status_code,400)
+
+    def test_storage_report_has_empty_totals_and_paginates_without_truncating_the_overview(self):
+        with sqlite3.connect(TEST_DB) as db:db.execute('DELETE FROM wb_boards')
+        route='/api/admin/boards/storage'
+        empty=self.client.get(route,headers=self.admin).get_json()
+        self.assertEqual(empty['overview'],{'board_count':0,'drawing_bytes':0,'image_bytes':0,'total_bytes':0})
+        self.assertEqual(empty['boards'],[]);self.assertEqual(empty['page_count'],1)
+        with sqlite3.connect(TEST_DB) as db:
+            for i in range(51):
+                db.execute('INSERT INTO wb_boards(id,title,owner_id,created_at,updated_at,storage_format) VALUES(?,?,?,?,?,1)',
+                           (f'{i:032x}',f'Lekcja {i}',self.board_owner_id,f'2026-11-29T10:00:{i:02d}+00:00','2026-11-29T10:00:00+00:00'))
+        first=self.client.get(route,headers=self.admin).get_json()
+        second=self.client.get(route+'?page=2',headers=self.admin).get_json()
+        self.assertEqual(first['overview']['board_count'],51);self.assertEqual(first['page_count'],2)
+        self.assertEqual(len(first['boards']),50);self.assertEqual(len(second['boards']),1)
+        self.assertEqual(first['boards'][0]['title'],'Lekcja 50');self.assertEqual(second['boards'][0]['title'],'Lekcja 0')
+        self.assertEqual(self.client.get(route+'?page=999',headers=self.admin).get_json()['page'],2)
+
     def test_class_titles_can_be_changed_only_by_authorized_staff_without_changing_creation_date_or_content(self):
         own=self.own_board()
         self.client.post(own+'/objects',json=self.change(),headers=self.student)

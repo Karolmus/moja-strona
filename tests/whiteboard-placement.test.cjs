@@ -33,7 +33,7 @@ test('undoing a placement move preserves the ability to undo and redo creation',
 });
 
 test('only completed shapes enter temporary placement and an outside click returns to pen without starting a stroke',()=>{
-    assert.match(source,/if\(!\['pen','erase'\]\.includes\(value\.type\)\)selectPlacement\(objectId\)/);
+    assert.match(source,/if\(!\['pen','erase','line'\]\.includes\(value\.type\)\)selectPlacement\(objectId\)/);
     assert.match(code('selectPlacement'),/setTool\('select'\);placementSelection=key;select\(key\)/);
     assert.match(code('startDrawing'),/event\.target!==selectionBox\)\{setTool\('pen'\);return;\}/);
     assert.match(code('updateSelection'),/selectionIds\.has\(placementSelection\)/);

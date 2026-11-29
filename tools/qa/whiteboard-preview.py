@@ -80,7 +80,11 @@ def frontend(asset):
 
 with app.app_context():
     if not get_user_by_email("board-preview@example.test"):
-        create_user("board-preview@example.test", "Podgląd tablicy", "local-preview-password", role="admin")
+        create_user("board-preview@example.test", "Karol Musioł", "local-preview-password", role="admin")
+    else:
+        from auth_storage import execute,get_db
+        execute("UPDATE users SET display_name=? WHERE email=? AND role='admin'",('Karol Musioł','board-preview@example.test'))
+        get_db().commit()
     if not get_user_by_email("board-teacher@example.test"):
         create_user("board-teacher@example.test", "Nauczyciel próbny", "local-preview-password", role="teacher", level=None)
     for code,name,level in [("mp","Uczeń próbny MP","matura_podstawowa"),("eo","Uczeń próbny EO","egzamin_osmoklasisty")]:

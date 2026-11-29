@@ -1442,8 +1442,13 @@ def get_user_by_id(user_id):
     return row_to_dict(execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone())
 
 
-def create_user(email, display_name, password, role="student", level="matura_podstawowa", is_active=True, teacher_id=None, learning_mode="course"):
+def create_user(email, display_name, password, role="student", level="matura_podstawowa", is_active=True, teacher_id=None, learning_mode="course", teacher_ids=None):
     if not isinstance(learning_mode,str) or learning_mode not in {"course","school"}:raise ValueError("Nieprawidłowy tryb nauki.")
+    from teaching import checked_teacher_ids
+    if teacher_ids is not None and teacher_id is not None:raise ValueError('Podaj jedną listę nauczycieli.')
+    assigned=checked_teacher_ids(teacher_ids if teacher_ids is not None else [] if teacher_id is None else [teacher_id])
+    if assigned and role!='student':raise ValueError('Nauczycieli można przypisać tylko uczniowi.')
+    teacher_id=assigned[0] if assigned else None
     normalized_email = normalize_email(email)
     created_at = now_iso()
     password_ciphertext = encrypt_credential(password) if role == "student" else None
@@ -1480,7 +1485,13 @@ def create_user(email, display_name, password, role="student", level="matura_pod
             learning_mode,
         ),
     )
-    db.commit()
+    try:
+        for assigned_id in assigned:
+            db.execute(prepare_sql('''INSERT INTO student_teachers(student_id,teacher_id)
+                SELECT id,? FROM users WHERE email=?'''),(assigned_id,normalized_email))
+        db.commit()
+    except Exception:
+        db.rollback();raise
 
     return get_user_by_email(normalized_email)
 
@@ -1493,7 +1504,7 @@ def ensure_admin_user(email, password):
 
     return create_user(
         email=email,
-        display_name="Administrator",
+        display_name="Karol Musioł",
         password=password,
         role="admin",
         level=None,
@@ -1514,7 +1525,7 @@ def sync_admin_user(email, password=None):
         "is_active = ?",
     ]
     values = [
-        existing.get("display_name") or "Administrator",
+        "Karol Musioł" if not existing.get('display_name') or existing['display_name']=='Administrator' else existing['display_name'],
         "admin",
         None,
         db_bool(True),
@@ -1584,7 +1595,8 @@ def list_students(teacher_id=None):
             WHERE is_resolved = ?
             GROUP BY user_id
         ) r ON r.user_id = u.id
-        WHERE u.role = 'student' AND (CAST(? AS INTEGER) IS NULL OR u.teacher_id = ?)
+        WHERE u.role = 'student' AND (CAST(? AS INTEGER) IS NULL OR EXISTS (
+            SELECT 1 FROM student_teachers st WHERE st.student_id=u.id AND st.teacher_id=?))
         GROUP BY u.id, u.email, u.display_name, u.role, u.level, u.is_active, u.created_at, u.last_login_at, u.full_course_access, u.learning_mode, u.password_ciphertext, u.teacher_id, r.review_count
         ORDER BY u.created_at DESC
         """,
@@ -1592,9 +1604,13 @@ def list_students(teacher_id=None):
     ).fetchall()
 
     students = []
+    assignments={}
+    for link in execute('SELECT student_id,teacher_id FROM student_teachers ORDER BY student_id,teacher_id'):
+        assignments.setdefault(link['student_id'],[]).append(link['teacher_id'])
 
     for row in rows:
         student = dict(row)
+        student['teacher_ids']=assignments.get(student['id'],[])
         student["is_active"] = bool(student["is_active"])
         student["full_course_access"] = bool(student["full_course_access"])
         student["has_stored_password"] = bool(student.pop("password_ciphertext", None))
@@ -1706,6 +1722,7 @@ def delete_student(user_id):
     db.execute(prepare_sql("DELETE FROM task_progress WHERE user_id = ?"), (user_id,))
     db.execute(prepare_sql("DELETE FROM speed_training_attempts WHERE user_id = ?"), (user_id,))
     db.execute(prepare_sql("DELETE FROM speed_training_results WHERE user_id = ?"), (user_id,))
+    db.execute(prepare_sql('DELETE FROM student_teachers WHERE student_id=?'),(user_id,))
     db.execute(prepare_sql("DELETE FROM users WHERE id = ? AND role = 'student'"), (user_id,))
     db.commit()
 

@@ -16,6 +16,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="nav.css?v=20261020-passive-notices">
 <link rel="stylesheet" href="static/admin-training.css?v=20261115">
+<link rel="stylesheet" href="static/admin-board-storage.css?v=20261129-delete">
 
 <style>
 :root {
@@ -94,7 +95,7 @@ body {
 
 .student-form-fields {
     display: grid;
-    grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)) auto;
+    grid-template-columns: minmax(0, 1.6fr) repeat(4, minmax(0, 1fr)) auto;
     align-items: end;
     gap: 10px;
 }
@@ -118,6 +119,7 @@ body {
     text-align: center;
 }
 .student-form-fields > .btn { height: 40px; min-height: 40px; min-width: 140px; }
+@media(min-width:901px) { .teacher-panel .student-form-fields { grid-template-columns:minmax(0,1.6fr) repeat(3,minmax(0,1fr)) auto; } }
 
 .admin-tabs {
     display: flex;
@@ -2402,8 +2404,13 @@ footer {
 .teacher-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
 .teacher-students { margin-top:12px; font-size:13px; }
 .teacher-students > div { display:flex; justify-content:space-between; gap:12px; align-items:center; padding:6px 0; }
-.teacher-assignment { display:flex; align-items:center; gap:8px; font-size:12px; margin-top:8px; }
-.teacher-assignment select { min-width:0; max-width:100%; padding:7px; border:1px solid #d6deea; border-radius:3.4px; background:white; }
+.teacher-assignment { min-width:0; max-width:100%; border:0; padding:0; margin:8px 0 0; font-size:12px; }
+.teacher-assignment legend { padding:0; margin-bottom:6px; color:var(--muted); }
+.teacher-assignment-options { display:flex; flex-wrap:wrap; gap:6px 14px; }
+.teacher-assignment-options label { display:inline-flex; align-items:center; gap:6px; min-width:0; overflow-wrap:anywhere; }
+.teacher-assignment-options input { flex:none; width:16px; height:16px; min-height:16px; padding:0; margin:0; accent-color:#255376; }
+.teacher-assignment-status { display:block; margin-top:5px; color:var(--red-text); font-size:11px; }
+.teacher-assignment-status:empty { display:none; }
 .teacher-form { display:flex; gap:12px; flex-wrap:wrap; align-items:end; margin-top:24px; }
 .teacher-form h3 { flex-basis:100%; margin:0; }
 .teacher-form label { display:grid; gap:6px; flex:1 1 180px; font-size:12px; }
@@ -2421,6 +2428,7 @@ footer {
         <div class="admin-tabs" role="tablist" aria-label="Sekcje panelu admina">
             <button class="admin-tab-btn active" type="button" data-admin-tab="students">Uczniowie</button>
             <button class="admin-tab-btn" type="button" data-admin-tab="teachers" data-admin-only>Nauczyciele</button>
+            <button class="admin-tab-btn" type="button" data-admin-tab="boards" data-admin-only>Tablice</button>
             <button class="admin-tab-btn" type="button" data-admin-tab="messages-prospect">Nowe zapisy <span id="prospectMessageBadge" class="admin-tab-badge"></span></button>
             <button class="admin-tab-btn" type="button" data-admin-tab="messages-failed" aria-label="Nieudane próby zapisania się"><span class="admin-tab-long-label" aria-hidden="true">Nieudane próby zapisania się</span><span class="admin-tab-short-label" aria-hidden="true">Nieudane zapisy</span><span id="failedSignupBadge" class="admin-tab-badge"></span></button>
             <button class="admin-tab-btn" type="button" data-admin-tab="messages-parent">Rodzice uczniów <span id="parentMessageBadge" class="admin-tab-badge"></span></button>
@@ -2500,6 +2508,10 @@ footer {
                     <label for="studentPassword">Hasło startowe</label>
                     <input id="studentPassword" name="password" minlength="8" maxlength="128" autocomplete="new-password">
                 </div>
+                <div class="field" id="studentTeacherField" hidden>
+                    <label for="studentTeacher">Nauczyciel</label>
+                    <select id="studentTeacher" name="teacher_id" disabled></select>
+                </div>
                 <button class="btn" type="submit">Dodaj ucznia</button>
             </div>
             <div class="credentials-box" id="credentialsBox" aria-live="polite">
@@ -2530,10 +2542,38 @@ footer {
             <h3>Dodaj nauczyciela</h3>
             <label>Imię i nazwisko<input name="display_name" maxlength="120" required></label>
             <label>E-mail / login<input name="email" maxlength="254" required autocomplete="username"></label>
-            <label>Hasło startowe<input name="password" minlength="8" maxlength="128" autocomplete="new-password"></label>
             <button class="btn" type="submit">Dodaj nauczyciela</button>
         </form>
+        <div class="credentials-box" id="teacherCredentials" aria-live="polite">
+            <h3 id="teacherCredentialsTitle">Utworzono konto nauczyciela</h3>
+            <div class="credential-row"><span>Login</span><strong id="teacherCredentialsLogin"></strong></div>
+            <div class="credential-row"><span>Hasło</span><strong id="teacherCredentialsPassword"></strong></div>
+            <button class="btn secondary" type="button" id="copyTeacherCredentials">Kopiuj dane</button>
+        </div>
         <p id="teacherStatus" role="status"></p>
+    </section>
+    <section class="panel admin-tab-panel" id="boardsTab">
+        <div class="panel-heading">
+            <h2>Tablice</h2>
+            <button class="btn secondary" type="button" id="refreshBoardStorage">Odśwież</button>
+        </div>
+        <div class="board-storage-overview">
+            <div><span>Liczba tablic</span><strong id="boardStorageCount">-</strong></div>
+            <div><span>Zapis tablic</span><strong id="boardStorageDrawings">-</strong></div>
+            <div><span>Zdjęcia</span><strong id="boardStorageImages">-</strong></div>
+            <div><span>Łącznie</span><strong id="boardStorageTotal">-</strong></div>
+        </div>
+        <p class="board-storage-note">Rozmiar danych bez narzutu bazy. Współdzielone zdjęcia są liczone raz w sumie.</p>
+        <p id="boardStorageStatus" class="board-storage-status" role="status"></p>
+        <table class="board-storage-table" aria-label="Miejsce zajmowane przez tablice">
+            <thead><tr><th>Uczeń</th><th>Temat zajęć</th><th>Zapis</th><th>Zdjęcia</th><th>Razem</th></tr></thead>
+            <tbody id="boardStorageRows"></tbody>
+        </table>
+        <div class="board-storage-pages">
+            <button class="btn secondary" type="button" id="boardStoragePrev" aria-label="Poprzednia strona" title="Poprzednia strona" disabled><img src="static/icons/board/chevron-left.svg" alt=""></button>
+            <span id="boardStoragePage" aria-live="polite"></span>
+            <button class="btn secondary" type="button" id="boardStorageNext" aria-label="Następna strona" title="Następna strona" disabled><img src="static/icons/board/chevron-left.svg" alt=""></button>
+        </div>
     </section>
     <section class="panel messages-panel admin-tab-panel" id="messagesTab">
         <div class="panel-heading">
@@ -2701,7 +2741,8 @@ footer {
 <script src="static/auth.js?v=20261128-role-navigation"></script>
 <script src="static/course-videos.js?v=20261014-mp6-eq"></script>
 <script src="static/admin-training.js?v=20261125-active-topics"></script>
-<script src="static/admin-teachers.js?v=20261128-teachers"></script>
+<script src="static/admin-teachers.js?v=20261129-accounts-default-owner"></script>
+<script src="static/admin-board-storage.js?v=20261129-delete"></script>
 <script>
 const levelLabels = {
     matura_podstawowa: "Matura podstawowa",
@@ -2788,6 +2829,7 @@ const studentForm = document.getElementById("studentForm");
 const studentTable = document.getElementById("studentTable");
 let isPanelAdmin = true;
 let teacherPanel;
+let boardStoragePanel;
 const adminStatus = document.getElementById("adminStatus");
 const progressDetail = document.getElementById("studentProgressTemplate").content.firstElementChild.cloneNode(true);
 const reviewTasks = progressDetail.querySelector("#reviewTasks");
@@ -3896,7 +3938,9 @@ function setAdminTab(tab){
     pricesTab.classList.toggle("active", showPrices);
     analyticsTab.classList.toggle("active", showAnalytics);
     document.getElementById("teachersTab").classList.toggle("active", tab === "teachers");
+    document.getElementById("boardsTab").classList.toggle("active", tab === "boards");
     if(tab === "teachers") teacherPanel?.refresh().catch(error => showStatus(error.message));
+    if(tab === "boards") void boardStoragePanel?.load();
 
     if(showMessages){
         const parentMessages = currentMessageOrigin === "parent";
@@ -6732,6 +6776,7 @@ studentForm.addEventListener("submit", async event => {
         password: formData.get("password"),
         learning_mode: formData.get("learning_mode") || "course"
     };
+    if(isPanelAdmin && formData.get('teacher_id')) payload.teacher_ids=[Number(formData.get('teacher_id'))];
 
     try {
         const data = await apiFetch("/api/admin/students", {
@@ -6740,6 +6785,7 @@ studentForm.addEventListener("submit", async event => {
         });
 
         studentForm.reset();
+        teacherPanel?.resetSelection();
         setStudentLevel("matura_podstawowa");
         rememberIssuedPassword(data.student, data.temporary_password, data.parent_access_token);
         showCredentials("Utworzono konto ucznia", data.student, data.temporary_password, data.parent_access_token);
@@ -6817,6 +6863,7 @@ async function boot(){
     document.body.classList.toggle("teacher-panel", !isPanelAdmin);
     document.querySelectorAll('.admin-tab-btn:not([data-admin-tab="students"])').forEach(button => {button.hidden = !isPanelAdmin;});
     if(isPanelAdmin) teacherPanel = window.DSTeachers.create({reloadStudents:loadStudents});
+    if(isPanelAdmin) boardStoragePanel = window.DSBoardStorage.create();
     settleAdminSession(true);
     if(isPanelAdmin) void loadAnalyticsBadge();
 

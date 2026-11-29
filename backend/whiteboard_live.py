@@ -14,6 +14,10 @@ _lock = threading.Lock()
 TOOLS = {"pen", "hand", "select", "eraser", "erase", "line", "arrow", "rect", "circle", "ellipse", "text", "laser"}
 
 
+def forget(board_id):
+    with _lock:_rooms.pop(board_id,None)
+
+
 def checked_frame(data, board_id, teacher):
     if not isinstance(data, dict):
         raise BoardError("Nieprawidłowy podgląd tablicy.")
