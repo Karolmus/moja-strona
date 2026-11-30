@@ -21,8 +21,8 @@ async function main(){
     }
     const idle=page=>page.locator('#boardApp[data-pending="false"]').waitFor();
     try{
-        const page=await open(admin);await page.goto(base+'/admin.html');await page.waitForFunction(()=>adminSessionVerified&&!document.querySelector('#studentTeacher').disabled);
-        assert.equal(await page.locator('#studentTeacher').inputValue(),String(admin.user.id));
+        const page=await open(admin);await page.goto(base+'/admin.html');await page.waitForFunction(()=>adminSessionVerified);
+        assert.equal(await page.locator('#studentTeacher').count(),0);
         await page.locator('[data-admin-tab="teachers"]').click();
         assert.equal(await page.locator('#teacherForm input[name="password"]').count(),0);
         const email='new-tutor-'+suffix;
@@ -32,18 +32,25 @@ async function main(){
         await page.locator('#teacherCredentialsLogin').filter({hasText:email}).waitFor();assert.equal(await page.locator('#teacherCredentialsPassword').innerText(),created.temporary_password);
         const teacher=await login(email,created.temporary_password);assert.equal((await api(teacher,'/api/admin/students')).students.length,0);
         await page.evaluate(()=>{Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.qaCopiedCredentials=text;}}});});
-        await page.locator('#copyTeacherCredentials').click();assert.equal(await page.evaluate(()=>window.qaCopiedCredentials),`Login: ${email}\nHasło: ${created.temporary_password}`);
+        await page.locator('#copyTeacherCredentials').click();assert.equal(await page.evaluate(()=>window.qaCopiedCredentials),`Login: ${email}\nHasło: ${created.temporary_password}\nLogowanie: ${base}/login.html`);
         await page.locator('[data-admin-tab="students"]').click();
         async function createStudent(label,login,owner){
             await page.locator('#displayName').fill(label);await page.locator('#studentEmail').fill(login);
-            if(owner)await page.locator('#studentTeacher').selectOption(String(owner));
             const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/admin/students'&&r.request().method()==='POST');
             await page.locator('#studentForm [type="submit"]').click();const data=await (await response).json();assert.ok(data.student);
-            await page.waitForFunction(()=>document.querySelector('#displayName').value==='');return data.student;
+            await page.waitForFunction(()=>document.querySelector('#displayName').value==='');
+            if(owner){
+                await page.locator('[data-admin-tab="teachers"]').click();
+                const section=page.locator('.teacher-entry').filter({hasText:email});
+                await section.locator('.teacher-add-student select').selectOption(String(data.student.id));
+                const assigned=page.waitForResponse(r=>new URL(r.url()).pathname===`/api/admin/teachers/${owner}/students`&&r.request().method()==='POST');
+                await section.locator('.teacher-add-student [type="submit"]').click();data.student=(await (await assigned).json()).student;
+                await page.locator('[data-admin-tab="students"]').click();
+            }
+            return data.student;
         }
         const own=await createStudent('Uczeń administratora '+suffix,'owner-pupil-'+suffix);assert.deepEqual(own.teacher_ids,[admin.user.id]);
-        const selected=await createStudent('Uczeń wybranego nauczyciela '+suffix,'chosen-pupil-'+suffix,teacher.user.id);assert.deepEqual(selected.teacher_ids,[teacher.user.id]);
-        assert.equal(await page.locator('#studentTeacher').inputValue(),String(admin.user.id));
+        const selected=await createStudent('Uczeń wybranego nauczyciela '+suffix,'chosen-pupil-'+suffix,teacher.user.id);assert.deepEqual(selected.teacher_ids,[admin.user.id,teacher.user.id].sort((a,b)=>a-b));
         const byTeacher=(await api(teacher,'/api/admin/students',{email:'teacher-created-'+suffix,display_name:'Uczeń dodany przez nauczyciela'})).student;
         assert.deepEqual(byTeacher.teacher_ids,[teacher.user.id]);
         const first=(await api(teacher,'/api/boards',{title:'Funkcja liniowa '+suffix,owner_id:selected.id})).board;
@@ -56,7 +63,7 @@ async function main(){
         const t=await open(teacher),guest=await open(null);
         await t.goto(base+'/tablica.html?board='+first.id);await idle(t);
         const size=await t.evaluate(bytes=>DSWhiteboardModel.formatBytes(bytes),info.total_bytes);
-        assert.ok((await t.locator(`#boardSelect option[value="${first.id}"]`).innerText()).includes(size));
+        assert.ok((await t.locator(`#boardChoices [data-board="${first.id}"]`).textContent()).includes(size));
         await guest.goto(base+'/tablica.html#access='+token);await guest.locator('#boardLibraryList').waitFor();
         const row=guest.locator(`[data-board="${first.id}"]`);await row.waitFor();assert.equal(await row.locator('.board-library-size').innerText(),size);
         for(const width of [320,390,768,1440]){
@@ -65,14 +72,14 @@ async function main(){
             if(width===390)await guest.screenshot({path:path.join(out,'whiteboard-library-sizes-mobile-20261129.png'),scale:'css'});
         }
         await row.click();await idle(guest);
-        t.once('dialog',dialog=>dialog.dismiss());await t.locator('#boardSelect').selectOption('__delete__');await api(teacher,route);
+        t.once('dialog',dialog=>dialog.dismiss());await t.locator('#boardSelect').click();await t.locator('#pickerDeleteBoard').click();await api(teacher,route);
         await t.route(url=>new URL(url).pathname===route,async request=>{
             if(request.request().method()!=='DELETE'){await request.continue();return;}
             const response=await request.fetch();await t.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
             await t.waitForTimeout(150);await request.fulfill({response});
         });
         const deletion=t.waitForResponse(r=>new URL(r.url()).pathname===route&&r.request().method()==='DELETE');
-        t.once('dialog',dialog=>dialog.accept());await t.locator('#boardSelect').selectOption('__delete__');assert.equal((await deletion).status(),200);
+        t.once('dialog',dialog=>dialog.accept());await t.locator('#boardSelect').click();await t.locator('#pickerDeleteBoard').click();assert.equal((await deletion).status(),200);
         await t.waitForFunction(id=>document.querySelector('#boardSelect').value===id,second.id);assert.equal(await t.locator('#accessGate').isVisible(),false);
         await guest.locator('#accessGate').filter({hasText:'Ta tablica została usunięta.'}).waitFor();
         await guest.getByRole('link',{name:'Lista tablic',exact:true}).click();await guest.locator(`[data-board="${second.id}"]`).waitFor();assert.equal(await guest.locator(`[data-board="${first.id}"]`).count(),0);
@@ -81,7 +88,7 @@ async function main(){
         page.once('dialog',dialog=>dialog.dismiss());await meta.getByRole('button',{name:'Usuń tablicę: '+second.title,exact:true}).click();await api(admin,'/api/boards/'+second.id);
         const removed=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/admin/boards/'+second.id&&r.request().method()==='DELETE');
         page.once('dialog',dialog=>dialog.accept());await meta.getByRole('button',{name:'Usuń tablicę: '+second.title,exact:true}).click();assert.equal((await removed).status(),200);
-        await page.waitForFunction(topic=>![...document.querySelectorAll('#boardStorageRows strong')].some(n=>n.textContent===topic),second.title);
+        await page.waitForFunction(topic=>![...document.querySelectorAll('#boardStorageRows .board-storage-open')].some(n=>n.textContent===topic),second.title);
         await api(admin,'/api/boards/'+second.id,null,'GET',404);
         assert.deepEqual(errors,[]);console.log(JSON.stringify({teacherAccountCreated:true,randomPasswordLogin:true,copyCredentials:true,adminDefault:true,teacherSelection:true,teacherCreatedStudent:true,boardSizes:true,confirmedRemoval:true,deletionPollingRace:true,deletedBoardNotice:true,studentLinkPreserved:true,adminRemoval:true,responsive:true,errors},null,2));
     }finally{for(const context of contexts)await context.close();await browser.close();}

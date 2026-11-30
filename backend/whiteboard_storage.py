@@ -70,6 +70,10 @@ def init_whiteboard_db(db):
         db.execute("ALTER TABLE wb_boards ADD COLUMN IF NOT EXISTS owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE")
     elif "owner_id" not in {row["name"] for row in db.execute("PRAGMA table_info(wb_boards)").fetchall()}:
         db.execute("ALTER TABLE wb_boards ADD COLUMN owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE")
+    if database_engine() == 'postgres':
+        db.execute('ALTER TABLE wb_boards ADD COLUMN IF NOT EXISTS lesson_started_at TEXT')
+    elif 'lesson_started_at' not in {row['name'] for row in db.execute('PRAGMA table_info(wb_boards)').fetchall()}:
+        db.execute('ALTER TABLE wb_boards ADD COLUMN lesson_started_at TEXT')
     db.execute("CREATE INDEX IF NOT EXISTS idx_wb_owner ON wb_boards(owner_id,updated_at)")
     db.execute("CREATE INDEX IF NOT EXISTS idx_wb_owner_created ON wb_boards(owner_id,created_at DESC,id DESC)")
     if database_engine() == "postgres":
@@ -606,13 +610,16 @@ def move_objects(board_id,data):
 
 
 def heartbeat(board_id, client_id, user_id):
-    board_by_id(board_id)
+    board=board_by_id(board_id)
     now = time.time()
     execute("DELETE FROM wb_presence WHERE last_seen<?", (now - 90,))
     execute("""INSERT INTO wb_presence(board_id,client_id,user_id,last_seen) VALUES(?,?,?,?)
         ON CONFLICT(board_id,client_id) DO UPDATE SET user_id=excluded.user_id,last_seen=excluded.last_seen""",
         (board_id, checked_key(client_id), user_id, now))
+    if user_id==board['owner_id'] and not board['lesson_started_at']:
+        execute('UPDATE wb_boards SET lesson_started_at=? WHERE id=? AND lesson_started_at IS NULL',(now_iso(),board_id))
     get_db().commit()
+    return execute('SELECT lesson_started_at FROM wb_boards WHERE id=?',(board_id,)).fetchone()['lesson_started_at']
 
 
 def store_image(board_id, image_id, raw, mime):

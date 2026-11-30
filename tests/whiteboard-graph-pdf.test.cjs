@@ -17,15 +17,15 @@ test('absolute values and bounded LaTeX normalize into safe real graph expressio
 });
 test('diagram origins snap to the visible background grid at every zoom level',()=>{
     for(const scale of [.15,.64,.8,1,1.25,2,4])for(const shape of ['axes','number-line']){
-        const value=M.snapDiagram({type:'diagram',shape,x:317,y:431,width:448,height:392},scale);
-        for(const coord of [value.x+224,value.y+196])assert.ok(Math.abs(coord*scale/28-Math.round(coord*scale/28))<1e-8);
+        const value=M.snapDiagram({type:'diagram',shape,x:317,y:431,width:448,height:392});
+        for(const coord of [value.x+224,value.y+196])assert.ok(Math.abs(coord/28-Math.round(coord/28))<1e-8);
         for(const x of [-100,0,6990]){
-            const edge=M.snapDiagram({...value,x,y:-100},scale);
+            const edge=M.snapDiagram({...value,x,y:-100});
             assert.ok(edge.x>=-1e-8&&edge.x+edge.width<=M.boardWidth+1e-8&&edge.y>=-1e-8);
-            for(const coord of [edge.x+224,edge.y+196])assert.ok(Math.abs(coord*scale/28-Math.round(coord*scale/28))<1e-8);
+            for(const coord of [edge.x+224,edge.y+196])assert.ok(Math.abs(coord/28-Math.round(coord/28))<1e-8);
         }
     }
-    const js=fs.readFileSync('static/whiteboard.js','utf8');assert.match(js,/backgroundSize = '28px 28px'/);
+    const js=fs.readFileSync('static/whiteboard.js','utf8');assert.match(js,/backgroundSize = `\$\{28\*scale\}px \$\{28\*scale\}px`/);
     assert.match(js,/snapped=M.snapDiagram\(\{\.\.\.anchor.before/);assert.match(js,/\['pen','erase','line'\]\.includes\(value.type\)/);
 });
 test('PDF pages preserve a single coordinate column and complete text blocks',()=>{

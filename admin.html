@@ -14,9 +14,9 @@
 <title>Panel Admina</title>
 
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="nav.css?v=20261020-passive-notices">
+<link rel="stylesheet" href="nav.css?v=20261129-teacher-session">
 <link rel="stylesheet" href="static/admin-training.css?v=20261115">
-<link rel="stylesheet" href="static/admin-board-storage.css?v=20261129-delete">
+<link rel="stylesheet" href="static/admin-board-storage.css?v=20261129-open-board">
 
 <style>
 :root {
@@ -95,7 +95,7 @@ body {
 
 .student-form-fields {
     display: grid;
-    grid-template-columns: minmax(0, 1.6fr) repeat(4, minmax(0, 1fr)) auto;
+    grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)) auto;
     align-items: end;
     gap: 10px;
 }
@@ -119,7 +119,6 @@ body {
     text-align: center;
 }
 .student-form-fields > .btn { height: 40px; min-height: 40px; min-width: 140px; }
-@media(min-width:901px) { .teacher-panel .student-form-fields { grid-template-columns:minmax(0,1.6fr) repeat(3,minmax(0,1fr)) auto; } }
 
 .admin-tabs {
     display: flex;
@@ -394,6 +393,9 @@ select:focus,
     font-size: 14px;
     overflow-wrap: anywhere;
 }
+
+.credential-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px 16px; }
+.credential-actions a { color:var(--blue-text); font-size:13px; font-weight:600; text-underline-offset:3px; }
 
 .table-wrap {
     overflow-x: auto;
@@ -2415,6 +2417,11 @@ footer {
 .teacher-form h3 { flex-basis:100%; margin:0; }
 .teacher-form label { display:grid; gap:6px; flex:1 1 180px; font-size:12px; }
 .teacher-form input { width:100%; min-width:0; padding:9px; border:1px solid #d6deea; border-radius:3.4px; }
+.teacher-add-student { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:12px; }
+.teacher-add-student select { flex:1 1 220px; min-width:0; max-width:420px; height:36px; padding:5px 8px; border:1px solid var(--line); border-radius:3.4px; background:white; }
+.teacher-add-student [role="status"] { flex-basis:100%; color:var(--red-text); font-size:12px; }
+.teacher-claim-panel { margin:16px 0; padding:12px 0; border-block:1px solid var(--line); }
+.teacher-claim-panel summary { cursor:pointer; font-size:14px; font-weight:600; }
 @media(max-width:600px) { .teacher-students > div { align-items:start; flex-direction:column; } }
 </style>
 </head>
@@ -2478,6 +2485,15 @@ footer {
             </template>
         </section>
 
+        <details class="teacher-claim-panel" id="teacherAssignPanel" hidden>
+            <summary>Przypisz istniejącego ucznia</summary>
+            <form id="claimStudentForm" class="teacher-add-student">
+                <select id="unassignedStudent" aria-label="Uczeń bez przypisanego nauczyciela" required></select>
+                <button id="claimStudentButton" class="btn secondary" type="submit">Przypisz</button>
+                <button id="refreshUnassignedStudents" class="btn secondary" type="button" title="Odśwież listę uczniów" aria-label="Odśwież listę uczniów"><img src="static/icons/board/redo-2.svg" width="16" height="16" alt=""></button>
+                <span id="claimStudentStatus" role="status"></span>
+            </form>
+        </details>
         <form class="panel" id="studentForm">
             <h2>Dodaj ucznia</h2>
             <div class="student-form-fields">
@@ -2508,10 +2524,6 @@ footer {
                     <label for="studentPassword">Hasło startowe</label>
                     <input id="studentPassword" name="password" minlength="8" maxlength="128" autocomplete="new-password">
                 </div>
-                <div class="field" id="studentTeacherField" hidden>
-                    <label for="studentTeacher">Nauczyciel</label>
-                    <select id="studentTeacher" name="teacher_id" disabled></select>
-                </div>
                 <button class="btn" type="submit">Dodaj ucznia</button>
             </div>
             <div class="credentials-box" id="credentialsBox" aria-live="polite">
@@ -2528,7 +2540,10 @@ footer {
                     <span>Link rodzica</span>
                     <strong id="credentialsParentLink"></strong>
                 </div>
-                <button class="btn secondary" type="button" id="copyCredentialsBtn">Kopiuj dane</button>
+                <div class="credential-actions">
+                    <button class="btn secondary" type="button" id="copyCredentialsBtn">Kopiuj dane</button>
+                    <a id="studentLoginPage" href="login.html" target="_blank" rel="noopener noreferrer">Strona logowania</a>
+                </div>
             </div>
             <div class="status-box" id="adminStatus" role="status" aria-live="polite"></div>
         </form>
@@ -2548,7 +2563,10 @@ footer {
             <h3 id="teacherCredentialsTitle">Utworzono konto nauczyciela</h3>
             <div class="credential-row"><span>Login</span><strong id="teacherCredentialsLogin"></strong></div>
             <div class="credential-row"><span>Hasło</span><strong id="teacherCredentialsPassword"></strong></div>
-            <button class="btn secondary" type="button" id="copyTeacherCredentials">Kopiuj dane</button>
+            <div class="credential-actions">
+                <button class="btn secondary" type="button" id="copyTeacherCredentials">Kopiuj dane</button>
+                <a id="teacherLoginPage" href="login.html" target="_blank" rel="noopener noreferrer">Strona logowania</a>
+            </div>
         </div>
         <p id="teacherStatus" role="status"></p>
     </section>
@@ -2738,11 +2756,12 @@ footer {
     </nav>
 </footer>
 
-<script src="static/auth.js?v=20261128-role-navigation"></script>
+<script src="static/auth.js?v=20261129-teacher-session"></script>
 <script src="static/course-videos.js?v=20261014-mp6-eq"></script>
 <script src="static/admin-training.js?v=20261125-active-topics"></script>
-<script src="static/admin-teachers.js?v=20261129-accounts-default-owner"></script>
-<script src="static/admin-board-storage.js?v=20261129-delete"></script>
+<script src="static/admin-teachers.js?v=20261129-assignment-panels"></script>
+<script src="static/teacher-student-assignment.js?v=20261129-unassigned"></script>
+<script src="static/admin-board-storage.js?v=20261129-open-board"></script>
 <script>
 const levelLabels = {
     matura_podstawowa: "Matura podstawowa",
@@ -2945,7 +2964,7 @@ function parentLinkFromToken(token){
 function showCredentials(title, student, password, parentAccessToken = ""){
     const parentLink = parentLinkFromToken(parentAccessToken);
 
-    lastCredentialsText = `Login: ${student.email}\nHasło: ${password}`;
+    lastCredentialsText = `Login: ${student.email}\nHasło: ${password}\nLogowanie: ${document.getElementById("studentLoginPage").href}`;
 
     credentialsTitle.innerText = title;
     credentialsLogin.innerText = student.email;
@@ -3291,8 +3310,8 @@ async function copyStudentCredentials(student){
     }
 
     const text = password
-        ? `Login: ${student.email}\nHasło: ${password}`
-        : `Login: ${student.email}\nHasło: niedostępne - nadaj nowe`;
+        ? `Login: ${student.email}\nHasło: ${password}\nLogowanie: ${document.getElementById("studentLoginPage").href}`
+        : `Login: ${student.email}\nHasło: niedostępne - nadaj nowe\nLogowanie: ${document.getElementById("studentLoginPage").href}`;
 
     try {
         await navigator.clipboard.writeText(text);
@@ -3871,7 +3890,6 @@ function renderStudents(){
         access.append(checkbox, accessLabel);
         account.append(accountHeading, dates, buildProgressCell(student).firstElementChild, access, actions);
         if(!isPanelAdmin){access.remove();actions.remove();}
-        else if(teacherPanel) account.appendChild(teacherPanel.assignment(student));
         overviewGrid.append(credentials, account);
         overview.append(overviewSummary, overviewGrid);
         expanded.append(progressDetail, overview);
@@ -6776,7 +6794,6 @@ studentForm.addEventListener("submit", async event => {
         password: formData.get("password"),
         learning_mode: formData.get("learning_mode") || "course"
     };
-    if(isPanelAdmin && formData.get('teacher_id')) payload.teacher_ids=[Number(formData.get('teacher_id'))];
 
     try {
         const data = await apiFetch("/api/admin/students", {
@@ -6785,7 +6802,6 @@ studentForm.addEventListener("submit", async event => {
         });
 
         studentForm.reset();
-        teacherPanel?.resetSelection();
         setStudentLevel("matura_podstawowa");
         rememberIssuedPassword(data.student, data.temporary_password, data.parent_access_token);
         showCredentials("Utworzono konto ucznia", data.student, data.temporary_password, data.parent_access_token);
@@ -6862,7 +6878,8 @@ async function boot(){
     isPanelAdmin = session.user.role === "admin";
     document.body.classList.toggle("teacher-panel", !isPanelAdmin);
     document.querySelectorAll('.admin-tab-btn:not([data-admin-tab="students"])').forEach(button => {button.hidden = !isPanelAdmin;});
-    if(isPanelAdmin) teacherPanel = window.DSTeachers.create({reloadStudents:loadStudents});
+    if(isPanelAdmin) teacherPanel = window.DSTeachers.create({reloadStudents:loadStudents,getStudents:()=>students});
+    else window.DSTeacherAssignment.bind({reloadStudents:loadStudents});
     if(isPanelAdmin) boardStoragePanel = window.DSBoardStorage.create();
     settleAdminSession(true);
     if(isPanelAdmin) void loadAnalyticsBadge();

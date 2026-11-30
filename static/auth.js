@@ -235,6 +235,7 @@
         const logoutButton = nav.querySelector("[data-auth-logout]");
         const calculatorsLink = nav.querySelector("[data-auth-calculators]");
         const isAuthenticated = Boolean(user);
+        nav.dataset.authRole = user?.role || "guest";
 
         if(calculatorsLink) calculatorsLink.remove();
         let boardLink=nav.querySelector('[data-auth-board]');
@@ -291,13 +292,13 @@
         if(userLabel){
             const name = user?.display_name || user?.email || "Zalogowano";
 
-            userLabel.hidden = !isAuthenticated || user?.role === 'teacher';
+            userLabel.hidden = !isAuthenticated;
             userLabel.innerText = isAuthenticated ? `Zalogowano: ${name}` : "";
             userLabel.title = user?.email || name;
         }
 
         if(logoutButton){
-            logoutButton.hidden = !isAuthenticated || user?.role === 'teacher';
+            logoutButton.hidden = !isAuthenticated;
             logoutButton.onclick = window.logoutCurrentUser;
         }
 

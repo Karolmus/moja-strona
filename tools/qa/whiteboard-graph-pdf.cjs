@@ -37,12 +37,14 @@ async function main(){
         // Use the actual selection drag path, which used to miss snapping entirely.
         for(const zoom of [0,1,-2]){
             const button=zoom>0?'#zoomIn':'#zoomOut';for(let i=0;i<Math.abs(zoom);i++)await page.locator(button).click();
-            assert.equal(await page.locator('#boardPaper').evaluate(n=>getComputedStyle(n).backgroundSize),'28px 28px');
+            const scale=await page.evaluate(()=>Konva.stages[0].scaleX());
+            const spacing=await page.locator('#boardPaper').evaluate(n=>getComputedStyle(n).backgroundSize.split(' ').map(parseFloat));
+            for(const value of spacing)assert.ok(Math.abs(value-28*scale)<.001);
             const point=await page.evaluate(key=>{const s=Konva.stages[0],n=s.findOne('#'+key),p=n.getAbsolutePosition();return {x:p.x+280*s.scaleX(),y:p.y+196*s.scaleY(),scale:s.scaleX(),top:document.querySelector('#workspace').getBoundingClientRect().top};},graph.id);
             const moved=page.waitForResponse(r=>r.url().endsWith('/move')&&r.request().method()==='POST');
             await page.mouse.move(point.x,point.y+point.top);await page.mouse.down();await page.mouse.move(point.x+43,point.y+point.top+39,{steps:8});await page.mouse.up();await moved;await idle();
             const current=(await records(drawing)).find(c=>c.id===graph.id).object;
-            for(const value of [current.x+current.width/2,current.y+current.height/2])assert.ok(Math.abs(value*point.scale/28-Math.round(value*point.scale/28))<.001);
+            for(const value of [current.x+current.width/2,current.y+current.height/2])assert.ok(Math.abs(value/28-Math.round(value/28))<.001);
         }
         await page.locator('[data-tool="line"]').click();
         for(let i=0;i<2;i++){

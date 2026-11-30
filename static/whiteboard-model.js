@@ -67,9 +67,9 @@
         return `${new Intl.NumberFormat('pl-PL',{maximumFractionDigits:2}).format(bytes)} ${units[unit]}`;
     }
     const snap = n=>Math.round(n/28)*28;
-    function snapDiagram(value,scale=1,minY=0){
+    function snapDiagram(value,minY=0){
         if(value.type!=='diagram'||!['axes','number-line'].includes(value.shape)||value.rotation)return value;
-        const step=28/scale,cx=value.width/2,cy=value.height/2;
+        const step=28,cx=value.width/2,cy=value.height/2;
         const firstX=Math.ceil(cx/step),lastX=Math.floor((boardWidth-value.width+cx)/step),firstY=Math.ceil((minY+cy)/step);
         return {...value,x:Math.max(firstX,Math.min(lastX,Math.round((value.x+cx)/step)))*step-cx,
             y:Math.max(firstY,Math.round((value.y+cy)/step))*step-cy};
@@ -77,6 +77,10 @@
     const boardWidth=250*28;
     const clampX=x=>Math.max(0,Math.min(boardWidth,x));
     function viewX(x,scale,width){return boardWidth*scale<width?(width-boardWidth*scale)/2:Math.max(width-boardWidth*scale,Math.min(0,x));}
+    function viewY(y,scale,height,top,bottom,toolbarTop){
+        const upper=toolbarTop-top*scale,lower=Math.min(upper,height-(Math.max(top,bottom)+200*28)*scale);
+        return Math.max(lower,Math.min(upper,y));
+    }
     function bounds(value){
         let box;
         if(value.points){
@@ -223,5 +227,5 @@
         return {x:Math.round(left/display.width*source.width),y:Math.round(top/display.height*source.height),
             width:Math.round((right-left)/display.width*source.width),height:Math.round((bottom-top)/display.height*source.height)};
     }
-    return {applyChange,sameDrawing,simplifyPoints,shape,zoomAround,displayPixelRatio,formatBytes,snap,snapDiagram,boardWidth,clampX,viewX,bounds,rotation,fitTransform,selectionRect,linkedSelection,polynomial,polynomialPreset,bindFunctionRefs,graphDefinitions,topBoundary,graphShape,numberLineShape,pdfPages,pdfFilename,cropPixels};
+    return {applyChange,sameDrawing,simplifyPoints,shape,zoomAround,displayPixelRatio,formatBytes,snap,snapDiagram,boardWidth,clampX,viewX,viewY,bounds,rotation,fitTransform,selectionRect,linkedSelection,polynomial,polynomialPreset,bindFunctionRefs,graphDefinitions,topBoundary,graphShape,numberLineShape,pdfPages,pdfFilename,cropPixels};
 });

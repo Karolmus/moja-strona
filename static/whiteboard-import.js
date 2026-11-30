@@ -1,0 +1,119 @@
+(function(root,factory){
+    const api=factory();
+    if(typeof module==='object'&&module.exports)module.exports=api;else root.DSWhiteboardImport=api;
+})(typeof window==='object'?window:this,function(){
+    'use strict';
+    const imageLimit=4*1024*1024;
+    function pages(text,total){
+        const selected=new Set();
+        if(!Number.isInteger(total)||total<1||!String(text).trim())throw new Error('Wybierz strony.');
+        for(const part of String(text).split(',')){
+            const match=/^\s*(\d+)(?:\s*[-–]\s*(\d+))?\s*$/.exec(part);
+            if(!match)throw new Error('Podaj strony, np. 1, 3-5.');
+            const first=Number(match[1]),last=Number(match[2]||match[1]);
+            if(first<1||last>total||first>last)throw new Error('Nieprawidłowy zakres stron.');
+            if(last-first>=30)throw new Error('Jednorazowo wstaw maksymalnie 30 stron.');
+            for(let i=first;i<=last;i++)selected.add(i);
+            if(selected.size>30)throw new Error('Jednorazowo wstaw maksymalnie 30 stron.');
+        }
+        return [...selected].sort((a,b)=>a-b);
+    }
+    const encode=(canvas,type,quality)=>new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('Nie udało się przygotować obrazu.')),type,quality));
+    async function compressedCanvas(source,original=null){
+        const canvas=document.createElement('canvas');
+        try{
+            let ratio=Math.min(1,4096/Math.max(source.width,source.height),Math.sqrt(12000000/(source.width*source.height)));
+            for(let attempt=0;attempt<5;attempt++){
+                canvas.width=Math.max(1,Math.round(source.width*ratio));canvas.height=Math.max(1,Math.round(source.height*ratio));
+                const context=canvas.getContext('2d');context.imageSmoothingQuality='high';context.drawImage(source,0,0,canvas.width,canvas.height);
+                const webp=await encode(canvas,'image/webp',.94);
+                // Keep an already smaller original instead of repeatedly recompressing it.
+                if(original&&ratio===1&&original.size<=imageLimit&&original.size<=webp.size*1.1)return original;
+                if(webp.size<=imageLimit)return webp;
+                ratio*=.75;
+            }
+            throw new Error('Nie udało się zmniejszyć obrazu do 4 MB.');
+        }finally{canvas.width=canvas.height=1;}
+    }
+    async function compress(file){
+        if(!file||file.size>32*1024*1024)throw new Error('Obraz może mieć maksymalnie 32 MB przed kompresją.');
+        const type=file.type||({'png':'image/png','jpg':'image/jpeg','jpeg':'image/jpeg','webp':'image/webp'}[String(file.name||'').split('.').pop().toLowerCase()]);
+        if(!['image/png','image/jpeg','image/webp'].includes(type))throw new Error('Wybierz PNG, JPG, WebP lub PDF.');
+        let image;try{image=await createImageBitmap(file);}catch(_error){throw new Error('Nieprawidłowy plik obrazu.');}
+        try{return await compressedCanvas(image,file);}finally{image.close();}
+    }
+    function bind(options){
+        const $=id=>document.getElementById(id),dialog=$('importPdfDialog');
+        let loading=null,doc=null,renderTask=null,token=null,busy=false,running=false,cancelled=false;
+        const message=text=>{$('importPdfMessage').textContent=text;};
+        const valid=()=>!cancelled&&options.token()===token;
+        async function close(){
+            cancelled=true;renderTask?.cancel();const previous=loading;loading=doc=renderTask=null;
+            dialog.close();$('importPdfPages').value='';message('');
+            try{await previous?.destroy();}catch(_error){}
+            finally{if(busy){busy=false;options.busy(false);}}
+        }
+        async function open(file){
+            if(busy||!options.ready())return;
+            if(file.size>50*1024*1024)throw new Error('PDF może mieć maksymalnie 50 MB.');
+            token=options.token();cancelled=false;busy=true;options.busy(true);$('insertPdfPages').disabled=true;
+            $('importPdfTitle').textContent=file.name||'PDF';$('importPdfCount').textContent='';$('importPdfPages').disabled=true;$('importPdfPages').value='';message('Wczytywanie...');dialog.showModal();
+            try{
+                const pdfjs=await import('./lib/pdfjs/pdf.mjs?v=6.5.438');
+                if(!valid())return;
+                pdfjs.GlobalWorkerOptions.workerSrc=new URL('static/lib/pdfjs/pdf.worker.mjs?v=6.5.438',document.baseURI).href;
+                const data=new Uint8Array(await file.arrayBuffer());if(!valid())return;
+                loading=pdfjs.getDocument({data,isEvalSupported:false,useWasm:false,disableFontFace:true,
+                    standardFontDataUrl:new URL('static/lib/pdfjs/standard_fonts/',document.baseURI).href});
+                const next=await loading.promise;if(!valid())return;doc=next;
+                $('importPdfCount').textContent=`Liczba stron: ${doc.numPages}`;$('importPdfPages').disabled=false;
+                $('importPdfPages').value=doc.numPages<=30?`1${doc.numPages>1?'-'+doc.numPages:''}`:'1';
+                $('insertPdfPages').disabled=false;message('');$('importPdfPages').focus();
+            }catch(error){if(valid())message(error.name==='PasswordException'?'PDF jest chroniony hasłem. Wybierz kopię bez hasła.':'Nie udało się wczytać PDF.');}
+        }
+        $('importPdfForm').addEventListener('submit',async event=>{
+            event.preventDefault();if(!doc||running||!valid())return;
+            let selected;try{selected=pages($('importPdfPages').value,doc.numPages);}catch(error){message(error.message);return;}
+            running=true;$('insertPdfPages').disabled=true;$('importPdfPages').disabled=true;
+            let inserted=0,at=options.position(),first=null;
+            try{
+                for(const number of selected){
+                    if(!valid())break;message(`Wstawianie: ${inserted+1} / ${selected.length}`);
+                    const page=await doc.getPage(number);if(!valid())break;
+                    const base=page.getViewport({scale:1}),scale=Math.min(2400/base.width,4096/Math.max(base.width,base.height),Math.sqrt(12000000/(base.width*base.height)));
+                    const viewport=page.getViewport({scale}),canvas=document.createElement('canvas');
+                    canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
+                    try{
+                        renderTask=page.render({canvasContext:canvas.getContext('2d'),viewport,background:'white'});await renderTask.promise;
+                        const blob=await compressedCanvas(canvas);if(!valid())break;
+                        const value=await options.insert(blob,at,true,valid);if(!value||!valid())break;
+                        first=first||value;at={x:at.x,y:value.y+value.height+84};inserted++;
+                        $('importPdfPages').value=selected.slice(inserted).join(', ');
+                    }finally{canvas.width=canvas.height=1;page.cleanup();renderTask=null;}
+                }
+                if(first&&valid())options.focus(first);
+                await close();if(inserted)options.toast(`Wstawiono stron: ${inserted}`);
+            }catch(error){
+                if(valid()){message(`${inserted?`Wstawiono ${inserted} stron. `:''}${error.message}`);$('insertPdfPages').disabled=false;$('importPdfPages').disabled=false;}
+            }finally{running=false;}
+        });
+        dialog.addEventListener('cancel',event=>{event.preventDefault();void close();});
+        $('cancelPdfImport').addEventListener('click',()=>void close());
+        async function insert(file){
+            if(!file||!options.ready())return;
+            try{if(file.type==='application/pdf'||/\.pdf$/i.test(file.name||''))await open(file);else await options.insert(file);}
+            catch(error){options.toast(error.message);}
+        }
+        $('insertDocument').addEventListener('click',()=>{if(options.ready())$('imageFile').click();});
+        $('imageFile').addEventListener('change',event=>{void insert(event.target.files[0]);event.target.value='';});
+        document.addEventListener('paste',event=>{
+            if(!options.ready()||document.querySelector('dialog[open]')||event.target.isContentEditable||/INPUT|TEXTAREA/.test(event.target.tagName))return;
+            const item=[...(event.clipboardData?.items||[])].find(item=>item.kind==='file'&&(item.type.startsWith('image/')||item.type==='application/pdf'));
+            if(item){event.preventDefault();void insert(item.getAsFile());}
+        });
+        $('boardCanvas').addEventListener('dragover',event=>event.preventDefault());
+        $('boardCanvas').addEventListener('drop',event=>{event.preventDefault();void insert(event.dataTransfer.files[0]);});
+        return {close};
+    }
+    return {pages,compress,compressedCanvas,bind};
+});

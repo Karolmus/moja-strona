@@ -30,7 +30,7 @@ test('tools show a pen cursor, accessible tooltips above panels and the requeste
     assert.match(css,/\.board-tool-tooltip[^}]*z-index: 10000/);
     assert.match(html,/Gumka punktowa/);assert.match(html,/Gumka obiektowa/);assert.doesNotMatch(html,/id="insertImage"/);
     assert.match(js,/Geometry\.icon/);assert.doesNotMatch(js,/\['ellipse','Elipsa'/);assert.doesNotMatch(js,/\['diagram:prism','Graniastosłup'/);
-    assert.match(js,/Dodaj zajęcia/);assert.match(js,/\$\("newBoard"\)\.addEventListener\("click",\(\)=>newBoardDialog\(\)\)/);
+    assert.match(html,/Dodaj zajęcia/);assert.match(js,/\$\("newBoard"\)\.addEventListener\("click",\(\)=>newBoardDialog\(\)\)/);
     assert.match(js,/context\.setTransform\(1,0,0,1,0,0\)/);
     assert.match(js,/applyChanges\(result\.changes\)/);
     assert.match(js,/encodeURIComponent\(requested\)\}\/info/);

@@ -23,7 +23,7 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from werkzeug.exceptions import HTTPException, NotFound
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash
-from teaching import can_manage_student, assign_student, assign_student_teachers, checked_teacher_ids, student_teacher_ids, list_teachers, delete_teacher
+from teaching import can_manage_student, assign_student, assign_student_teachers, checked_teacher_ids, student_teacher_ids, list_teachers, delete_teacher, unassigned_students, add_student_teacher
 
 from auth_storage import (
     INTEGRITY_ERRORS,
@@ -1359,6 +1359,35 @@ def api_admin_create_teacher(_admin):
             return api_error("Podaj imię i nazwisko nauczyciela.")
         teacher = create_user(data.get("email"), data["display_name"], password, role="teacher", level=None)
         return jsonify(teacher=public_user(teacher), temporary_password=password), 201
+    return safe(handler)
+
+
+@app.post('/api/admin/teachers/<int:user_id>/students')
+@require_admin
+def api_admin_assign_teacher_student(_admin,user_id):
+    def handler():
+        data=payload();student_id=data.get('student_id')
+        if type(student_id) is not int:return api_error('Wybierz ucznia.')
+        student=add_student_teacher(student_id,user_id)
+        if not student:return api_error('Nie znaleziono ucznia.',404)
+        return jsonify(student=student_payload(student))
+    return safe(handler)
+
+
+@app.get('/api/teacher/unassigned-students')
+@require_staff
+def api_teacher_unassigned_students(_user):
+    return jsonify(students=unassigned_students())
+
+
+@app.post('/api/teacher/students/<int:user_id>/assign')
+@require_staff
+def api_teacher_assign_student(user,user_id):
+    def handler():
+        if payload():return api_error('Nieprawidłowe dane przypisania.')
+        student=add_student_teacher(user_id,user['id'],only_unassigned=True)
+        if not student:return api_error('Uczeń został już przypisany lub nie jest dostępny.',409)
+        return jsonify(student=student_payload(student))
     return safe(handler)
 
 

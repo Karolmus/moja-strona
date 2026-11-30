@@ -25,23 +25,20 @@ test('renamed class titles refresh in place as plain text and empty libraries re
     app.render([{...board,title:'<img src=x onerror=alert(1)>'}]);assert.equal(app.elements.boardLibraryList.children[0],row);assert.equal(row.children[0].textContent,'<img src=x onerror=alert(1)>');assert.equal(row.children[0].children.length,0);
     app.render([]);assert.equal(app.elements.boardLibraryList.children.length,0);assert.equal(app.elements.boardLibraryColumns.hidden,true);assert.match(app.elements.boardLibraryStatus.textContent,/Nie masz jeszcze tablic/);
 });
-test('teacher board choices include the full weekday and creation date in Warsaw before the class title',()=>{
+test('teacher board choices keep full creation dates, sizes and topics in separate readable lines',()=>{
     const ctx={M,Intl,Date};vm.createContext(ctx);
-    const date=source.match(/const boardChoiceDate=(new Intl\.DateTimeFormat\([^;]+);/)[1];
-    const start=source.indexOf('    function boardChoiceLabel('),end=source.indexOf('\n    async function refreshRooms',start);
-    vm.runInContext('const boardChoiceDate='+date+';'+source.slice(start,end),ctx);
+    const picker=fs.readFileSync('static/whiteboard-room-picker.js','utf8');
+    const date=picker.match(/const date=(new Intl\.DateTimeFormat\([^;]+);/)[1];
+    vm.runInContext('const date='+date+';',ctx);
     for(const [stamp,label] of [
         ['2026-11-29T10:00:00Z','niedziela, 29.11.2026'],
         ['2026-01-31T23:30:00Z','niedziela, 01.02.2026'],
         ['2026-07-05T22:30:00Z','poniedziałek, 06.07.2026']
     ]){
-        ctx.board={title:'Funkcja liniowa',created_at:stamp,updated_at:'2026-12-01T12:00:00Z'};
-        assert.equal(vm.runInContext('boardChoiceLabel(board)',ctx),label+' · 0 B · Funkcja liniowa');
-        ctx.board.title='Nowy temat';assert.equal(vm.runInContext('boardChoiceLabel(board)',ctx),label+' · 0 B · Nowy temat');
+        ctx.stamp=stamp;assert.equal(vm.runInContext('date.format(new Date(stamp))',ctx),label);
     }
-    assert.match(source,/new Option\(boardChoiceLabel\(board\),board.id\)/);
-    assert.match(source,/label=boardChoiceLabel\(result.board\)/);
-    assert.match(source,/if\(option&&option.text!==label\)option.text=label/);
+    assert.match(picker,/topic.textContent=room.title/);assert.match(picker,/formatBytes\(room.total_bytes/);
+    assert.match(picker,/item.append\(topic,details\)/);assert.match(source,/roomPicker\?\.rooms\(rooms,boardId,ownerId\)/);
 });
 test('library and teacher labels update the total size next to the original creation date',()=>{
     const app=library(),board={id:'one',title:'Funkcje',created_at:'2026-11-29T08:00:00Z',storage_bytes:500,total_bytes:3500};app.render([board]);

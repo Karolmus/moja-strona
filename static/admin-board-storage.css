@@ -14,6 +14,9 @@
 .board-storage-meta { display:flex; align-items:center; flex-wrap:wrap; gap:4px 10px; margin-top:4px; color:var(--muted); font-size:11px; }
 .board-storage-meta time { font-size:11px; }
 .board-storage-meta > span { font-variant-numeric:tabular-nums; }
+.board-storage-open { display:inline-block; font-weight:600; color:var(--blue-text); text-decoration:none; }
+.board-storage-open:hover { text-decoration:underline; text-underline-offset:3px; }
+.board-storage-open:focus-visible { outline:2px solid var(--blue-text); outline-offset:3px; }
 .board-storage-delete.btn { display:grid; place-items:center; width:26px; height:26px; min-height:26px; padding:4px; }
 .board-storage-delete img { width:16px; height:16px; }
 .board-storage-pages { display:flex; gap:10px; align-items:center; justify-content:flex-end; font-size:12px; }

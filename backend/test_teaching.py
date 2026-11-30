@@ -153,6 +153,47 @@ class TeachingTests(TestCase):
         self.assertEqual(teacher['email'],f'anna{suffix}_maria_zolc_kowalska')
         self.assertNotEqual(reserved['id'],student['id'])
 
+    def test_teacher_can_only_list_and_claim_active_unassigned_students_without_private_account_data(self):
+        with app.app_context():
+            free=self.account('student');blocked=self.account('student')
+            from auth_storage import execute,get_db
+            execute('UPDATE users SET is_active=? WHERE id=?',(False,blocked['id']));get_db().commit()
+        headers=self.headers(self.teacher)
+        listing=self.client.get('/api/teacher/unassigned-students',headers=headers)
+        self.assertEqual(listing.status_code,200);rows=listing.get_json()['students'];ids={row['id'] for row in rows}
+        self.assertIn(free['id'],ids)
+        for user in [self.student,self.other,blocked]:self.assertNotIn(user['id'],ids)
+        self.assertTrue(all(set(row)=={'id','display_name','level'} for row in rows))
+        route=f"/api/teacher/students/{free['id']}/assign"
+        self.assertEqual(self.client.post(route,headers=self.headers(self.student),json={}).status_code,403)
+        result=self.client.post(route,headers=headers,json={})
+        self.assertEqual(result.status_code,200,result.get_json());self.assertEqual(result.get_json()['student']['teacher_ids'],[self.teacher['id']])
+        self.assertEqual(self.client.post(route,headers=self.headers(self.other_teacher),json={}).status_code,409)
+        for user in [self.other,blocked,self.admin]:
+            self.assertEqual(self.client.post(f"/api/teacher/students/{user['id']}/assign",headers=headers,json={}).status_code,409)
+        self.assertEqual(self.client.get('/api/teacher/unassigned-students',headers=self.headers(self.student)).status_code,403)
+
+    def test_admin_assigns_from_teacher_list_without_removing_other_teachers(self):
+        route=f"/api/admin/teachers/{self.other_teacher['id']}/students"
+        body={'student_id':self.student['id']}
+        self.assertEqual(self.client.post(route,headers=self.headers(self.teacher),json=body).status_code,403)
+        for _ in range(2):
+            result=self.client.post(route,headers=self.headers(self.admin),json=body)
+            self.assertEqual(result.status_code,200,result.get_json())
+            self.assertEqual(result.get_json()['student']['teacher_ids'],sorted([self.teacher['id'],self.other_teacher['id']]))
+        self.assertEqual(self.client.post(route,headers=self.headers(self.admin),json={'student_id':True}).status_code,400)
+
+    def test_two_teachers_cannot_claim_the_same_unassigned_student(self):
+        with app.app_context():free=self.account('student')
+        route=f"/api/teacher/students/{free['id']}/assign"
+        def claim(teacher):
+            client=app.test_client()
+            return client.post(route,headers=self.headers(teacher),json={}).status_code
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            statuses=list(pool.map(claim,[self.teacher,self.other_teacher]))
+        self.assertEqual(sorted(statuses),[200,409])
+        with app.app_context():self.assertEqual(len(student_teacher_ids(free['id'])),1)
+
     def test_teacher_cannot_manage_global_accounts_and_services(self):
         headers=self.headers(self.teacher);student=self.student['id']
         routes=[('get','/api/admin/teachers'),('post','/api/admin/teachers'),

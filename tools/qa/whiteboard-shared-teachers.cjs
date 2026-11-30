@@ -28,30 +28,34 @@ async function main(){
     const idle=page=>page.locator('#boardApp[data-pending="false"]').waitFor();
     try{
         const a=await open(admin);await a.goto(base+'/admin.html');await a.locator('#student-toggle-'+pupil.id).waitFor();
-        await a.locator('#student-toggle-'+pupil.id).click();await a.locator('.student-account-panel summary').click();
-        const field=a.locator(`.student-account-panel[data-student-id="${pupil.id}"] .teacher-assignment`);
+        await a.locator('[data-admin-tab="teachers"]').click();
+        const field=a.locator(`.teacher-students > div[data-student-id="${pupil.id}"] .teacher-assignment`).first();
         assert.equal(await field.locator(`input[value="${first.user.id}"]`).isChecked(),true);
         const assigned=a.waitForResponse(r=>new URL(r.url()).pathname===`/api/admin/students/${pupil.id}`&&r.request().method()==='PATCH');
         await field.locator(`input[value="${second.user.id}"]`).check();
         assert.deepEqual((await (await assigned).json()).student.teacher_ids.sort((a,b)=>a-b),[first.user.id,second.user.id].sort((a,b)=>a-b));
         await a.waitForFunction(async id=>{const data=await window.apiFetch('/api/admin/students');return data.students.find(s=>s.id===id)?.teacher_ids.length===2;},pupil.id);
-        await a.locator(`.student-account-panel[data-student-id="${pupil.id}"] input[value="${second.user.id}"]:checked`).waitFor();
+        await a.locator(`.teacher-students > div[data-student-id="${pupil.id}"] input[value="${second.user.id}"]:checked`).first().waitFor();
         const t=await open(first),u=await open(second),adminBoard=await open(admin),s=await open(student),guest=await open(null);
         for(const page of [t,u,adminBoard,s]){await page.goto(base+'/tablica.html?board='+board.id);await idle(page);}
         await guest.goto(base+'/tablica.html?board='+board.id+'#access='+link);await idle(guest);
         const fmt=new Intl.DateTimeFormat('pl-PL',{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23',timeZone:'Europe/Warsaw'});
         for(const page of [t,u,adminBoard]){
+            assert.equal(await page.locator('#boardClock').isVisible(),false);
+            assert.equal(await page.locator('#boardStopwatch').isVisible(),true);
+        }
+        for(const page of [s,guest]){
             assert.equal(await page.locator('#boardClock').isVisible(),true);
+            assert.equal(await page.locator('#boardStopwatch').isVisible(),false);
             const value=await page.locator('#boardClock').evaluate(clock=>({text:clock.textContent,date:clock.dateTime}));assert.equal(value.text,fmt.format(new Date(value.date)));
         }
-        for(const page of [s,guest])assert.equal(await page.locator('#boardClock').isVisible(),false);
-        await t.bringToFront();const old=await t.locator('#boardClock').innerText();await t.waitForFunction(text=>document.querySelector('#boardClock').textContent!==text,old,{timeout:4000});
+        await s.bringToFront();const old=await s.locator('#boardClock').innerText();await s.waitForFunction(text=>document.querySelector('#boardClock').textContent!==text,old,{timeout:4000});
         const both=(await api(second,'/api/boards/students')).students;assert.equal(both.filter(row=>row.id===pupil.id).length,1);
         const stroke=await api(second,route+'/objects',{id:crypto.randomUUID(),op_id:crypto.randomUUID(),expected_version:0,object:{type:'pen',x:200,y:300,color:'#2563eb',stroke:3,points:[0,0,100,20,150,0]}});
         await t.waitForFunction(id=>!!Konva.stages[0].findOne('#'+id),stroke.change.id);
         for(const width of [320,390,768,1440]){
             await u.setViewportSize({width,height:900});await u.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-            const layout=await u.locator('.zoom-toolbar').evaluate(bar=>{const box=bar.getBoundingClientRect(),clock=document.getElementById('boardClock').getBoundingClientRect();return{overflow:document.documentElement.scrollWidth>innerWidth,outside:box.x<0||box.right>innerWidth+1,clockFits:clock.width>=70&&clock.x>=box.x&&clock.right<=box.right};});
+            const layout=await u.locator('.board-header').evaluate(bar=>{const box=bar.getBoundingClientRect(),clock=document.getElementById('boardStopwatch').getBoundingClientRect();return{overflow:document.documentElement.scrollWidth>innerWidth,outside:box.x<0||box.right>innerWidth+1,clockFits:clock.width>=70&&clock.x>=box.x&&clock.right<=box.right};});
             assert.deepEqual(layout,{overflow:false,outside:false,clockFits:true},JSON.stringify({width,layout}));
             if(width===390||width===1440)await u.screenshot({path:path.join(out,`whiteboard-staff-clock-${width}-20261129.png`),scale:'css'});
             await a.setViewportSize({width,height:900});assert.equal(await a.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
@@ -65,7 +69,7 @@ async function main(){
         await a.locator('[data-admin-tab="teachers"]').click();
         await a.waitForFunction(({teacher,student})=>!!document.querySelector(`.teacher-entry [data-student-id="${student}"] input[value="${teacher}"]:checked`),{teacher:second.user.id,student:pupil.id});
         assert.deepEqual(errors,[]);
-        console.log(JSON.stringify({staffClock:true,clockUpdates:true,studentClockHidden:true,permanentLinkClockHidden:true,multiTeacherCheckboxes:true,bothTeachersHaveAccess:true,sharedBoardSync:true,independentRemoval:true,permanentLinkPreserved:true,responsive:true,errors},null,2));
+        console.log(JSON.stringify({staffStopwatch:true,clockUpdates:true,studentClock:true,permanentLinkClock:true,multiTeacherCheckboxes:true,bothTeachersHaveAccess:true,sharedBoardSync:true,independentRemoval:true,permanentLinkPreserved:true,responsive:true,errors},null,2));
     }finally{for(const context of contexts)await context.close();await browser.close();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

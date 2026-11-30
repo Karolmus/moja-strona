@@ -157,8 +157,8 @@ def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
         def presence(user, board_id):
             authorize_board(user,board_id)
             data = request.get_json(silent=True)
-            heartbeat(board_id, data.get("client_id") if isinstance(data, dict) else None, user["id"])
-            return jsonify(ok=True,members=participants(board_id))
+            started=heartbeat(board_id, data.get("client_id") if isinstance(data, dict) else None, user["id"])
+            return jsonify(ok=True,members=participants(board_id),lesson_started_at=started)
 
         @board.post("/<board_id>/live")
         @guard

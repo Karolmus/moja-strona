@@ -106,6 +106,30 @@ def assign_student(student_id, teacher_id):
     return assign_student_teachers(student_id,[] if teacher_id is None else [teacher_id])
 
 
+def unassigned_students():
+    return [dict(row) for row in execute('''SELECT id,display_name,level FROM users u
+        WHERE role='student' AND is_active=? AND teacher_id IS NULL
+        AND NOT EXISTS(SELECT 1 FROM student_teachers st WHERE st.student_id=u.id)
+        ORDER BY display_name,id''',(True,)).fetchall()]
+
+
+def add_student_teacher(student_id, teacher_id, only_unassigned=False):
+    checked_teacher_ids([teacher_id])
+    db=get_db()
+    try:
+        conditions=" AND teacher_id IS NULL AND is_active=? AND NOT EXISTS(SELECT 1 FROM student_teachers st WHERE st.student_id=users.id)" if only_unassigned else ''
+        values=(student_id,True) if only_unassigned else (student_id,)
+        # Lock the student before reading assignments; the legacy primary also prevents two simultaneous claims.
+        student=execute("UPDATE users SET teacher_id=teacher_id WHERE id=? AND role='student'"+conditions+' RETURNING id',values).fetchone()
+        if not student:
+            db.rollback();return None
+        execute('INSERT INTO student_teachers(student_id,teacher_id) VALUES(?,?) ON CONFLICT(student_id,teacher_id) DO NOTHING',(student_id,teacher_id))
+        execute('UPDATE users SET teacher_id=COALESCE(teacher_id,?) WHERE id=?',(teacher_id,student_id))
+        db.commit();return get_user_by_id(student_id)
+    except Exception:
+        db.rollback();raise
+
+
 def list_teachers():
     teachers = [public_user(row) for row in execute("SELECT * FROM users WHERE role IN ('teacher','admin') ORDER BY CASE WHEN role='admin' THEN 0 ELSE 1 END,display_name,id")]
     by_id = {teacher["id"]: teacher for teacher in teachers}

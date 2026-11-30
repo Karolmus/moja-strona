@@ -135,7 +135,7 @@ test('notice styles dock at the bottom, reserve space and stay responsive on eve
     const page = fs.readFileSync(file, 'utf8');
     if (!page.includes('static/analytics.js')) continue;
     assert(page.indexOf('static/auth.js') < page.indexOf('static/analytics.js'), file);
-    assert(page.includes('nav.css?v=20261020-passive-notices'), file);
+    assert(page.includes('nav.css?v=20261129-teacher-session'), file);
     assert(page.includes('static/analytics.js?v=20261020-passive-notices'), file);
   }
 });

@@ -26,7 +26,7 @@ test('the default pen width and its slider both start at three',()=>{
     assert.match(js,/let tool = "pen", color = "#202631", stroke = 3,/);
 });
 test('all normal viewport changes respect the top boundary and mouse-wheel dragging preserves the active tool',()=>{
-    assert.match(js,/if\(!exporting\)stage\.y\(Math\.min\(stage\.y\(\),workspaceTop\(\)-boardTop\*stage\.scaleY\(\)\)\)/);
+    assert.match(js,/stage\.y\(M\.viewY\(stage\.y\(\),stage\.scaleY\(\),stage\.height\(\),boardTop,boardBottom,workspaceTop\(\)\)\)/);
     assert.match(js,/event\.button!==1\|\|!boardId/);
     assert.match(js,/gesture=\{type:'middle-pan'\}/);
     assert.match(js,/setTool\(tool,true\);status\(\)/);

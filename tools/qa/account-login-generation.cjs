@@ -17,7 +17,8 @@ async function main(){
         await page.goto(base+'/admin.html');await page.waitForFunction(()=>adminSessionVerified);return page;
     }
     try{
-        const page=await open(admin);await page.locator('#studentTeacher:not([disabled])').waitFor();
+        const page=await open(admin);
+        await page.evaluate(()=>{Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.qaCopiedCredentials=text;}}});});
         const name='Łucja'+suffix+' Żółć',expected='lucja'+suffix+'.z',teacherLogin='lucja'+suffix+'_zolc';
         async function createStudent(target,displayName,explicit=''){
             await target.locator('#displayName').fill(displayName);await target.locator('#studentEmail').fill(explicit);
@@ -29,6 +30,8 @@ async function main(){
             await target.waitForFunction(()=>!document.querySelector('#displayName').value);return data;
         }
         const first=await createStudent(page,name);assert.equal(first.student.email,expected);await login(expected,first.temporary_password);
+        await page.locator('#studentLoginPage').waitFor();assert.equal(await page.locator('#studentLoginPage').evaluate(link=>link.href),base+'/login.html');
+        await page.locator('#copyCredentialsBtn').click();assert.equal(await page.evaluate(()=>window.qaCopiedCredentials),`Login: ${expected}\nHasło: ${first.temporary_password}\nLogowanie: ${base}/login.html`);
         const second=await createStudent(page,name);assert.equal(second.student.email,expected+'2');
         const explicit='custom-login-'+suffix;assert.equal((await createStudent(page,name,explicit)).student.email,explicit);
         await page.locator('[data-admin-tab="teachers"]').click();
@@ -38,6 +41,8 @@ async function main(){
         await page.locator('#teacherForm [type="submit"]').click();const teacherResponse=await teacherPending;assert.equal(teacherResponse.status(),201);
         const tutor=await teacherResponse.json();assert.equal(tutor.teacher.email,teacherLogin);
         await page.locator('#teacherCredentials.active').waitFor();assert.equal(await page.locator('#teacherCredentialsLogin').innerText(),tutor.teacher.email);await login(tutor.teacher.email,tutor.temporary_password);
+        await page.locator('#teacherLoginPage').waitFor();assert.equal(await page.locator('#teacherLoginPage').evaluate(link=>link.href),base+'/login.html');
+        await page.locator('#copyTeacherCredentials').click();assert.equal(await page.evaluate(()=>window.qaCopiedCredentials),`Login: ${teacherLogin}\nHasło: ${tutor.temporary_password}\nLogowanie: ${base}/login.html`);
         await page.locator('#teacherForm [name="display_name"]').fill(name);
         const duplicatePending=page.waitForResponse(r=>r.url().endsWith('/api/admin/teachers')&&r.request().method()==='POST');
         await page.locator('#teacherForm [type="submit"]').click();const duplicate=await duplicatePending;assert.equal(duplicate.status(),201);assert.equal((await duplicate.json()).teacher.email,teacherLogin+'2');

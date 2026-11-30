@@ -22,7 +22,8 @@
             rows.replaceChildren();
             for(const board of data.boards){
                 const row=document.createElement('tr'),student=document.createElement('td'),topic=document.createElement('td');
-                const title=document.createElement('strong'),created=document.createElement('time');
+                const title=document.createElement('a'),created=document.createElement('time');
+                title.className='board-storage-open';title.href='tablica.html?board='+encodeURIComponent(board.id);
                 student.textContent=board.student_name||'Bez przypisanego ucznia';title.textContent=board.title;
                 created.dateTime=board.created_at;created.textContent=date.format(new Date(board.created_at));
                 const meta=document.createElement('div'),size=document.createElement('span'),remove=document.createElement('button'),icon=document.createElement('img');

@@ -45,6 +45,7 @@ test('report trusts deduplicated totals and renders topics and student names as 
     const cells=app.elements.boardStorageRows.children[0].children;
     assert.equal(cells[0].textContent,'<b>Uczeń</b>');assert.equal(cells[0].children.length,0);
     assert.equal(cells[1].children[0].textContent,'<img src=x onerror=alert(1)>');assert.equal(cells[1].children[0].children.length,0);
+    assert.equal(cells[1].children[0].tagName,'a');assert.match(cells[1].children[0].href,/^tablica.html\?board=/);
     assert.equal(cells[1].children[1].children[0].textContent,'niedziela, 01.02.2026');assert.equal(cells[4].textContent,'3,6 kB');
     assert.equal(app.calls[0],'/api/admin/boards/storage?page=1');
 });

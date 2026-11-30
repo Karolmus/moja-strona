@@ -60,7 +60,7 @@ test('shared calculator reuses the restricted arithmetic engine instead of eval 
 
 test('PDF and formula page engines load locally on demand, with a selection tool and student account entry',()=>{
     const html=fs.readFileSync('tablica.html','utf8'),pdf=fs.readFileSync('static/whiteboard-pdf.js','utf8'),materials=fs.readFileSync('static/whiteboard-materials.js','utf8');
-    assert.match(html,/id="studentSelect"/);assert.match(html,/id="axesSettings"/);assert.match(html,/id="participants"/);
+    assert.match(html,/id="studentList"/);assert.match(html,/id="axesSettings"/);assert.match(html,/id="participants"/);
     assert.match(html,/id="cutFormula"/);assert.match(html,/id="sheetCanvas"/);
     assert.doesNotMatch(html,/<script src="[^\"]*(pdfjs|jspdf)/);
     assert.match(pdf,/new Uint8Array\(await image\.arrayBuffer\(\)\),'PNG',10,10,190,190\*pages\[i\]\.height\/pages\[i\]\.width/);assert.match(materials,/scale:2\.5/);

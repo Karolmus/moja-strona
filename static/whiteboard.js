@@ -34,10 +34,11 @@
     let textAt = null, editingText = null;
     let draftFrame=0, pointerFrame=0, mathTimer, mathSequence=0, mathPreviewUrl=null, editingFormula=null, mathAt=null;
     let currentUser, isTeacher=false, ownerId=null, students=[], rooms=[], exporting=false, arithmeticLoading;
+    let roomPicker,boardBottom=0,boardBottomDirty=true,lessonStartedAt=null;
+    let updateHeaderTime=()=>{};
     let graphEditing=null,graphPreviewTimer,graphPreviewSequence=0;
     let editingBoardTitle=null;
     const boardDate=new Intl.DateTimeFormat('pl-PL',{day:'numeric',month:'long',year:'numeric',timeZone:'Europe/Warsaw'});
-    const boardChoiceDate=new Intl.DateTimeFormat('pl-PL',{weekday:'long',day:'2-digit',month:'2-digit',year:'numeric',timeZone:'Europe/Warsaw'});
     let fitReturn=null,libraryTimer,libraryPolling=false,libraryEpoch=0,librarySignature='';
     let boardTop=0,topInitialized=false;
     let restoringGeneration=-1;
@@ -54,7 +55,7 @@
     const id = () => crypto.randomUUID();
     const endpoint = () => `/api/boards/${encodeURIComponent(boardId)}`;
     const dirty = () => sending || queue.length > 0 || uploads > 0 || calculatorDrafts.size>0 || inlineDraft;
-    let connectionErrorShown=false,copyingStudentLink=false,deletingBoard=false;
+    let connectionErrorShown=false,copyingStudentLink=false,deletingBoard=false,switchingStudent=false;
 
     function backupError(error){
         console.warn('Whiteboard local backup unavailable',error);
@@ -120,15 +121,19 @@
 
     function status(){
         const needsStudent=isTeacher&&!ownerId;
+        if($("workspace").inert!==switchingStudent)$("workspace").inert=switchingStudent;
         $("addFirstStudent").hidden=!needsStudent;
         if(!online&&!connectionErrorShown&&boardId)toast('Brak połączenia. Zmiany zostaną zapisane po jego przywróceniu.');
         connectionErrorShown=!online;
         const disable=(key,value)=>{if($(key).disabled!==value)$(key).disabled=value;};
-        disable('undoBoard',!undo.length);disable('redoBoard',!redo.length);
-        disable('deleteObject',!selected||optimistic.has(selected));
-        disable('newBoard',needsStudent);disable('shareBoard',!isTeacher||!ownerId||copyingStudentLink);
-        disable('copyStudentLink',!isTeacher||!ownerId||copyingStudentLink);disable('studentSelect',copyingStudentLink);
+        disable('undoBoard',!undo.length||switchingStudent);disable('redoBoard',!redo.length||switchingStudent);
+        disable('deleteObject',!selected||optimistic.has(selected)||switchingStudent);
+        disable('newBoard',needsStudent||switchingStudent);disable('shareBoard',!isTeacher||!ownerId||copyingStudentLink||switchingStudent);
+        disable('copyStudentLink',!isTeacher||!ownerId||copyingStudentLink||switchingStudent);
+        roomPicker?.students(students,ownerId,copyingStudentLink||switchingStudent);
+        disable('boardSelect',!ownerId||switchingStudent||copyingStudentLink);
         for(const key of ['insertFormula','insertCalculator','showSheets','showLessons'])disable(key,!boardId||stopped);
+        disable('insertDocument',!boardId||stopped||dirty());
         disable('exportPdf',!boardId||exporting||restoringGeneration===generation);
         disable('fitBoard',!boardId||restoringGeneration===generation);
         $("boardApp").dataset.pending=String(dirty()||['draw','edit','rotate'].includes(gesture?.type));
@@ -167,10 +172,17 @@
 
     function updateView(){
         stage.x(M.viewX(stage.x(),stage.scaleX(),stage.width()));
-        if(!exporting)stage.y(Math.min(stage.y(),workspaceTop()-boardTop*stage.scaleY()));
+        if(!exporting){
+            if(boardBottomDirty){
+                boardBottom=boardTop;
+                nodes.forEach(node=>{if(node.getAttr('boardType')!=='erase'){const box=node.getAttr('worldBounds');boardBottom=Math.max(boardBottom,box.y+box.height);}});
+                boardBottomDirty=false;
+            }
+            stage.y(M.viewY(stage.y(),stage.scaleY(),stage.height(),boardTop,boardBottom,workspaceTop()));
+        }
         const scale = stage.scaleX();
         $("boardPaper").style.left=`${stage.x()}px`;$("boardPaper").style.width=`${M.boardWidth*scale}px`;
-        $("boardPaper").style.backgroundSize = '28px 28px';
+        $("boardPaper").style.backgroundSize = `${28*scale}px ${28*scale}px`;
         $("boardPaper").style.backgroundPosition = `0px ${stage.y()}px`;
         $("zoomValue").textContent = `${Math.round(scale*100)}%`;
         if(materialPoint)$("insertionMarker").style.transform=`translate(${stage.x()+materialPoint.x*scale-10}px,${stage.y()+materialPoint.y*scale-10}px)`;
@@ -219,10 +231,10 @@
                 cursor.append(document.createElement('img'),document.createElement('span'));
                 cursor.firstChild.alt='';$("boardCursors").appendChild(cursor);peerCursors.set(frame.client_id,cursor);
             }
-            const pen=frame.pointer.tool==='pen'||frame.pointer.tool==='erase',pointer=frame.pointer;
+            const pen=['pen','erase','eraser'].includes(frame.pointer.tool),pointer=frame.pointer;
             cursor.dataset.role=frame.role;cursor.dataset.drawing=String(pointer.drawing);
             cursor.dataset.pointerTool=pointer.tool;
-            cursor.firstChild.src=`static/icons/board/${pointer.tool==='erase'?'eraser':pen?'pencil':'mouse-pointer-2'}.svg`;
+            cursor.firstChild.src=`static/icons/board/${['erase','eraser'].includes(pointer.tool)?'eraser':pen?'pencil':'mouse-pointer-2'}.svg`;
             cursor.lastChild.textContent=frame.name;
             cursor.style.transform=`translate(${stage.x()+pointer.x*stage.scaleX()-(pointer.tool==='laser'?4:2)}px,${stage.y()+pointer.y*stage.scaleY()-(pen?22:pointer.tool==='laser'?4:2)}px)`;
         }
@@ -299,12 +311,14 @@
         const pointer={x:round((x-stage.x())/stage.scaleX()),y:round((y-stage.y())/stage.scaleY()),
             tool:tool.startsWith('diagram:')?'diagram':tool,color,drawing:['draw','laser'].includes(gesture?.type)};
         lastPointer=pointer;live?.update({pointer});
-        const local=$("localBoardCursor"),pen=tool==='pen'||tool==='erase';
+        const local=$("localBoardCursor"),eraser=tool==='erase'||tool==='eraser',pen=tool==='pen'||eraser;
         local.dataset.pointerTool=tool;
-        const icon=tool==='erase'?'eraser':'pencil';
+        const icon=eraser?'eraser':'pencil';
         if(local.dataset.icon!==icon){local.dataset.icon=icon;local.firstChild.src=`static/icons/board/${icon}.svg`;}
         local.hidden=(!pen&&tool!=='laser')||pointerType==='touch';
-        local.style.transform=tool==='laser'?`translate(${x-4}px,${y-4}px)`:`translate(${x-2}px,${y-22}px)`;
+        const size=`${Math.max(8,stroke*4)*stage.scaleX()}px`;
+        if(eraser&&local.style.getPropertyValue('--eraser-size')!==size)local.style.setProperty('--eraser-size',size);
+        local.style.transform=tool==='laser'?`translate(${x-4}px,${y-4}px)`:eraser?`translate(${x-12}px,${y-12}px)`:`translate(${x-2}px,${y-22}px)`;
     }
 
     function publishDraft(drawing,value,complete=false){
@@ -425,7 +439,7 @@
     }
 
     function beginSelectionMove(point){
-        if(stopped||exporting||uploads||inlineDraft)return;
+        if(stopped||exporting||uploads||inlineDraft||switchingStudent)return;
         const items=[];
         for(const key of selectionIds){
             const pending=optimistic.has(key)?[...queue].reverse().find(action=>actionTouches(action,key)):null;
@@ -458,7 +472,7 @@
         move.dy=round(Math.max(boardTop-move.top,point.y-move.start.y));
         const anchor=move.items.find(item=>item.before.type==='diagram'&&['axes','number-line'].includes(item.before.shape)&&!item.before.rotation);
         if(anchor){
-            const snapped=M.snapDiagram({...anchor.before,x:anchor.before.x+move.dx,y:anchor.before.y+move.dy},stage.scaleX(),boardTop);
+            const snapped=M.snapDiagram({...anchor.before,x:anchor.before.x+move.dx,y:anchor.before.y+move.dy},boardTop);
             move.dx=round(Math.max(-move.left,Math.min(M.boardWidth-move.right,snapped.x-anchor.before.x)));
             move.dy=round(Math.max(boardTop-move.top,snapped.y-anchor.before.y));
         }
@@ -522,7 +536,7 @@
         deselect();
         document.querySelectorAll("[data-tool]").forEach(b => b.setAttribute("aria-pressed",String(b.dataset.tool===tool)));
         $("toggleGeometry").classList.toggle('is-active',['line','arrow','rect','circle','ellipse'].includes(tool)||tool.startsWith('diagram:'));
-        stage.container().style.cursor = ['pen','erase','laser'].includes(tool) ? 'none'
+        stage.container().style.cursor = ['pen','erase','eraser','laser'].includes(tool) ? 'none'
             : tool === "hand" ? "grab" : tool === "select" ? "default" : "crosshair";
         nodes.forEach(node => node.draggable(false));
         const hitTesting=tool==='select'||tool==='eraser';
@@ -564,10 +578,10 @@
         for(let i=0;i<64;i++){
             const position={x:origin.x+(i%columns)*(width+56),y:origin.y+Math.floor(i/columns)*(height+56)};
             const padded={x:position.x-20,y:position.y-20,width:width+40,height:height+40};
-            if(position.x+width<=M.boardWidth&&!bounds.some(rect=>intersects(rect,padded)))return M.snapDiagram({type:'diagram',shape:'axes',width,height,...position},stage.scaleX(),boardTop);
+            if(position.x+width<=M.boardWidth&&!bounds.some(rect=>intersects(rect,padded)))return M.snapDiagram({type:'diagram',shape:'axes',width,height,...position},boardTop);
         }
         const bottom=bounds.reduce((max,r)=>Math.max(max,r.y+r.height),origin.y);
-        return M.snapDiagram({type:'diagram',shape:'axes',width,height,x:origin.x,y:Math.ceil((bottom+56)/28)*28},stage.scaleX(),boardTop);
+        return M.snapDiagram({type:'diagram',shape:'axes',width,height,x:origin.x,y:Math.ceil((bottom+56)/28)*28},boardTop);
     }
 
     function revealGraph(value){
@@ -789,6 +803,7 @@
 
     function renderParticipants(members){
         const root=$("participants");root.replaceChildren();
+        root.dataset.count=members.length;root.title=members.map(member=>member.name).join(', ');
         members.slice(0,3).forEach(member=>{
             const badge=document.createElement('span');badge.className='participant';
             badge.title=`${member.name}${member.role==='admin'?' - nauczyciel':''}`;
@@ -1060,6 +1075,7 @@
 
     function renderObject(objectId,force=false){
         if(gesture?.id === objectId||gesture?.items?.some(item=>item.id===objectId)) return;
+        boardBottomDirty=true;
         const existing=nodes.get(objectId),previous=existing&&renderedValues.get(existing);
         const value = optimistic.has(objectId) ? optimistic.get(objectId) : records.get(objectId)?.object;
         if(!force&&existing&&existing.scaleX()===1&&existing.scaleY()===1&&M.sameDrawing(previous,value)){
@@ -1150,7 +1166,7 @@
             }
             if(next.type==='diagram' && ['axes','number-line'].includes(next.shape) && next.xStep){
                 next.width=Math.max(112,Math.round(next.width/56)*56);next.height=Math.max(112,Math.round(next.height/56)*56);
-                Object.assign(next,M.snapDiagram(next,stage.scaleX(),boardTop));
+                Object.assign(next,M.snapDiagram(next,boardTop));
             }
             commit(objectId,next,edit.before,edit.version);
         });
@@ -1376,7 +1392,7 @@
     }
 
     function startDrawing(event){
-        if(!boardId || stopped || exporting || event.evt.button > 0) return;
+        if(!boardId || stopped || exporting || switchingStudent || event.evt.button > 0) return;
         if(placingMaterial){
             const point=worldPoint();materialPoint={x:Math.min(M.boardWidth-840,M.snap(point.x)),y:Math.max(0,M.snap(point.y))};
             placingMaterial=false;setTool(materialPreviousTool);$("insertionMarker").hidden=false;
@@ -1552,7 +1568,7 @@
             draft = null;
             gesture = null;
             if(save && value && (['pen','erase'].includes(value.type)||Math.max(value.width||0,value.height||0,...(value.points||[]).map(Math.abs))>8)){
-                if(value.type==='diagram')Object.assign(value,M.snapDiagram(value,stage.scaleX(),boardTop));
+                if(value.type==='diagram')Object.assign(value,M.snapDiagram(value,boardTop));
                 const objectId=drawing.draftId;publishDraft(drawing,value,true);commit(objectId,value);
                 if(!['pen','erase','line'].includes(value.type))selectPlacement(objectId);
             }else live?.update({draft:null,cancelled:drawing.draftId});
@@ -1620,6 +1636,10 @@
             $("workspace").style.setProperty('--geometry-top',`${bar.offsetTop+bar.offsetHeight+8}px`);
         }).observe(document.querySelector('.board-toolbar'));
         new ResizeObserver(()=>{if(isTeacher&&!$("geometryToolbar").hidden)updateView();}).observe($("geometryToolbar"));
+        new ResizeObserver(()=>{
+            const height=Math.ceil(document.querySelector('.board-header').getBoundingClientRect().height);
+            $("boardApp").style.setProperty('--board-header-height',`${height}px`);
+        }).observe(document.querySelector('.board-header'));
         live=window.DSWhiteboardLive.connect({request,clientId,onFrames:renderLiveFrames,
             onRevision:revision=>{if(revision>cursor&&!polling&&!exporting)poll();}});
         updateView();
@@ -1645,24 +1665,33 @@
             if(!topInitialized||result.reset){
                 const first=!topInitialized;
                 boardTop=M.topBoundary([...records.values()].map(record=>record.object));topInitialized=true;
+                boardBottomDirty=true;
                 if(first){
                     const header=[...records.values()].map(record=>record.object).find(value=>value?.type==='header'&&value.y>=boardTop&&value.y<=boardTop+112);
-                    if(header)positionTask(header,boardTop);else stage.y(workspaceTop()-boardTop*stage.scaleY());
+                    if(header)positionTask(header,boardTop);
+                    else if(nodes.size){
+                        const content=contentBounds(),scale=Math.max(.15,Math.min(1,(stage.width()-32)/Math.max(600,content.width)));
+                        stage.scale({x:scale,y:scale});
+                        stage.position({x:(stage.width()-content.width*scale)/2-content.x*scale,y:workspaceTop()+12-content.y*scale});
+                    }else stage.y(workspaceTop()-boardTop*stage.scaleY());
                 }
                 updateView();
             }
             cursor = result.board.revision;
             const room=rooms.find(room=>room.id===boardId);if(room)Object.assign(room,result.board);
             if($("currentBoardTitle").textContent!==result.board.title)$("currentBoardTitle").textContent=result.board.title;
-            const option=[...$("boardSelect").options].find(option=>option.value===boardId),label=boardChoiceLabel(result.board);
-            if(option&&option.text!==label)option.text=label;
-            if($("boardSelect").title!==label)$("boardSelect").title=label;
+            lessonStartedAt=result.board.lesson_started_at||null;
+            updateHeaderTime();
+            if(isTeacher)roomPicker?.rooms(rooms,boardId,ownerId);
             emptyPolls = result.changes.length ? 0 : emptyPolls+1;
             renderParticipants(result.members||[]);
             online = true;
             if(Date.now()-lastHeartbeat > 15000){
                 lastHeartbeat = Date.now();
                 const presence=await request(`${endpoint()}/presence`,{method:"POST",body:JSON.stringify({client_id:clientId})});
+                if(currentGeneration!==generation)return;
+                lessonStartedAt=presence.lesson_started_at||lessonStartedAt;
+                updateHeaderTime();
                 renderParticipants(presence.members||[]);
             }
             if(queue.length && !sending) drain();
@@ -1685,10 +1714,13 @@
         placementSelection=null;
         closeInlineEditors();
         generation++;
+        boardBottomDirty=true;boardBottom=0;lessonStartedAt=null;
         live?.close();
         clearTimeout(pollTimer);
         finishDrawing(false);
         boardId = next;
+        lessonStartedAt=rooms.find(room=>room.id===next)?.lesson_started_at||null;
+        updateHeaderTime();
         laser?.clear();openBackup();
         materialPoint=null;placingMaterial=false;$("insertionMarker").hidden=true;materialPanel?.reset();
         peerFrames=[];teacherView=null;teacherViewKey='';followTeacher=!isTeacher;lastPointer=null;lastPointerScreen=null;
@@ -1712,7 +1744,7 @@
         boardTop=0;topInitialized=false;
         stage.scale({x:1,y:1}); stage.position({x:60,y:130}); updateView();
         $("boardSelect").value = boardId;
-        $("boardSelect").title=$("boardSelect").selectedOptions[0]?.text||'';
+        if(isTeacher)roomPicker?.rooms(rooms,boardId,ownerId);
         $("currentBoardTitle").textContent=rooms.find(room=>room.id===next)?.title||'Tablica';
         const url = new URL(location.href);
         if(boardId)url.searchParams.set("board",boardId);else url.searchParams.delete('board');
@@ -1726,23 +1758,25 @@
         }
     }
 
-    function boardChoiceLabel(board){
-        return `${boardChoiceDate.format(new Date(board.created_at))} · ${M.formatBytes(board.total_bytes??board.storage_bytes??0)} · ${board.title}`;
-    }
-
     async function refreshRooms(){
-        if(currentUser.role==='teacher'&&!ownerId){$("boardSelect").replaceChildren(new Option('Wybierz ucznia',''));return [];}
+        if(isTeacher&&!ownerId){rooms=[];roomPicker?.rooms(rooms,boardId,ownerId);return [];}
         const result = await request('/api/boards'+(isTeacher&&ownerId?`?owner_id=${ownerId}`:''));
         rooms=result.boards;
-        $("boardSelect").replaceChildren();
-        if(!result.boards.length) $("boardSelect").add(new Option("Wybierz tablicę",""));
-        result.boards.forEach(board=>$("boardSelect").add(new Option(boardChoiceLabel(board),board.id)));
-        if(isTeacher){
-            if(rooms.length)$("boardSelect").add(new Option('Zmień temat zajęć','__rename__'));
-            if(rooms.length)$("boardSelect").add(new Option('Usuń tę tablicę','__delete__'));
-            $("boardSelect").add(new Option('Dodaj zajęcia','__today__'));
-        }
+        if(isTeacher)roomPicker?.rooms(rooms,boardId,ownerId);
         return result.boards;
+    }
+
+    async function switchStudent(studentId){
+        if(studentId===ownerId)return;
+        if(dirty()||switchingStudent){toast('Poczekaj na zapisanie zmian.');return;}
+        const previous=ownerId;switchingStudent=true;status();
+        roomPicker.close();
+        try{
+            ownerId=studentId;$("studentLinkMenu").hidden=true;status();
+            const boards=await refreshRooms();await loadBoard(boards[0]?.id||'');
+            if(!boards.length)toast('Dodaj tablicę z dzisiejszą datą.');
+        }catch(error){ownerId=previous;roomPicker.students(students,ownerId,false);toast(error.message);}
+        finally{switchingStudent=false;status();}
     }
 
     function renderLibrary(boards){
@@ -1809,19 +1843,23 @@
         await loadBoard(rooms[0]?.id||'');toast('Tablica została usunięta.');
     }
 
-    async function insertImage(file){
+    async function insertImage(file,at=null,prepared=false,valid=()=>true){
         if(!file || !boardId || stopped) return;
-        if(file.size > 4*1024*1024){ toast("Zdjęcie może mieć maksymalnie 4 MB."); throw new Error('Zdjęcie może mieć maksymalnie 4 MB.'); }
         const currentGeneration = generation;
         uploads++;
         status();
         try {
+            if(!prepared)file=await window.DSWhiteboardImport.compress(file);
+            if(currentGeneration!==generation||!valid())return;
             const result = await request(`${endpoint()}/images`,{method:"POST",headers:{"Content-Type":file.type || "application/octet-stream"},body:file});
-            if(currentGeneration !== generation) return;
+            if(currentGeneration !== generation||!valid()) return;
             const center = worldPoint({x:stage.width()/2,y:stage.height()/2});
-            const width = Math.min(result.width,800), height = result.height*width/result.width;
-            commit(id(),{type:"image",imageId:result.image_id,x:Math.max(0,Math.min(M.boardWidth-width,round(center.x-width/2))),y:Math.max(boardTop,round(center.y-height/2)),width:round(width),height:round(height)});
+            const width = Math.min(result.width,800,10000*result.width/result.height), height = result.height*width/result.width;
+            const value={type:"image",imageId:result.image_id,x:Math.max(0,Math.min(M.boardWidth-width,round(at?.x??center.x-width/2))),y:Math.max(boardTop,round(at?.y??center.y-height/2)),width:round(width),height:round(height)};
+            if(value.y+height>100000)throw new Error('Brak miejsca poniżej obecnej zawartości tablicy.');
+            commit(id(),value);
             setTool("select");
+            return value;
         } catch(error){ toast(error.message); throw error; }
         finally { uploads--; status(); }
     }
@@ -2179,15 +2217,10 @@
             if(!open){toggleGeometry(false);$("lessonPanel").hidden=true;$("showLessons").setAttribute('aria-expanded','false');}
             updateView();
         });
-        $("studentSelect").addEventListener('change',async()=>{
-            if(dirty()){$("studentSelect").value=ownerId||'';toast('Poczekaj na zapisanie zmian.');return;}
-            const previous=ownerId;
-            try {
-                ownerId=Number($("studentSelect").value)||null;$("studentLinkMenu").hidden=true;
-                const boards=await refreshRooms();await loadBoard(boards[0]?.id||'');
-                if(!boards.length)toast('Dodaj tablicę z dzisiejszą datą.');
-            }catch(error){ownerId=previous;$("studentSelect").value=previous||'';toast(error.message);}
-        });
+        roomPicker=window.DSWhiteboardRoomPicker.bind({student:switchStudent,
+            board:async key=>{try{await loadBoard(key);}catch(error){toast(error.message);}},
+            newBoard:()=>newBoardDialog(),renameBoard:()=>newBoardDialog(true),
+            deleteBoard:()=>deleteCurrentBoard().catch(error=>toast(error.message))});
         ['axisXStep','axisYStep'].forEach(field=>$(field).addEventListener('change',()=>{
             if(!isTeacher||!$(field).checkValidity())return;
             const record=records.get(selected);
@@ -2240,6 +2273,7 @@
         $("strokeWidth").addEventListener('input',()=>{
             stroke=[1,2,3,4,6,8,12][Number($("strokeWidth").value)];
             $("strokeValue").textContent=String(stroke);$("strokeWidth").setAttribute('aria-valuetext',String(stroke));
+            positionLocalPointer();
         });
         $("undoBoard").addEventListener("click",()=>historyAction(false));
         $("redoBoard").addEventListener("click",()=>historyAction(true));
@@ -2286,14 +2320,6 @@
             if(!row||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
             event.preventDefault();loadBoard(row.dataset.board).catch(error=>toast(error.message));
         });
-        $("boardSelect").addEventListener("change",async event=>{
-            if(dirty()){event.target.value=boardId;toast('Poczekaj na zapisanie zmian.');return;}
-            if(event.target.value==='__delete__'){
-                $("boardSelect").value=boardId;try{await deleteCurrentBoard();}catch(error){toast(error.message);}
-            }else if(['__today__','__rename__'].includes(event.target.value)){
-                const editing=event.target.value==='__rename__';$("boardSelect").value=boardId;newBoardDialog(editing);
-            }else loadBoard(event.target.value);
-        });
         document.querySelectorAll("[data-close]").forEach(button=>button.addEventListener("click",()=>$(button.dataset.close).close()));
         $("newBoardForm").addEventListener("submit",async event=>{
             event.preventDefault();
@@ -2302,26 +2328,23 @@
                 const editing=editingBoardTitle;
                 const result=await request(editing?`/api/boards/${encodeURIComponent(editing)}/info`:"/api/boards",{method:editing?'PATCH':"POST",body:JSON.stringify({title:$("boardTitle").value,...(editing?{}:{owner_id:ownerId})})});
                 await refreshRooms(); $("newBoardDialog").close();
-                if(editing){$("boardSelect").value=boardId;$("boardSelect").title=boardChoiceLabel(result.board);$("currentBoardTitle").textContent=result.board.title;}
+                if(editing){roomPicker.rooms(rooms,boardId,ownerId);$("currentBoardTitle").textContent=result.board.title;}
                 else await loadBoard(result.board.id);
             } catch(error){toast(error.message);}
             finally {submit.disabled=false;}
         });
-        $("imageFile").addEventListener("change",event=>{insertImage(event.target.files[0]).catch(()=>{});event.target.value="";});
+        window.DSWhiteboardImport.bind({insert:insertImage,token:()=>generation,
+            ready:()=>Boolean(boardId&&!stopped&&!dirty()&&!switchingStudent&&!$("boardApp").hidden&&!$("workspace").hidden&&!exporting),
+            busy:value=>{uploads+=value?1:-1;status();},toast,
+            position:()=>({x:(M.boardWidth-800)/2,y:nodes.size?contentBounds().y+contentBounds().height+84:boardTop}),
+            focus:value=>{positionTask(value);updateView();}});
         $("exportPdf").addEventListener('click',exportPdf);
         $("restoreBackup").addEventListener('click',restoreBackup);
         $("downloadBackup").addEventListener('click',()=>downloadBackup().catch(backupError));
         $("discardBackup").addEventListener('click',async()=>{try{const session=await backupReady;await session?.discard();await backupPrompt();}catch(error){backupError(error);}});
-        document.addEventListener("paste",event=>{
-            if($("boardApp").hidden || document.querySelector("dialog[open]") || /INPUT|TEXTAREA/.test(event.target.tagName)) return;
-            const file=[...(event.clipboardData?.items||[])].find(item=>item.kind==="file" && item.type.startsWith("image/"));
-            if(file){event.preventDefault();insertImage(file.getAsFile()).catch(()=>{});}
-        });
-        $("boardCanvas").addEventListener("dragover",event=>event.preventDefault());
-        $("boardCanvas").addEventListener("drop",event=>{event.preventDefault();insertImage(event.dataTransfer.files[0]).catch(()=>{});});
         document.addEventListener("keydown",event=>{
             if(event.key==='Escape'&&!$("studentLinkMenu").hidden){event.preventDefault();$("studentLinkMenu").hidden=true;$("shareBoard").setAttribute('aria-expanded','false');$("shareBoard").focus();return;}
-            if(stopped ||!$("boardLibrary").hidden|| document.querySelector("dialog[open]") || event.target.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(event.target.tagName)||event.target.closest('.shared-calculator,.inline-editor')) return;
+            if(stopped ||switchingStudent||!$("boardLibrary").hidden||!$("boardPickerMenu").hidden|| document.querySelector("dialog[open]") || event.target.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(event.target.tagName)||event.target.closest('.shared-calculator,.inline-editor')) return;
             if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==='a'){event.preventDefault();selectAll();return;}
             if(event.code==="Space"){event.preventDefault();spaceHeld=true;}
             if((event.ctrlKey||event.metaKey) && event.key.toLowerCase()==="z"){event.preventDefault();historyAction(event.shiftKey);}
@@ -2350,14 +2373,19 @@
     }
 
     function startClock(){
-        if(!isTeacher)return;
         const clock=$("boardClock"),format=new Intl.DateTimeFormat('pl-PL',{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23',timeZone:'Europe/Warsaw'});
         const update=()=>{
             if(document.hidden)return;
             const now=new Date(),text=format.format(now);
-            if(clock.textContent!==text){clock.textContent=text;clock.dateTime=now.toISOString();}
+            clock.hidden=isTeacher;
+            if(!isTeacher&&clock.textContent!==text){clock.textContent=text;clock.dateTime=now.toISOString();}
+            const stopwatch=$("boardStopwatch"),value=$("boardStopwatchValue");
+            stopwatch.hidden=!isTeacher||!boardId||$("boardApp").dataset.view==='library';
+            const started=Date.parse(lessonStartedAt),elapsed=Number.isFinite(started)?Math.max(0,Math.floor((now.getTime()-started)/1000)):0;
+            const duration=[Math.floor(elapsed/3600),Math.floor(elapsed/60)%60,elapsed%60].map(n=>String(n).padStart(2,'0')).join(':');
+            if(value.textContent!==duration){value.textContent=duration;value.dateTime=`PT${elapsed}S`;}
         };
-        clock.hidden=false;update();setInterval(update,1000);document.addEventListener('visibilitychange',update);
+        updateHeaderTime=update;clock.hidden=isTeacher;update();setInterval(update,1000);document.addEventListener('visibilitychange',update);
     }
 
     async function boot(){
@@ -2384,14 +2412,13 @@
             $("boardSelect").hidden=!isTeacher;$("newBoard").hidden=!isTeacher;
             if(isTeacher){
                 students=(await request('/api/boards/students')).students;
-                students.forEach(student=>$("studentSelect").add(new Option(student.display_name,student.id)));
-                $("studentSelect").hidden=false;
+                $("studentList").hidden=false;
             }
             const requested=new URLSearchParams(location.search).get("board");
             if(requested){const result=await request(`/api/boards/${encodeURIComponent(requested)}/info`);ownerId=result.board.owner_id;}
             else ownerId=isTeacher?(students[0]?.id||null):currentUser.id;
-            if(isTeacher)$("studentSelect").options[0].disabled=true;
-            if(isTeacher)$("studentSelect").value=ownerId||'';
+            $("boardPicker").hidden=!isTeacher;
+            if(isTeacher)roomPicker.students(students,ownerId,false);
             const boards=await refreshRooms();
             const initial=boards.find(board=>board.id===requested)||boards[0];
             if(!isTeacher&&!requested)await showLibrary();

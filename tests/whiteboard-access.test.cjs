@@ -13,12 +13,13 @@ test('ordinary accounts have no scoped access and invalid links do not make requ
 });
 test('copying a student link is a direct labeled header action next to the student, with rotation separate',()=>{
     const html=fs.readFileSync('tablica.html','utf8'),js=fs.readFileSync('static/whiteboard.js','utf8');
-    assert.match(html,/<select id="studentSelect"[\s\S]*?<\/select>\s*<button id="copyStudentLink"[^>]*class="student-link-copy"[^>]*>[\s\S]*?<span>Kopiuj link ucznia<\/span>/);
+    assert.match(html,/id="studentList"[^>]*role="tablist"/);assert.doesNotMatch(html,/<select id="studentSelect"/);
+    assert.match(html,/<button id="copyStudentLink"[^>]*aria-label="Kopiuj link ucznia"/);
     const menu=html.match(/<div id="studentLinkMenu"[^>]*>(.*?)<\/div>/s)[1];
     assert.doesNotMatch(menu,/id="copyStudentLink"/);assert.match(menu,/id="resetStudentLink"/);
     assert.match(js,/\$\("copyStudentLink"\)\.addEventListener\('click',\(\)=>copyStudentLink\(false\)\)/);
     assert.match(js,/\$\("copyStudentLink"\)\.hidden=!isTeacher/);
-    assert.match(js,/disable\('copyStudentLink',!isTeacher\|\|!ownerId\|\|copyingStudentLink\)/);
+    assert.match(js,/disable\('copyStudentLink',!isTeacher\|\|!ownerId\|\|copyingStudentLink\|\|switchingStudent\)/);
     assert.match(js,/if\(rotate&&!confirm\(/);
 });
 test('teacher geometry is persistent and board branding has no experiment label',()=>{

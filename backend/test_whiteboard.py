@@ -612,6 +612,18 @@ class WhiteboardTests(TestCase):
         self.assertEqual(item['owner_id'],self.student_id)
         return '/api/boards/'+item['id']
 
+    def test_lesson_stopwatch_starts_on_owner_presence_and_survives_reloading_and_reconnecting(self):
+        path=self.own_board()
+        before=self.client.post(path+'/presence',headers=self.admin,json={'client_id':'teacher-timer-001'})
+        self.assertEqual(before.status_code,200);self.assertIsNone(before.get_json()['lesson_started_at'])
+        first=self.client.post(path+'/presence',headers=self.student,json={'client_id':'student-timer-001'})
+        self.assertEqual(first.status_code,200);started=first.get_json()['lesson_started_at'];self.assertTrue(started)
+        second=self.client.post(path+'/presence',headers=self.student,json={'client_id':'student-timer-002'})
+        self.assertEqual(second.get_json()['lesson_started_at'],started)
+        with app.app_context():init_auth_db()
+        self.assertEqual(self.client.get(path,headers=self.admin).get_json()['board']['lesson_started_at'],started)
+        self.assertEqual(self.client.get(path+'/info',headers=self.student).get_json()['board']['lesson_started_at'],started)
+
     def test_live_ink_and_cursor_are_shared_before_saving_without_database_growth(self):
         path=self.own_board()
         frame={"client_id":"teacher-live-001","sequence":1,"pointer":{"x":21.25,"y":40,"tool":"pen","color":"#202631","drawing":True},
