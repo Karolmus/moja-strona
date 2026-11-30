@@ -9,6 +9,7 @@ from whiteboard_storage import BoardError, checked_key, number, COLOR, validate_
 TTL = 12
 MAX_CLIENTS = 12
 MAX_ROOMS = 128
+MAX_PREVIEW_POINTS = 512
 _rooms = {}
 _lock = threading.Lock()
 TOOLS = {"pen", "hand", "select", "eraser", "erase", "line", "arrow", "rect", "circle", "ellipse", "text", "laser"}
@@ -41,7 +42,7 @@ def checked_frame(data, board_id, teacher):
         value = draft["object"]
         if value.get("type") not in {"pen", "erase", "line", "arrow", "rect", "ellipse", "diagram"}:
             raise BoardError("Nieprawidłowy szkic.")
-        if not isinstance(value.get("points", []),list) or len(value.get("points", [])) > 360:
+        if not isinstance(value.get("points", []),list) or len(value.get("points", [])) > MAX_PREVIEW_POINTS * 2:
             raise BoardError("Podgląd kreski jest zbyt długi.")
         draft = {"id": checked_key(draft.get("id")), "object": validate_object(value, board_id),
                  "complete": draft.get("complete") is True}

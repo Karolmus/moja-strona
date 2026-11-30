@@ -450,7 +450,7 @@ def apply_global_rate_limit():
         return None
 
     if request.path.startswith(("/api/boards/", "/api/admin/boards/")) and request.path.endswith("/live"):
-        return enforce_rate_limit(limit=480, window_seconds=60, scope="whiteboard-live", key=default_rate_limit_key())
+        return enforce_rate_limit(limit=1800, window_seconds=60, scope="whiteboard-live", key=default_rate_limit_key())
 
     return enforce_rate_limit(
         limit=300,

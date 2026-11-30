@@ -685,6 +685,18 @@ class WhiteboardTests(TestCase):
         self.assertEqual(saved['changes'],[]);self.assertEqual(saved['board']['storage_bytes'],0)
         self.assertEqual(saved['board']['revision'],0)
 
+    def test_dense_live_ink_preserves_pressure_without_persisting_preview_data(self):
+        path=self.own_board()
+        value={**self.value(),'smooth':True,'pressure':True,'points':[coordinate for i in range(512) for coordinate in (i,i%31)],
+               'pressures':[round(.2+i/1024,2) for i in range(512)]}
+        frame={'client_id':'dense-teacher-001','sequence':1,'draft':{'id':'dense-stroke-001','object':value,'complete':False}}
+        self.assertEqual(self.client.post(path+'/live',json=frame,headers=self.admin).status_code,200)
+        response=self.client.post(path+'/live',json={'client_id':'dense-student-001','sequence':1},headers=self.student)
+        self.assertEqual(response.get_json()['frames'][0]['draft']['object'],value)
+        saved=self.client.get(path,headers=self.student).get_json()
+        self.assertEqual(saved['changes'],[]);self.assertEqual(saved['board']['storage_bytes'],0)
+        self.assertEqual(saved['board']['revision'],0)
+
     def test_live_frames_are_private_bounded_and_student_cannot_control_teacher_view(self):
         payload={"client_id":"student-live-001","sequence":1}
         self.assertEqual(self.client.post(self.path+'/live',json=payload).status_code,401)
@@ -693,7 +705,7 @@ class WhiteboardTests(TestCase):
         invalid=[{**payload,'view':{'x':0,'y':0,'width':200,'height':200}},
                  {**payload,'sequence':True},{**payload,'pointer':{'x':float('inf'),'y':0,'tool':'pen','color':'#202631'}},
                  {**payload,'draft':{'id':'draft-invalid','object':{**self.value(),'points':123}}},
-                 {**payload,'draft':{'id':'draft-invalid','object':{**self.value(),'points':[0,1]*181}}}]
+                 {**payload,'draft':{'id':'draft-invalid','object':{**self.value(),'points':[0,1]*513}}}]
         for item in invalid:
             with self.subTest(item=item):
                 self.assertIn(self.client.post(path+'/live',json=item,headers=self.student).status_code,[400,403])
@@ -736,7 +748,7 @@ class WhiteboardTests(TestCase):
         with patch('app.enforce_rate_limit',return_value=None) as limiter:
             self.client.post(self.path+'/live',json={'client_id':'teacher-live-001','sequence':1},headers=self.admin)
             self.assertEqual(limiter.call_args.kwargs['scope'],'whiteboard-live')
-            self.assertEqual(limiter.call_args.kwargs['limit'],480)
+            self.assertEqual(limiter.call_args.kwargs['limit'],1800)
             self.client.get(self.path,headers=self.admin)
             self.assertEqual(limiter.call_args.kwargs['scope'],'global')
             self.assertEqual(limiter.call_args.kwargs['limit'],300)

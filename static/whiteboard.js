@@ -25,6 +25,7 @@
     const backupWriter=window.DSWhiteboardBackup.writerId(),backupWrites=new WeakMap();
     let backupReady=Promise.resolve(null),backupWarning=false,laser;
     const peerDrafts=new Map(),peerCursors=new Map();
+    let peerInkFrame=0;
     let live,peerFrames=[],lastPointer=null,lastPointerScreen=null,followTeacher=false,teacherView=null,teacherViewKey='';
     let stage, imageLayer, layer, inkLayer, transformer, boardId = "", cursor = 0, generation = 0;
     let tool = "pen", color = "#202631", stroke = 3, selected = null, lineStyle='solid';
@@ -233,32 +234,68 @@
                 cursor.append(document.createElement('img'),document.createElement('span'));
                 cursor.firstChild.alt='';$("boardCursors").appendChild(cursor);peerCursors.set(frame.client_id,cursor);
             }
-            const pen=['pen','erase','eraser'].includes(frame.pointer.tool),pointer=frame.pointer;
-            cursor.dataset.role=frame.role;cursor.dataset.drawing=String(pointer.drawing);
-            cursor.dataset.pointerTool=pointer.tool;
-            cursor.firstChild.src=`static/icons/board/${['erase','eraser'].includes(pointer.tool)?'eraser':pen?'pencil':'mouse-pointer-2'}.svg`;
-            cursor.lastChild.textContent=frame.name;
+            const pen=['pen','erase','eraser'].includes(frame.pointer.tool),pointer={...frame.pointer};
+            const drawing=frame.draft&&peerDrafts.get(frame.draft.id)?.displayObject;
+            if(pointer.drawing&&drawing?.type==='pen'){
+                pointer.x=drawing.x+drawing.points.at(-2);pointer.y=drawing.y+drawing.points.at(-1);
+            }
+            if(cursor.dataset.role!==frame.role)cursor.dataset.role=frame.role;
+            if(cursor.dataset.drawing!==String(pointer.drawing))cursor.dataset.drawing=String(pointer.drawing);
+            if(cursor.dataset.pointerTool!==pointer.tool)cursor.dataset.pointerTool=pointer.tool;
+            const icon=['erase','eraser'].includes(pointer.tool)?'eraser':pen?'pencil':'mouse-pointer-2';
+            if(cursor.dataset.icon!==icon){cursor.dataset.icon=icon;cursor.firstChild.src=`static/icons/board/${icon}.svg`;}
+            if(cursor.lastChild.textContent!==frame.name)cursor.lastChild.textContent=frame.name;
             cursor.style.transform=`translate(${stage.x()+pointer.x*stage.scaleX()-(pointer.tool==='laser'?4:2)}px,${stage.y()+pointer.y*stage.scaleY()-(pen?22:pointer.tool==='laser'?4:2)}px)`;
         }
         for(const [key,cursor] of peerCursors)if(!present.has(key)){cursor.remove();peerCursors.delete(key);}
+    }
+
+    function paintPeerDraft(entry,value,finished=false){
+        entry.displayObject=value;entry.node.position({x:value.x,y:value.y});
+        let shape=entry.node.getChildren()[0];
+        if(value.type==='pen'&&value.smooth){
+            if(!shape||shape.getClassName()!=='Path'){entry.node.destroyChildren();shape=new Konva.Path({fill:value.color,strokeEnabled:false});entry.node.add(shape);}
+            if(shape.fill()!==value.color)shape.fill(value.color);
+            shape.data(Ink.inkPath(value,finished));
+        }else if(['pen','erase','line','arrow'].includes(value.type)&&shape?.points){shape.points(value.points);}
+        else {entry.node.destroyChildren();entry.node.add(shapeNode(value));}
+    }
+
+    function animatePeerInk(time){
+        peerInkFrame=0;if(exporting)return;
+        let active=false;const changed=new Set();
+        for(const entry of peerDrafts.values()){
+            if(!entry.animating)continue;
+            const frame=entry.motion.frame(time);paintPeerDraft(entry,frame.value,entry.complete&&frame.done);
+            entry.animating=!frame.done;active||=entry.animating;changed.add(entry.node.getLayer());
+        }
+        renderPeerCursors();changed.forEach(parent=>parent?.batchDraw());
+        if(active)peerInkFrame=requestAnimationFrame(animatePeerInk);
     }
 
     function renderLiveFrames(frames=peerFrames){
         peerFrames=frames;
         if(exporting)return;
         laser?.receive(frames);
-        const now=Date.now();let maskDirty=false;const changedLayers=new Set();
+        const now=Date.now(),tick=performance.now();let maskDirty=false;const changedLayers=new Set();
         for(const frame of frames){
             const draft=frame.draft;
             if(frame.cancelled&&peerDrafts.has(frame.cancelled)){const old=peerDrafts.get(frame.cancelled);maskDirty||=old.object.type==='erase';changedLayers.add(old.node.getLayer());old.node.destroy();peerDrafts.delete(frame.cancelled);}
             if(!draft||records.has(draft.id)||optimistic.has(draft.id))continue;
-            const signature=JSON.stringify(draft.object),previous=peerDrafts.get(draft.id);
+            const signature=JSON.stringify([draft.object,draft.complete]),previous=peerDrafts.get(draft.id);
             if(previous?.signature===signature){previous.expires=now+4000;continue;}
-            if(previous){changedLayers.add(previous.node.getLayer());previous.node.destroy();}
             maskDirty||=draft.object.type==='erase';
-            const node=new Konva.Group({x:draft.object.x,y:draft.object.y,listening:false,name:'peer-draft',draftId:draft.id});node.add(shapeNode(draft.object));
             const parent=draft.object.type==='erase'?layer:inkLayer;
-            parent.add(node);changedLayers.add(parent);peerDrafts.set(draft.id,{node,object:draft.object,signature,expires:now+4000});
+            const entry=previous||{node:new Konva.Group({listening:false,name:'peer-draft',draftId:draft.id})};
+            if(entry.node.getLayer()!==parent){changedLayers.add(entry.node.getLayer());entry.node.moveTo(parent);}
+            const duration=Math.min(draft.complete?60:120,Math.max(40,tick-(entry.receivedAt??tick-80)));
+            Object.assign(entry,{object:draft.object,signature,expires:now+4000,receivedAt:tick,complete:draft.complete});
+            if(draft.object.type==='pen'){
+                if(entry.motion)entry.motion.update(draft.object,tick,duration);
+                else entry.motion=window.DSWhiteboardRemoteInk.create(draft.object,tick,duration);
+                const frame=entry.motion.frame(tick);entry.animating=!frame.done;paintPeerDraft(entry,frame.value,draft.complete&&frame.done);
+            }else{entry.motion=null;entry.animating=false;paintPeerDraft(entry,draft.object,draft.complete);}
+            changedLayers.add(parent);peerDrafts.set(draft.id,entry);
         }
         for(const [key,draft] of peerDrafts){
             if(records.has(key)||optimistic.has(key)||draft.expires<now){maskDirty||=draft.object.type==='erase';changedLayers.add(draft.node.getLayer());draft.node.destroy();peerDrafts.delete(key);}
@@ -271,6 +308,7 @@
         }
         renderPeerCursors();if(maskDirty)refreshMasks();
         changedLayers.forEach(parent=>parent?.batchDraw());
+        if(!peerInkFrame&&[...peerDrafts.values()].some(entry=>entry.animating))peerInkFrame=requestAnimationFrame(animatePeerInk);
     }
 
     function trackPointer(event){
@@ -325,7 +363,7 @@
 
     function publishDraft(drawing,value,complete=false){
         const now=performance.now();
-        if(!complete&&drawing.lastPublished!==undefined&&now-drawing.lastPublished<90)return;
+        if(!complete&&drawing.lastPublished!==undefined&&now-drawing.lastPublished<40)return;
         drawing.lastPublished=now;
         live?.update({draft:{id:drawing.draftId,object:window.DSWhiteboardLive.preview(value),complete},cancelled:null});
     }
@@ -1726,7 +1764,8 @@
         updateHeaderTime();
         laser?.clear();openBackup();
         materialPoint=null;placingMaterial=false;$("insertionMarker").hidden=true;materialPanel?.reset();
-        peerFrames=[];teacherView=null;teacherViewKey='';followTeacher=!isTeacher;lastPointer=null;lastPointerScreen=null;
+        peerFrames=[];teacherView=null;teacherViewKey='';followTeacher=false;lastPointer=null;lastPointerScreen=null;
+        cancelAnimationFrame(peerInkFrame);peerInkFrame=0;
         peerDrafts.forEach(draft=>draft.node.destroy());peerDrafts.clear();
         peerCursors.forEach(cursor=>cursor.remove());peerCursors.clear();$("localBoardCursor").hidden=true;
         $("followTeacher").setAttribute('aria-pressed',String(followTeacher));
@@ -2441,7 +2480,7 @@
             $("backToAccount").setAttribute('aria-label',accountLabel);$("backToAccount").dataset.tooltip=accountLabel;
             $("shareBoard").hidden=!isTeacher;
             $("copyStudentLink").hidden=!isTeacher;
-            $("boardLibraryButton").hidden=isTeacher;$("currentBoardTitle").hidden=isTeacher;
+            $("boardLibraryButton").hidden=false;$("currentBoardTitle").hidden=isTeacher;
             $("boardSelect").hidden=!isTeacher;$("newBoard").hidden=!isTeacher;
             if(isTeacher){
                 students=(await request('/api/boards/students')).students;

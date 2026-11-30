@@ -25,6 +25,7 @@ async function main(){
         const [t,s]=pages;
         assert.equal(await t.locator('[data-tool="pen"]').getAttribute('aria-pressed'),'true');
         assert.equal(await s.locator('[data-tool="hand"]').getAttribute('aria-pressed'),'true');
+        assert.equal(await s.locator('#followTeacher').getAttribute('aria-pressed'),'false');
         const start=performance.now();
         await t.mouse.move(230,460);await t.mouse.down();await t.mouse.move(330,490,{steps:35});
         await s.waitForFunction(()=>Konva.stages[0].find('.peer-draft').length>0);
@@ -55,6 +56,8 @@ async function main(){
         assert.equal((await saved()).changes.filter(change=>!change.deleted).length,1,'Cancelled live ink must not remain visible or be saved.');
         const beforeFollow=await s.evaluate(()=>Konva.stages[0].position());
         await t.keyboard.press('d');await t.mouse.move(600,480);await t.mouse.down();await t.mouse.move(480,400,{steps:20});await t.mouse.up();
+        await s.waitForTimeout(700);assert.deepEqual(await s.evaluate(()=>Konva.stages[0].position()),beforeFollow);
+        await s.locator('#followTeacher').click();
         await s.waitForFunction(previous=>{const p=Konva.stages[0].position();return p.x!==previous.x||p.y!==previous.y;},beforeFollow);
         const area=await s.locator('#boardCanvas').boundingBox();
         await s.mouse.move(100,area.y+380);await s.mouse.down();await s.mouse.move(150,area.y+430,{steps:15});await s.mouse.up();
@@ -70,7 +73,7 @@ async function main(){
         assert.equal(errors.length,0,errors.join('\n'));
         console.log(JSON.stringify({preview:base+'/tablica.html?board='+board.board.id,previewBeforePenUp:true,previewMs,
             pupilOpeningMidStroke:true,localCursorVisibleDuringStroke:true,remoteCursorVisibleDuringStroke:true,
-            ctrlY:true,cmdY:true,cancelledDraftRemoved:true,followView:true,manualPanStopsFollow:true,noVisibleSaveStatus:true,errors}));
+            ctrlY:true,cmdY:true,cancelledDraftRemoved:true,automaticFollowDisabled:true,manualFollowView:true,manualPanStopsFollow:true,noVisibleSaveStatus:true,errors}));
         for(const context of contexts)await context.close();
     }finally{await browser.close();}
 }

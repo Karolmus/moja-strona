@@ -8,13 +8,14 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' http://127.0.0.1:5000 http://localhost:5000 https://deltasigma-calculators.onrender.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'">
 <title>Tablica | Delta Sigma</title>
 <link rel="icon" href="img/logo3.png">
-<link rel="stylesheet" href="static/whiteboard.css?v=20261130-board-tabs">
+<link rel="stylesheet" href="static/whiteboard.css?v=20261130-smooth-remote-ink">
 <script src="static/security.js?v=20260914-remember" defer></script>
 <script src="static/auth.js?v=20261129-teacher-session" defer></script>
 <script src="static/whiteboard-access.js?v=20261129-student-links" defer></script>
 <script src="static/lib/konva/konva.min.js?v=10.11.0" defer></script>
 <script src="static/whiteboard-model.js?v=20261129-header-grid" defer></script>
-<script src="static/whiteboard-live.js?v=20261129-laser" defer></script>
+<script src="static/whiteboard-live.js?v=20261130-smooth-remote-ink" defer></script>
+<script src="static/whiteboard-remote-ink.js?v=20261130-smooth-remote-ink" defer></script>
 <script src="static/whiteboard-backup.js?v=20261129-backup-laser" defer></script>
 <script src="static/whiteboard-laser.js?v=20261129-backup-laser" defer></script>
 <script src="static/whiteboard-header.js?v=20261128-crisp-compressed" defer></script>
@@ -27,7 +28,7 @@
 <script src="static/whiteboard-room-picker.js?v=20261130-board-tabs" defer></script>
 <script src="static/whiteboard-calendar.js?v=20261130-calendar-all" defer></script>
 <script src="static/whiteboard-pdf.js?v=20261128-async" defer></script>
-<script src="static/whiteboard.js?v=20261130-board-tabs" defer></script>
+<script src="static/whiteboard.js?v=20261130-smooth-remote-ink" defer></script>
 </head>
 <body>
 <div id="accessGate" class="access-gate" role="status">Sprawdzanie dostępu...</div>
@@ -35,7 +36,7 @@
     <header class="board-header">
         <div class="board-header-left">
         <a class="icon-button" id="backToAccount" href="profil.html" aria-label="Konto" data-tooltip="Konto"><img src="img/logo3.png" alt="Delta Sigma"></a>
-        <button class="icon-button" id="boardLibraryButton" aria-label="Moje tablice" data-tooltip="Moje tablice" hidden><img src="static/icons/board/grid-2x2.svg" alt=""></button>
+        <button class="board-library-back" id="boardLibraryButton" aria-label="Wróć do listy tablic" hidden><img src="static/icons/board/chevron-left.svg" alt=""><span>Moje tablice</span></button>
         <strong id="currentBoardTitle" hidden>Moje tablice</strong>
         <div id="boardPicker" class="board-picker" hidden>
             <button id="boardSelect" type="button" class="board-picker-toggle" aria-label="Wybierz tablicę" aria-expanded="false" aria-controls="boardPickerMenu"><span><strong id="boardPickerTitle">Wybierz ucznia</strong><small id="boardPickerDate"></small></span><img src="static/icons/board/chevron-down.svg" alt=""></button>
@@ -198,7 +199,7 @@
             <button class="icon-button" id="editGraph" aria-label="Edytuj wzór funkcji" data-tooltip="Edytuj wzór funkcji"><img src="static/icons/board/pencil.svg" alt=""></button>
         </div>
         <div class="zoom-toolbar" role="toolbar" aria-label="Widok tablicy">
-            <button class="icon-button" id="followTeacher" aria-label="Śledź widok nauczyciela" aria-pressed="true" data-tooltip="Śledź widok nauczyciela" hidden><img src="static/icons/board/users.svg" alt=""></button>
+            <button class="icon-button" id="followTeacher" aria-label="Śledź widok nauczyciela" aria-pressed="false" data-tooltip="Śledź widok nauczyciela" hidden><img src="static/icons/board/users.svg" alt=""></button>
             <button class="icon-button" id="toggleGrid" aria-label="Kratka" aria-pressed="true" data-tooltip="Kratka"><img src="static/icons/board/grid-2x2.svg" alt=""></button>
             <button class="icon-button" id="fitBoard" aria-label="Pokaż całą tablicę" data-tooltip="Pokaż całą tablicę" aria-pressed="false"><img src="static/icons/board/scan.svg" alt=""></button>
             <button class="icon-button" id="zoomOut" aria-label="Oddal" data-tooltip="Oddal"><img src="static/icons/board/zoom-out.svg" alt=""></button>

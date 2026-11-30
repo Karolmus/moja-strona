@@ -82,7 +82,7 @@ test('teacher calendar is aggregated by month and opening a board still selects 
     assert.match(source,/calendar.render\(boards,isTeacher\?'staff-calendar':ownerId\)/);
     assert.match(source,/ownerId=board.owner_id;await refreshRooms\(\);await loadBoard\(key\)/);
     assert.match(html,/<h1 id="boardLibraryStudentName"><\/h1>/);assert.match(html,/id="boardCalendarPrevious"/);assert.match(html,/id="newLibraryBoard"/);
-    assert.match(source,/setInterval\(refreshLibrary,1000\)/);assert.match(source,/\$\("boardLibraryButton"\)\.hidden=isTeacher/);
+    assert.match(source,/setInterval\(refreshLibrary,1000\)/);assert.match(source,/\$\("boardLibraryButton"\)\.hidden=false/);
     const picker=fs.readFileSync('static/whiteboard-room-picker.js','utf8');assert.match(picker,/topic.textContent=room.title/);assert.match(picker,/item.append\(topic,details\)/);
 });
 test('aggregated calendar names the student on staff entries only, and month navigation requests fresh data',()=>{
