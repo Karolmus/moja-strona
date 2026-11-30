@@ -6,6 +6,9 @@ import math
 import re
 import secrets
 import time
+from calendar import Calendar
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from auth_storage import database_engine, execute, get_db, now_iso, get_user_by_id, prepare_sql
 from whiteboard_codec import encode_block, decode_block
@@ -76,6 +79,7 @@ def init_whiteboard_db(db):
         db.execute('ALTER TABLE wb_boards ADD COLUMN lesson_started_at TEXT')
     db.execute("CREATE INDEX IF NOT EXISTS idx_wb_owner ON wb_boards(owner_id,updated_at)")
     db.execute("CREATE INDEX IF NOT EXISTS idx_wb_owner_created ON wb_boards(owner_id,created_at DESC,id DESC)")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_wb_created ON wb_boards(created_at DESC,id DESC)")
     if database_engine() == "postgres":
         db.execute("ALTER TABLE wb_images ADD COLUMN IF NOT EXISTS blob_id TEXT REFERENCES wb_image_blobs(id)")
     elif "blob_id" not in {row["name"] for row in db.execute("PRAGMA table_info(wb_images)").fetchall()}:
@@ -184,6 +188,31 @@ def list_boards(owner_id=None):
     where, args = ("owner_id=?", (owner_id,)) if owner_id is not None else ("owner_id IS NULL", ())
     rows=execute(f'''SELECT b.*,COALESCE((SELECT SUM(i.size) FROM wb_images i WHERE i.board_id=b.id),0) AS image_bytes
         FROM wb_boards b WHERE {where} ORDER BY b.created_at DESC,b.id DESC LIMIT 100''',args).fetchall()
+    return [{**dict(row),'total_bytes':row['storage_bytes']+row['image_bytes']} for row in rows]
+
+
+def calendar_boards(user, month):
+    if user['role'] not in {'teacher','admin'}:raise BoardError('Brak dostępu do kalendarza nauczyciela.',403)
+    if not isinstance(month,str) or not re.fullmatch(r'\d{4}-(0[1-9]|1[0-2])',month):
+        raise BoardError('Wybierz miesiąc.')
+    try:
+        dates=Calendar().monthdatescalendar(int(month[:4]),int(month[5:]))
+        first=dates[0][0]
+        last=dates[-1][-1]+timedelta(days=1)
+        zone=ZoneInfo('Europe/Warsaw')
+        start=datetime.combine(first,datetime.min.time(),zone).astimezone(timezone.utc).isoformat()
+        end=datetime.combine(last,datetime.min.time(),zone).astimezone(timezone.utc).isoformat()
+    except (ValueError,OverflowError):
+        raise BoardError('Wybierz miesiąc.')
+    where="b.created_at>=? AND b.created_at<? AND u.role='student' AND u.is_active=?"
+    values=[start,end,True]
+    if user['role']=='teacher':
+        where+=' AND EXISTS(SELECT 1 FROM student_teachers st WHERE st.student_id=b.owner_id AND st.teacher_id=?)'
+        values.append(user['id'])
+    rows=execute(f'''SELECT b.id,b.title,b.owner_id,b.created_at,b.storage_bytes,u.display_name AS student_name,
+        COALESCE((SELECT SUM(i.size) FROM wb_images i WHERE i.board_id=b.id),0) AS image_bytes
+        FROM wb_boards b JOIN users u ON u.id=b.owner_id WHERE {where}
+        ORDER BY b.created_at DESC,b.id DESC''',tuple(values)).fetchall()
     return [{**dict(row),'total_bytes':row['storage_bytes']+row['image_bytes']} for row in rows]
 
 

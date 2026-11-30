@@ -78,6 +78,51 @@ class WhiteboardTests(TestCase):
         response=self.client.get('/api/admin/boards?owner_id='+str(self.board_owner_id),headers=self.admin).get_json()
         self.assertEqual([board['id'] for board in response['boards']],[second['id'],self.board['id']])
 
+    def test_staff_calendar_collects_all_assigned_students_without_leaking_other_teachers_or_duplicate_shared_students(self):
+        with app.app_context():
+            from teaching import assign_student_teachers
+            tutors=[create_user('calendar-tutor-'+secrets.token_hex(6),'Nauczyciel','test-password',role='teacher') for _ in range(2)]
+            pupils=[create_user('calendar-student-'+secrets.token_hex(6),'Uczeń '+str(i),'test-password',teacher_id=tutors[0 if i<2 else 1]['id']) for i in range(3)]
+            assign_student_teachers(pupils[0]['id'],[tutor['id'] for tutor in tutors])
+            headers=[{'Authorization':'Bearer '+app_module.create_auth_token(tutor)} for tutor in tutors]
+        boards=[self.client.post('/api/boards',headers=self.admin,json={'title':'Lekcja '+str(i),'owner_id':pupil['id']}).get_json()['board'] for i,pupil in enumerate(pupils)]
+        with sqlite3.connect(TEST_DB) as db:
+            db.execute('UPDATE wb_boards SET created_at=?',('2026-11-12T10:00:00+00:00',))
+        route='/api/boards/calendar?month=2026-11'
+        for index,expected in [(0,[boards[0]['id'],boards[1]['id']]),(1,[boards[0]['id'],boards[2]['id']])]:
+            response=self.client.get(route,headers=headers[index]);self.assertEqual(response.status_code,200)
+            items=response.get_json()['boards'];self.assertCountEqual([item['id'] for item in items],expected)
+            for item in items:
+                self.assertEqual(item['student_name'],next(pupil['display_name'] for pupil in pupils if pupil['id']==item['owner_id']))
+                self.assertNotIn('email',item);self.assertNotIn('password_hash',item);self.assertNotIn('objects',item)
+        self.assertCountEqual([item['id'] for item in self.client.get(route,headers=self.admin).get_json()['boards']],[self.board['id']]+[board['id'] for board in boards])
+        self.assertEqual(self.client.get(route).status_code,401);self.assertEqual(self.client.get(route,headers=self.student).status_code,403)
+        token=self.client.post(f'/api/boards/students/{self.student_id}/access-link',headers=self.admin,json={}).get_json()['token']
+        self.assertEqual(self.client.get(route,headers={'X-Board-Access':token}).status_code,401)
+        with app.app_context():assign_student_teachers(pupils[0]['id'],[tutors[1]['id']])
+        self.assertEqual([item['id'] for item in self.client.get(route,headers=headers[0]).get_json()['boards']],[boards[1]['id']])
+
+    def test_staff_calendar_uses_full_warsaw_weeks_at_month_and_daylight_saving_boundaries(self):
+        stamps=['2026-02-22T22:59:59+00:00','2026-02-22T23:00:00+00:00','2026-04-05T21:59:59+00:00','2026-04-05T22:00:00+00:00']
+        boards=[self.client.post('/api/boards',headers=self.admin,json={'title':'Granica '+str(i),'owner_id':self.student_id}).get_json()['board'] for i in range(4)]
+        with sqlite3.connect(TEST_DB) as db:
+            db.execute('UPDATE wb_boards SET created_at=? WHERE id=?',('2026-01-01T10:00:00+00:00',self.board['id']))
+            for board,stamp in zip(boards,stamps):db.execute('UPDATE wb_boards SET created_at=? WHERE id=?',(stamp,board['id']))
+        response=self.client.get('/api/boards/calendar?month=2026-03',headers=self.admin)
+        self.assertEqual(response.status_code,200);self.assertCountEqual([item['id'] for item in response.get_json()['boards']],[boards[1]['id'],boards[2]['id']])
+        for month in ['', '2026-00','2026-13','0000-01','9999-12','2026-1','bad']:
+            self.assertEqual(self.client.get('/api/boards/calendar?month='+month,headers=self.admin).status_code,400)
+
+    def test_staff_calendar_has_no_hundred_board_cutoff_across_students(self):
+        stamp='2026-11-12T10:00:00+00:00'
+        ids=[secrets.token_hex(16) for _ in range(101)]
+        with sqlite3.connect(TEST_DB) as db:
+            db.execute('UPDATE wb_boards SET created_at=?',('2026-01-01T10:00:00+00:00',))
+            db.executemany('INSERT INTO wb_boards(id,title,owner_id,created_at,updated_at,storage_format) VALUES(?,?,?,?,?,1)',
+                [(key,'Tablica '+str(i),self.student_id if i%2 else self.board_owner_id,stamp,stamp) for i,key in enumerate(ids)])
+        response=self.client.get('/api/boards/calendar?month=2026-11',headers=self.admin)
+        self.assertEqual(response.status_code,200);self.assertCountEqual([item['id'] for item in response.get_json()['boards']],ids)
+
     def test_board_metadata_includes_total_size_and_delete_is_staff_only_and_cleans_related_data(self):
         own=self.own_board();board_id=own.rsplit('/',1)[1]
         self.client.post(own+'/objects',json=self.change(),headers=self.admin)

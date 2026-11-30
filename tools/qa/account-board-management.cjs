@@ -65,7 +65,7 @@ async function main(){
         const size=await t.evaluate(bytes=>DSWhiteboardModel.formatBytes(bytes),info.total_bytes);
         assert.ok((await t.locator(`#boardChoices [data-board="${first.id}"]`).textContent()).includes(size));
         await guest.goto(base+'/tablica.html#access='+token);await guest.locator('#boardLibraryList').waitFor();
-        const row=guest.locator(`[data-board="${first.id}"]`);await row.waitFor();assert.equal(await row.locator('.board-library-size').innerText(),size);
+        const row=guest.locator(`[data-board="${first.id}"]`);await row.waitFor();assert.equal(await row.locator('.board-library-size,.board-calendar-meta').count(),0);
         for(const width of [320,390,768,1440]){
             await guest.setViewportSize({width,height:900});assert.equal(await guest.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
             await page.setViewportSize({width,height:900});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);

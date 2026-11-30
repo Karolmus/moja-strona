@@ -15,22 +15,24 @@ async function main(){
     const contexts=[],errors=[],requests=[];
     const open=async(account,mobile=false)=>{const c=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1440,height:1000},deviceScaleFactor:2,hasTouch:mobile,permissions:['clipboard-read','clipboard-write']});contexts.push(c);if(account)await c.addInitScript(({token,email})=>{localStorage.setItem('deltaSigmaAuthToken',token);localStorage.setItem('deltaSigmaPrivacyPolicyAccepted:'+email,'yes');},{token:account.token,email:account.user.email});const p=await c.newPage();p.setDefaultTimeout(20000);p.on('pageerror',e=>errors.push(e.message));return p;};
     try{
-        const t=await open(teacher);await t.goto(base+'/tablica.html');await t.locator(`[data-student="${pupil.id}"]`).waitFor();
-        await t.locator(`[data-student="${pupil.id}"]`).click();await t.waitForFunction(()=>!new URL(location.href).searchParams.has('board'));await idle(t);
-        assert.equal(await t.locator('#geometryToolbar').isVisible(),true);
-        for(const key of ['w','d','z']){await t.locator('#boardCanvas').focus();await t.keyboard.press(key);assert.equal(await t.locator('#geometryToolbar').isVisible(),true);}
+        const t=await open(teacher);await t.goto(base+'/tablica.html');await t.locator('#boardLibrary').waitFor();await idle(t);
+        assert.equal(await t.locator('#boardLibrary').isVisible(),true);
         const solids=await t.locator('.geometry-group').nth(1).locator('[data-tool]').evaluateAll(b=>b.map(e=>e.dataset.tool));assert.ok(solids.indexOf('diagram:plane')<solids.indexOf('diagram:cylinder'));
         assert.notEqual(await t.locator('[data-tool="diagram:cube"] svg').evaluate(n=>n.outerHTML),await t.locator('[data-tool="diagram:cuboid"] svg').evaluate(n=>n.outerHTML));
         assert.equal(await t.getByText('Eksperyment',{exact:true}).count(),0);await t.waitForFunction(()=>document.querySelector('#backToAccount img').naturalWidth>0);
         assert.equal(await t.locator('#studentLinkMenu').isVisible(),false);assert.equal(await t.locator('#copyStudentLink').getAttribute('aria-label'),'Kopiuj link ucznia');
         const copy=async()=>{const response=t.waitForResponse(r=>new URL(r.url()).pathname===`/api/boards/students/${pupil.id}/access-link`&&r.request().method()==='POST');await t.locator('#copyStudentLink').click();const value=(await (await response).json()).token;await t.waitForFunction(()=>!document.querySelector('#copyStudentLink').disabled);const text=await t.evaluate(()=>navigator.clipboard.readText());assert.equal(new URLSearchParams(new URL(text).hash.slice(1)).get('access'),value);return text;};
-        const url=await copy();assert.ok((await copy())===url,'A second copy must return the same link.');const token=new URLSearchParams(new URL(url).hash.slice(1)).get('access');assert.equal(token.length,43);assert.equal(new URL(url).search,'');
+        const token=(await api(teacher,`/api/boards/students/${pupil.id}/access-link`,{})).token;
+        const url=base+'/tablica.html#access='+token;assert.equal(token.length,43);assert.equal(new URL(url).search,'');
         const guest=await open(null,true);guest.on('request',r=>requests.push({path:new URL(r.url()).pathname,auth:!!r.headers().authorization,scoped:!!r.headers()['x-board-access'],leak:r.url().includes(token)}));
         await guest.goto(url);await guest.locator('#boardLibraryStatus').filter({hasText:'Nie masz jeszcze tablic'}).waitFor();
         assert.equal(await guest.locator('#boardLibraryStudentName').innerText(),pupil.display_name);
         assert.equal(await guest.locator('#copyStudentLink').isVisible(),false);
         assert.equal(await guest.locator('#boardLibraryList a').count(),0);
-        await t.locator('#newBoard').click();await t.locator('#boardTitle').fill('Funkcja kwadratowa');await t.locator('#saveBoardTitle').click();await t.waitForFunction(()=>!!new URL(location.href).searchParams.get('board'));await idle(t);
+        await t.locator('#newLibraryBoard').click();await t.locator('#boardOwner').selectOption(String(pupil.id));await t.locator('#boardTitle').fill('Funkcja kwadratowa');await t.locator('#saveBoardTitle').click();await t.waitForFunction(()=>!!new URL(location.href).searchParams.get('board'));await idle(t);
+        assert.equal(await copy(),url);assert.equal(await copy(),url);
+        assert.equal(await t.locator('#geometryToolbar').isVisible(),true);
+        for(const key of ['w','d','z']){await t.locator('#boardCanvas').focus();await t.keyboard.press(key);assert.equal(await t.locator('#geometryToolbar').isVisible(),true);}
         board=(await api(teacher,'/api/boards/'+new URL(t.url()).searchParams.get('board')+'/info')).board;assert.equal(board.owner_id,pupil.id);
         const teacherDate=new Intl.DateTimeFormat('pl-PL',{weekday:'long',day:'2-digit',month:'2-digit',year:'numeric',timeZone:'Europe/Warsaw'}).format(new Date(board.created_at));
         const teacherOption=t.locator(`#boardChoices [data-board="${board.id}"]`);
@@ -38,8 +40,8 @@ async function main(){
         assert.equal(await teacherOption.locator('span').textContent(),teacherDate+' · 0 B');
         await guest.locator(`#boardLibraryList [data-board="${board.id}"]`).waitFor();
         const firstRow=guest.locator(`#boardLibraryList [data-board="${board.id}"]`);
-        assert.equal(await firstRow.locator('strong').innerText(),'Funkcja kwadratowa');assert.equal(await firstRow.locator('time').getAttribute('datetime'),board.created_at);
-        assert.equal(await firstRow.locator('time').innerText(),new Intl.DateTimeFormat('pl-PL',{day:'numeric',month:'long',year:'numeric',timeZone:'Europe/Warsaw'}).format(new Date(board.created_at)));
+        assert.equal(await firstRow.locator('strong').innerText(),'Funkcja kwadratowa');assert.equal(await firstRow.locator('time,small').count(),0);
+        assert.equal(await firstRow.evaluate(node=>node.closest('[data-date]').dataset.date),new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Europe/Warsaw'}).format(new Date(board.created_at)));
         assert.equal(await guest.locator('#boardLibraryList a').count(),1);assert.equal(await guest.evaluate(()=>localStorage.getItem('deltaSigmaAuthToken')),null);
         const denied=await guest.evaluate(async({token,id})=>{const r=await fetch('/api/boards/'+id,{headers:{'X-Board-Access':token}});return r.status;},{token,id:foreign.id});assert.equal(denied,403);
         await guest.locator(`#boardLibraryList [data-board="${board.id}"]`).click();await idle(guest);assert.ok(guest.url().endsWith(new URL(url).hash));
@@ -62,7 +64,7 @@ async function main(){
         const newest=new URL(t.url()).searchParams.get('board');
         assert.deepEqual(await guest.locator('#boardLibraryList a').evaluateAll(rows=>rows.map(row=>row.dataset.board)),[newest,board.id]);
         await t.locator('#boardSelect').click();await teacherOption.click();await idle(t);await t.locator('#boardSelect').click();await t.locator('#pickerRenameBoard').click();await t.locator('#boardTitle').fill('Funkcja kwadratowa - równania i nierówności');await t.locator('#saveBoardTitle').click();await t.locator('#newBoardDialog').waitFor({state:'hidden'});
-        await firstRow.locator('strong').filter({hasText:'równania i nierówności'}).waitFor();assert.equal(await firstRow.locator('time').getAttribute('datetime'),board.created_at);
+        await firstRow.locator('strong').filter({hasText:'równania i nierówności'}).waitFor();assert.equal(await firstRow.locator('time,small').count(),0);
         assert.deepEqual(await guest.locator('#boardLibraryList a').evaluateAll(rows=>rows.map(row=>row.dataset.board)),[newest,board.id]);
         await guest.screenshot({path:path.join(out,'whiteboard-student-permanent-link-20261129.png')});
         const account=await open(student,true);await account.goto(base+'/tablica.html');await account.waitForFunction(()=>document.querySelectorAll('#boardLibraryList a').length===2);

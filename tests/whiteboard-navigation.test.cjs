@@ -36,7 +36,7 @@ test('library polls only while visible and fit view has an explicit return state
     const js=fs.readFileSync('static/whiteboard.js','utf8');
     assert.match(js,/libraryPolling\|\|document\.hidden\|\|stopped\|\|\$\("boardLibrary"\)\.hidden/);
     assert.match(js,/clearInterval\(libraryTimer\);libraryEpoch\+\+/);
-    assert.match(js,/if\(!isTeacher&&!requested\)await showLibrary\(\)/);
+    assert.match(js,/if\(!requested\)await showLibrary\(\)/);
     assert.match(js,/fitReturn=\{position:\{\.\.\.stage\.position\(\)\},scale:stage\.scaleX\(\)\}/);
     assert.match(js,/stage\.position\(fitReturn\.position\)/);
 });

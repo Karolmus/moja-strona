@@ -8,7 +8,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' http://127.0.0.1:5000 http://localhost:5000 https://deltasigma-calculators.onrender.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'">
 <title>Tablica | Delta Sigma</title>
 <link rel="icon" href="img/logo3.png">
-<link rel="stylesheet" href="static/whiteboard.css?v=20261129-header-grid">
+<link rel="stylesheet" href="static/whiteboard.css?v=20261130-board-tabs">
 <script src="static/security.js?v=20260914-remember" defer></script>
 <script src="static/auth.js?v=20261129-teacher-session" defer></script>
 <script src="static/whiteboard-access.js?v=20261129-student-links" defer></script>
@@ -24,9 +24,10 @@
 <script src="static/whiteboard-math.js?v=20261128-math" defer></script>
 <script src="static/whiteboard-materials.js?v=20261128-selection" defer></script>
 <script src="static/whiteboard-import.js?v=20261129-images-pdf" defer></script>
-<script src="static/whiteboard-room-picker.js?v=20261129-board-header" defer></script>
+<script src="static/whiteboard-room-picker.js?v=20261130-board-tabs" defer></script>
+<script src="static/whiteboard-calendar.js?v=20261130-calendar-all" defer></script>
 <script src="static/whiteboard-pdf.js?v=20261128-async" defer></script>
-<script src="static/whiteboard.js?v=20261129-header-grid" defer></script>
+<script src="static/whiteboard.js?v=20261130-board-tabs" defer></script>
 </head>
 <body>
 <div id="accessGate" class="access-gate" role="status">Sprawdzanie dostępu...</div>
@@ -54,12 +55,22 @@
         <div id="studentLinkMenu" class="student-link-menu" hidden><button id="resetStudentLink" type="button">Wygeneruj nowy link</button></div>
         </div>
         <div id="studentList" class="student-list-strip" role="tablist" aria-label="Wybierz ucznia" hidden></div>
+        <div id="boardTabs" class="board-tabs" role="tablist" aria-label="Ostatnie tablice ucznia" hidden></div>
     </header>
     <section id="boardLibrary" class="board-library" aria-label="Moje tablice" hidden>
+        <div class="board-library-heading">
         <h1 id="boardLibraryStudentName"></h1>
+        <button id="newLibraryBoard" class="board-library-create" type="button" hidden><img src="static/icons/board/plus.svg" alt="">Dodaj tablicę</button>
+        <a id="libraryAddStudent" class="board-library-create" href="admin.html" hidden><img src="static/icons/board/plus.svg" alt="">Dodaj ucznia</a>
+        </div>
         <p id="boardLibraryStatus" role="status">Wczytywanie...</p>
-        <div id="boardLibraryColumns" class="board-library-columns" aria-hidden="true" hidden><span>Temat zajęć</span><span>Data utworzenia</span><span>Rozmiar</span></div>
-        <div id="boardLibraryList" class="board-library-list"></div>
+        <div class="board-calendar-toolbar">
+            <div class="board-calendar-month"><h2 id="boardCalendarTitle" aria-live="polite"></h2><span id="boardCalendarCount"></span></div>
+            <div class="board-calendar-navigation"><button id="boardCalendarToday" type="button">Dzisiaj</button><button id="boardCalendarPrevious" class="icon-button" type="button" aria-label="Poprzedni miesiąc" data-tooltip="Poprzedni miesiąc"><img src="static/icons/board/chevron-left.svg" alt=""></button><button id="boardCalendarNext" class="icon-button" type="button" aria-label="Następny miesiąc" data-tooltip="Następny miesiąc"><img src="static/icons/board/chevron-left.svg" alt="" class="calendar-next-icon"></button></div>
+        </div>
+        <div class="board-calendar-week" aria-hidden="true"><span>Pon.</span><span>Wt.</span><span>Śr.</span><span>Czw.</span><span>Pt.</span><span>Sob.</span><span>Niedz.</span></div>
+        <p id="boardCalendarEmpty" class="board-calendar-empty" hidden>Brak tablic w tym miesiącu.</p>
+        <div id="boardLibraryList" class="board-calendar" aria-labelledby="boardCalendarTitle"></div>
     </section>
     <div class="board-workspace" id="workspace">
         <a id="addFirstStudent" class="panel-primary board-empty-action" href="admin.html" hidden>Dodaj ucznia</a>
@@ -213,6 +224,7 @@
 <dialog id="newBoardDialog">
     <form id="newBoardForm">
         <h2 id="boardTitleDialogHeading">Nowe zajęcia</h2>
+        <div id="boardOwnerField" hidden><label for="boardOwner">Uczeń</label><select id="boardOwner"></select></div>
         <label for="boardTitle">Temat zajęć</label>
         <input id="boardTitle" maxlength="100" value="" required autocomplete="off">
         <div class="dialog-actions"><button type="button" class="secondary" data-close="newBoardDialog">Anuluj</button><button id="saveBoardTitle" type="submit">Utwórz</button></div>

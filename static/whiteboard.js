@@ -34,12 +34,13 @@
     let textAt = null, editingText = null;
     let draftFrame=0, pointerFrame=0, mathTimer, mathSequence=0, mathPreviewUrl=null, editingFormula=null, mathAt=null;
     let currentUser, isTeacher=false, ownerId=null, students=[], rooms=[], exporting=false, arithmeticLoading;
-    let roomPicker,boardBottom=0,boardBottomDirty=true,lessonStartedAt=null;
+    let roomPicker,calendar,boardBottom=0,boardBottomDirty=true,lessonStartedAt=null;
     let updateHeaderTime=()=>{};
     let graphEditing=null,graphPreviewTimer,graphPreviewSequence=0;
     let editingBoardTitle=null;
     const boardDate=new Intl.DateTimeFormat('pl-PL',{day:'numeric',month:'long',year:'numeric',timeZone:'Europe/Warsaw'});
-    let fitReturn=null,libraryTimer,libraryPolling=false,libraryEpoch=0,librarySignature='';
+    let fitReturn=null,libraryTimer,libraryPolling=false,libraryEpoch=0;
+    let libraryBoards=[];
     let boardTop=0,topInitialized=false;
     let restoringGeneration=-1;
     let studentLogoShown=false;
@@ -129,6 +130,7 @@
         disable('undoBoard',!undo.length||switchingStudent);disable('redoBoard',!redo.length||switchingStudent);
         disable('deleteObject',!selected||optimistic.has(selected)||switchingStudent);
         disable('newBoard',needsStudent||switchingStudent);disable('shareBoard',!isTeacher||!ownerId||copyingStudentLink||switchingStudent);
+        disable('newLibraryBoard',needsStudent||switchingStudent);
         disable('copyStudentLink',!isTeacher||!ownerId||copyingStudentLink||switchingStudent);
         roomPicker?.students(students,ownerId,copyingStudentLink||switchingStudent);
         disable('boardSelect',!ownerId||switchingStudent||copyingStudentLink);
@@ -1708,6 +1710,7 @@
         if(dirty()){ toast("Poczekaj na zapisanie zmian."); return; }
         clearInterval(libraryTimer);libraryEpoch++;
         $("boardLibrary").hidden=true;$("workspace").hidden=false;$("boardApp").dataset.view='board';
+        $("currentBoardTitle").hidden=isTeacher;
         stage.size({width:$("workspace").clientWidth,height:$("workspace").clientHeight});
         canvasRect=stage.container().getBoundingClientRect();
         fitReturn=null;setFitLabel(false);
@@ -1769,55 +1772,62 @@
     async function switchStudent(studentId){
         if(studentId===ownerId)return;
         if(dirty()||switchingStudent){toast('Poczekaj na zapisanie zmian.');return;}
-        const previous=ownerId;switchingStudent=true;status();
+        const previous=ownerId,previousRooms=rooms,inLibrary=!$("boardLibrary").hidden;switchingStudent=true;status();
         roomPicker.close();
         try{
             ownerId=studentId;$("studentLinkMenu").hidden=true;status();
-            const boards=await refreshRooms();await loadBoard(boards[0]?.id||'');
-            if(!boards.length)toast('Dodaj tablicę z dzisiejszą datą.');
-        }catch(error){ownerId=previous;roomPicker.students(students,ownerId,false);toast(error.message);}
+            if(inLibrary){libraryEpoch++;$("boardLibraryList").hidden=true;$("boardLibraryStatus").textContent='Wczytywanie...';}
+            const boards=await refreshRooms();
+            if(inLibrary)await showLibrary();else await loadBoard(boards[0]?.id||'');
+            if(!boards.length&&!inLibrary)toast('Dodaj tablicę z dzisiejszą datą.');
+        }catch(error){ownerId=previous;rooms=previousRooms;if(inLibrary)renderLibrary(libraryBoards);roomPicker.students(students,ownerId,false);toast(error.message);}
+        finally{switchingStudent=false;status();}
+    }
+
+    async function newStudentBoard(studentId){
+        if(!isTeacher||switchingStudent||!students.some(student=>student.id===studentId))return;
+        if(dirty()){toast('Poczekaj na zapisanie zmian.');return;}
+        const previous=ownerId,previousRooms=rooms;switchingStudent=true;status();roomPicker.close();
+        try{
+            const date=new Intl.DateTimeFormat('pl-PL',{day:'2-digit',month:'2-digit',year:'numeric',timeZone:'Europe/Warsaw'}).format(new Date());
+            const result=await request('/api/boards',{method:'POST',body:JSON.stringify({owner_id:studentId,title:'Zajęcia '+date})});
+            ownerId=studentId;await refreshRooms();await loadBoard(result.board.id);
+        }catch(error){ownerId=previous;rooms=previousRooms;roomPicker.rooms(rooms,boardId,ownerId);toast(error.message);}
         finally{switchingStudent=false;status();}
     }
 
     function renderLibrary(boards){
-        const signature=JSON.stringify(boards.map(({id,title,created_at,total_bytes})=>[id,title,created_at,total_bytes]));
-        $("boardLibraryStatus").textContent=boards.length?'':'Nie masz jeszcze tablic. Nowa tablica pojawi się tutaj automatycznie.';
-        $("boardLibraryColumns").hidden=!boards.length;
-        if(signature===librarySignature)return;
-        librarySignature=signature;
-        const old=new Map([...$("boardLibraryList").children].map(row=>[row.dataset.board,row]));
-        const rows=boards.map(board=>{
-            const row=old.get(board.id)||document.createElement('a');row.className='board-library-row';row.dataset.board=board.id;
-            row.href=`tablica.html?board=${encodeURIComponent(board.id)}${access.fragment}`;
-            const title=document.createElement('strong');title.textContent=board.title;
-            const date=document.createElement('time');date.dateTime=board.created_at;
-            date.textContent=boardDate.format(new Date(board.created_at));date.setAttribute('aria-label','Data utworzenia: '+date.textContent);
-            const size=document.createElement('small');size.textContent=M.formatBytes(board.total_bytes??board.storage_bytes??0);size.className='board-library-size';
-            const arrow=document.createElement('img');arrow.src='static/icons/board/chevron-left.svg';arrow.alt='';
-            row.replaceChildren(title,date,size,arrow);return row;
-        });
-        $("boardLibraryList").replaceChildren(...rows);
+        $("boardLibraryStudentName").textContent=isTeacher?'Tablice uczniów':currentUser.display_name;
+        $("boardLibraryStatus").textContent=isTeacher&&!students.length?'Brak uczniów.':boards.length?'':isTeacher?'Brak tablic w tym miesiącu.':'Nie masz jeszcze tablic. Nowa tablica pojawi się tutaj automatycznie.';
+        $("boardLibraryList").hidden=false;
+        $("newLibraryBoard").hidden=!isTeacher||!ownerId;
+        $("libraryAddStudent").hidden=!isTeacher||Boolean(ownerId);
+        calendar.render(boards,isTeacher?'staff-calendar':ownerId);
     }
 
     async function refreshLibrary(){
         if(libraryPolling||document.hidden||stopped||$("boardLibrary").hidden)return;
         const epoch=libraryEpoch;libraryPolling=true;
         try{
-            const result=await request('/api/boards');
-            if(epoch!==libraryEpoch||$("boardLibrary").hidden)return;
-            rooms=result.boards;renderLibrary(rooms);
+            const month=calendar.month();
+            const result=await request(isTeacher?`/api/boards/calendar?month=${encodeURIComponent(month)}`:'/api/boards');
+            if(epoch!==libraryEpoch||$("boardLibrary").hidden||isTeacher&&month!==calendar.month())return;
+            libraryBoards=result.boards;
+            if(!isTeacher)rooms=result.boards;
+            renderLibrary(libraryBoards);
         }catch(error){if(!stopped&&epoch===libraryEpoch)$("boardLibraryStatus").textContent='Brak połączenia. Ponawiam wczytywanie tablic...';}
         finally{libraryPolling=false;}
     }
 
     async function showLibrary(){
-        if(isTeacher||!prepareInline())return;
+        if(!prepareInline())return;
         if(dirty()){toast('Poczekaj na zapisanie zmian.');return;}
         await loadBoard('');
         $("workspace").hidden=true;$("boardLibrary").hidden=false;$("boardApp").dataset.view='library';
         stage.size({width:1,height:1});
-        $("currentBoardTitle").textContent='Moje tablice';
-        renderLibrary(rooms);
+        $("currentBoardTitle").textContent=isTeacher?'Tablice':'Moje tablice';$("currentBoardTitle").hidden=false;
+        updateHeaderTime();
+        renderLibrary(isTeacher?libraryBoards:rooms);
         await refreshLibrary();
         if(!stopped&&!$("boardLibrary").hidden)libraryTimer=setInterval(refreshLibrary,1000);
     }
@@ -1828,8 +1838,24 @@
         $("boardTitle").value=editing?rooms.find(room=>room.id===boardId)?.title||'':'';
         $("boardTitleDialogHeading").textContent=editing?'Temat zajęć':'Nowe zajęcia';
         $("saveBoardTitle").textContent=editing?'Zapisz':'Utwórz';
+        const chooseOwner=!editing&&!$("boardLibrary").hidden;
+        $("boardOwnerField").hidden=!chooseOwner;$("boardOwner").required=chooseOwner;
+        if(chooseOwner){
+            $("boardOwner").replaceChildren(...students.map(student=>new Option(student.display_name,String(student.id))));
+            $("boardOwner").value=String(ownerId);
+        }
         $("newBoardDialog").showModal();
         $("boardTitle").select();
+    }
+
+    async function openLibraryBoard(key){
+        if(!isTeacher){await loadBoard(key);return;}
+        if(dirty()||switchingStudent)return;
+        const board=libraryBoards.find(board=>board.id===key);if(!board)return;
+        const previous=ownerId,previousRooms=rooms;switchingStudent=true;status();
+        try{ownerId=board.owner_id;await refreshRooms();await loadBoard(key);}
+        catch(error){ownerId=previous;rooms=previousRooms;throw error;}
+        finally{switchingStudent=false;status();}
     }
 
     async function deleteCurrentBoard(){
@@ -2219,6 +2245,7 @@
         });
         roomPicker=window.DSWhiteboardRoomPicker.bind({student:switchStudent,
             board:async key=>{try{await loadBoard(key);}catch(error){toast(error.message);}},
+            quickNew:newStudentBoard,
             newBoard:()=>newBoardDialog(),renameBoard:()=>newBoardDialog(true),
             deleteBoard:()=>deleteCurrentBoard().catch(error=>toast(error.message))});
         ['axisXStep','axisYStep'].forEach(field=>$(field).addEventListener('change',()=>{
@@ -2314,11 +2341,12 @@
             if(!event.target.closest('#shareBoard,#studentLinkMenu')){$("studentLinkMenu").hidden=true;$("shareBoard").setAttribute('aria-expanded','false');}
         });
         $("newBoard").addEventListener("click",()=>newBoardDialog());
+        $("newLibraryBoard").addEventListener("click",()=>newBoardDialog());
         $("boardLibraryButton").addEventListener('click',()=>showLibrary().catch(error=>toast(error.message)));
         $("boardLibraryList").addEventListener('click',event=>{
             const row=event.target.closest('[data-board]');
             if(!row||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
-            event.preventDefault();loadBoard(row.dataset.board).catch(error=>toast(error.message));
+            event.preventDefault();openLibraryBoard(row.dataset.board).catch(error=>toast(error.message));
         });
         document.querySelectorAll("[data-close]").forEach(button=>button.addEventListener("click",()=>$(button.dataset.close).close()));
         $("newBoardForm").addEventListener("submit",async event=>{
@@ -2326,7 +2354,9 @@
             const submit=event.submitter; submit.disabled=true;
             try {
                 const editing=editingBoardTitle;
-                const result=await request(editing?`/api/boards/${encodeURIComponent(editing)}/info`:"/api/boards",{method:editing?'PATCH':"POST",body:JSON.stringify({title:$("boardTitle").value,...(editing?{}:{owner_id:ownerId})})});
+                const target=$("boardOwnerField").hidden?ownerId:Number($("boardOwner").value);
+                const result=await request(editing?`/api/boards/${encodeURIComponent(editing)}/info`:"/api/boards",{method:editing?'PATCH':"POST",body:JSON.stringify({title:$("boardTitle").value,...(editing?{}:{owner_id:target})})});
+                if(!editing)ownerId=result.board.owner_id;
                 await refreshRooms(); $("newBoardDialog").close();
                 if(editing){roomPicker.rooms(rooms,boardId,ownerId);$("currentBoardTitle").textContent=result.board.title;}
                 else await loadBoard(result.board.id);
@@ -2344,7 +2374,7 @@
         $("discardBackup").addEventListener('click',async()=>{try{const session=await backupReady;await session?.discard();await backupPrompt();}catch(error){backupError(error);}});
         document.addEventListener("keydown",event=>{
             if(event.key==='Escape'&&!$("studentLinkMenu").hidden){event.preventDefault();$("studentLinkMenu").hidden=true;$("shareBoard").setAttribute('aria-expanded','false');$("shareBoard").focus();return;}
-            if(stopped ||switchingStudent||!$("boardLibrary").hidden||!$("boardPickerMenu").hidden|| document.querySelector("dialog[open]") || event.target.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(event.target.tagName)||event.target.closest('.shared-calculator,.inline-editor')) return;
+            if(stopped ||switchingStudent||!$("boardLibrary").hidden||!$("boardPickerMenu").hidden|| document.querySelector("dialog[open]") || event.target.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(event.target.tagName)||event.target.closest('.shared-calculator,.inline-editor,#studentList,#boardTabs')) return;
             if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==='a'){event.preventDefault();selectAll();return;}
             if(event.code==="Space"){event.preventDefault();spaceHeld=true;}
             if((event.ctrlKey||event.metaKey) && event.key.toLowerCase()==="z"){event.preventDefault();historyAction(event.shiftKey);}
@@ -2397,6 +2427,9 @@
             $("boardApp").dataset.role=currentUser.role;
             await inkReady;
             $("accessGate").hidden=true; $("boardApp").hidden=false;
+            calendar=window.DSWhiteboardCalendar.bind({fragment:access.fragment,formatBytes:M.formatBytes,showDetails:isTeacher,
+                initialMonth:isTeacher?window.DSWhiteboardCalendar.dayKey(new Date()).slice(0,7):'',
+                onMonthChange:()=>{if(isTeacher&&!$("boardLibrary").hidden){libraryEpoch++;void refreshLibrary();}}});
             initializeCanvas(); bindControls();startClock();
             if(isTeacher){let open=true;try{open=localStorage.getItem('dsBoardGeometryOpen')!=='false';}catch(_error){}toggleGeometry(open,true);}
             setTool(isTeacher?'pen':'hand');
@@ -2419,9 +2452,9 @@
             else ownerId=isTeacher?(students[0]?.id||null):currentUser.id;
             $("boardPicker").hidden=!isTeacher;
             if(isTeacher)roomPicker.students(students,ownerId,false);
-            const boards=await refreshRooms();
+            const boards=isTeacher&&!requested?[]:await refreshRooms();
             const initial=boards.find(board=>board.id===requested)||boards[0];
-            if(!isTeacher&&!requested)await showLibrary();
+            if(!requested)await showLibrary();
             else if(initial) await loadBoard(initial.id);
             else status();
         } catch(error){
