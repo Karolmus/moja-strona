@@ -1,12 +1,14 @@
 (function(){
     'use strict';
+    const dayFormat=new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Europe/Warsaw'});
+    const isToday=(created,now=new Date())=>dayFormat.format(new Date(created))===dayFormat.format(now);
     function recentRooms(values,current){
         const sorted=[...values].sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)||String(b.id).localeCompare(String(a.id)));
         const visible=new Set(sorted.filter(room=>room.id!==current).slice(0,4).map(room=>room.id));
         if(sorted.some(room=>room.id===current))visible.add(current);
         return sorted.filter(room=>visible.has(room.id));
     }
-    window.DSWhiteboardRoomPicker={recentRooms,bind(options){
+    window.DSWhiteboardRoomPicker={recentRooms,isToday,bind(options){
         const $=id=>document.getElementById(id),list=$('studentList'),tabs=$('boardTabs'),button=$('boardSelect'),menu=$('boardPickerMenu'),choices=$('boardChoices');
         const date=new Intl.DateTimeFormat('pl-PL',{weekday:'long',day:'2-digit',month:'2-digit',year:'numeric',timeZone:'Europe/Warsaw'});
         const shortDate=new Intl.DateTimeFormat('pl-PL',{weekday:'short',day:'2-digit',month:'2-digit',year:'numeric',timeZone:'Europe/Warsaw'});
@@ -74,7 +76,7 @@
             }
         }
         function renderTabs(values,current,owner){
-            const visible=recentRooms(values,current),signature=JSON.stringify([owner,current,visible.map(({id,title,created_at})=>[id,title,created_at])]);
+            const visible=recentRooms(values,current),signature=JSON.stringify([owner,current,dayFormat.format(new Date()),visible.map(({id,title,created_at})=>[id,title,created_at])]);
             if(signature===tabsSignature)return;tabsSignature=signature;
             const old=new Map([...tabs.children].map(item=>[item.dataset.boardTab,item]));
             const rows=visible.map(room=>{
@@ -84,7 +86,8 @@
                     item.append(document.createElement('strong'),document.createElement('time'));
                 }
                 const active=room.id===current;item.setAttribute('aria-selected',String(active));item.tabIndex=active?0:-1;item.disabled=controlsBusy;
-                item.children[0].textContent=room.title;item.children[1].textContent=shortDate.format(new Date(room.created_at));item.children[1].dateTime=room.created_at;
+                const today=isToday(room.created_at);item.dataset.today=String(today);
+                item.children[0].textContent=room.title;item.children[1].textContent=(today?'Dzisiaj · ':'')+shortDate.format(new Date(room.created_at));item.children[1].dateTime=room.created_at;
                 item.title=`${room.title}\n${date.format(new Date(room.created_at))}`;
                 return item;
             });
@@ -94,7 +97,7 @@
         }
         function rooms(values,current,owner){
             const selected=values.find(room=>room.id===current);button.value=current||'';
-            const signature=JSON.stringify([values.map(({id,title,created_at,total_bytes})=>[id,title,created_at,total_bytes]),current,owner]);
+            const signature=JSON.stringify([values.map(({id,title,created_at,total_bytes})=>[id,title,created_at,total_bytes]),current,owner,dayFormat.format(new Date())]);
             if(signature===roomSignature)return;roomSignature=signature;
             renderTabs(values,current,owner);
             $('boardPickerTitle').textContent=selected?.title||(owner?'Wybierz tablicę':'Wybierz ucznia');

@@ -68,7 +68,10 @@ async function main(){
             if(width===390||width===1440)await t.screenshot({path:out+`/whiteboard-board-tabs-${width}-20261130.png`,scale:'css'});
         }
         const student=await login(pupils[0].student.email,pupils[0].temporary_password),s=await open(student);await s.goto(base+'/tablica.html?board='+a[6].id);await idle(s);
-        assert.equal(await s.locator('#studentList').isVisible(),false);assert.equal(await s.locator('#boardTabs').isVisible(),false);assert.equal(await s.locator('[data-new-student-board]').count(),0);
+        assert.equal(await s.locator('#studentList').isVisible(),false);assert.equal(await s.locator('#boardTabs').isVisible(),true);assert.equal(await s.locator('[data-new-student-board]').count(),0);
+        assert.deepEqual(await tabIds(s),a.slice(2).reverse().map(board=>board.id));
+        await s.locator(`[data-board-tab="${a[5].id}"]`).click();await active(s,a[5].id);
+        assert.equal(await s.locator(`[data-board-tab="${a[6].id}"]`).getAttribute('data-today'),'true');
         await t.goto(base+'/tablica.html');await t.locator('#boardLibrary').waitFor();assert.equal(await t.locator('#studentList').isVisible(),false);assert.equal(await t.locator('#boardTabs').isVisible(),false);
         assert.deepEqual(errors,[]);console.log(JSON.stringify({plusPerStudent:true,currentAndFourRecentTabs:true,stableTabOrder:true,keyboardTabNavigation:true,keyboardQuickCreation:true,correctStudentOnCreation:true,doubleClickCreatesOnce:true,pendingWorkProtected:true,failureKeepsCurrentBoard:true,noIdleHeaderMutations:true,studentControlsUnchanged:true,calendarUnchanged:true,responsive:true,screenshots:2,errors},null,2));
     }finally{for(const context of contexts)await context.close();await browser.close();}

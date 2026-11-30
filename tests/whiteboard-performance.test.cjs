@@ -72,6 +72,22 @@ test('pen and remote previews avoid saved-layer hit testing and redraws',()=>{
     assert.match(code('beginSelectionMove'),/optimistic\.has\(key\)/);
 });
 
+test('the remote cursor follows only a painted ink frame and keeps screen alignment at every zoom',()=>{
+    const inkLayer={},otherLayer={},entry={pendingTip:{x:27.5,y:42},node:{getLayer:()=>inkLayer}},other={pendingTip:{x:1,y:2},node:{getLayer:()=>otherLayer}};
+    let rendered=0;
+    const context={exporting:false,stopped:false,inkLayer,peerDrafts:new Map([['stroke',entry],['other',other]]),
+        stage:{x:()=>120,y:()=>250,scaleX:()=>2,scaleY:()=>2},renderPeerCursors(){rendered++;}};
+    vm.createContext(context);vm.runInContext(code('capturePeerInkPointers'),context);
+    assert.equal(entry.paintedTip,undefined);
+    vm.runInContext('capturePeerInkPointers();',context);
+    assert.equal(entry.paintedTip.x,175);assert.equal(entry.paintedTip.y,334);assert.equal(rendered,1);assert.equal(other.paintedTip,undefined);
+    context.stage.scaleX=()=>.5;context.stage.scaleY=()=>.5;vm.runInContext('capturePeerInkPointers();',context);
+    assert.equal(entry.paintedTip.x,133.75);assert.equal(entry.paintedTip.y,271);
+    context.exporting=true;vm.runInContext('capturePeerInkPointers();',context);assert.equal(rendered,2);
+    assert.match(source,/inkLayer\.on\('draw',capturePeerInkPointers\)/);
+    assert.match(code('renderPeerCursors'),/onInk\?drawing\.paintedTip/);
+});
+
 test('loading many original images coalesces canvas redraws instead of painting synchronously per image',()=>{
     const media=code('loadPhoto');
     assert.match(media,/strokeEnabled\(false\);imageLayer\.batchDraw\(\)/);

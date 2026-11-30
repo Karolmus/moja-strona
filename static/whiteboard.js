@@ -5,7 +5,7 @@
     const Geometry = window.DSWhiteboardGeometry;
     const access=window.DSWhiteboardAccess;
     let Ink;
-    const inkReady = import('./whiteboard-ink.mjs?v=20261129-soft-pen').then(module=>{Ink=module;});
+    const inkReady = import('./whiteboard-ink.mjs?v=20261130-visible-dots').then(module=>{Ink=module;});
     const records = new Map(), nodes = new Map(), optimistic = new Map(), images = new Map();
     const renderedValues=new WeakMap(),deferredInk=new Set();
     let inkFlushTimer;
@@ -27,6 +27,8 @@
     const peerDrafts=new Map(),peerCursors=new Map(),peerPointerMotion=new Map();
     let peerInkFrame=0;
     let live,peerFrames=[],lastPointer=null,lastPointerScreen=null,followTeacher=false,teacherView=null,teacherViewKey='';
+    const seenSummons=new Set();
+    let teacherCursorPoint=null,pendingSummon=null;
     let stage, imageLayer, layer, inkLayer, transformer, boardId = "", cursor = 0, generation = 0;
     let tool = "pen", color = "#202631", stroke = 3, selected = null, lineStyle='solid';
     let gesture = null, draft = null, pinch = null, ignoreTouch = false, spaceHeld = false;
@@ -139,6 +141,7 @@
         disable('insertDocument',!boardId||stopped||dirty());
         disable('exportPdf',!boardId||exporting||restoringGeneration===generation);
         disable('fitBoard',!boardId||restoringGeneration===generation);
+        updateSummonButton();
         $("boardApp").dataset.pending=String(dirty()||['draw','edit','rotate'].includes(gesture?.type));
     }
 
@@ -213,6 +216,40 @@
 
     function stopFollowing(){if(!isTeacher){followTeacher=false;$("followTeacher").setAttribute('aria-pressed','false');}}
 
+    function updateSummonButton(){
+        const button=$("summonStudent"),disabled=!isTeacher||!boardId||stopped||exporting||!teacherCursorPoint||!peerFrames.some(frame=>frame.role==='student');
+        if(button.disabled!==disabled)button.disabled=disabled;
+    }
+
+    function summonStudent(){
+        if(!isTeacher||!boardId||!teacherCursorPoint||stopped||exporting)return;
+        const targets=peerFrames.filter(frame=>frame.role==='student').map(frame=>frame.client_id);
+        if(!targets.length)return;
+        let revision=cursor;for(const record of records.values())revision=Math.max(revision,record.version);
+        live.update({summon:{id:id(),...teacherCursorPoint,targets,revision}});live.resume();
+    }
+
+    function receiveSummons(frames){
+        if(isTeacher)return;
+        const commands=frames.filter(frame=>['teacher','admin'].includes(frame.role)&&frame.summon?.targets?.includes(clientId))
+            .sort((a,b)=>(b.summon_age||0)-(a.summon_age||0));
+        for(const frame of commands){
+            const command=frame.summon;
+            if(seenSummons.has(command.id))continue;
+            seenSummons.add(command.id);if(seenSummons.size>64)seenSummons.delete(seenSummons.values().next().value);
+            pendingSummon={...command,boardId};
+        }
+        applyPendingSummon();
+    }
+
+    function applyPendingSummon(){
+        if(!pendingSummon||pendingSummon.boardId!==boardId||isTeacher||stopped||polling||!topInitialized||gesture||pinch||exporting||inlineDraft||inlineSaving||cursor<pendingSummon.revision)return;
+        const point=pendingSummon;pendingSummon=null;stopFollowing();fitReturn=null;setFitLabel(false);
+        const scale=stage.scaleX(),top=workspaceTop(),bottom=Math.max(top,stage.height()-Math.max(70,document.querySelector('.zoom-toolbar').offsetHeight+16));
+        stage.position({x:stage.width()/2-M.clampX(point.x)*scale,y:(top+bottom)/2-Math.max(boardTop,point.y)*scale});
+        updateView();
+    }
+
     function followView(){
         if(isTeacher||!followTeacher||!teacherView||gesture)return;
         const top=workspaceTop(),view=teacherView;
@@ -231,23 +268,26 @@
             let cursor=peerCursors.get(frame.client_id);
             if(!cursor){
                 cursor=document.createElement('div');cursor.className='board-cursor peer-board-cursor';
+                cursor.hidden=true;
                 cursor.append(document.createElement('img'),document.createElement('span'));
                 cursor.firstChild.alt='';$("boardCursors").appendChild(cursor);peerCursors.set(frame.client_id,cursor);
             }
             const pen=['pen','erase','eraser'].includes(frame.pointer.tool),pointer={...frame.pointer};
             const motion=peerPointerMotion.get(frame.client_id)?.motion.frame(time);
             if(motion){pointer.x=motion.x;pointer.y=motion.y;animating||=!motion.done;}
-            const drawing=frame.draft&&peerDrafts.get(frame.draft.id)?.displayObject;
-            if((pointer.drawing||peerDrafts.get(frame.draft?.id)?.settling)&&drawing?.type==='pen'){
-                pointer.x=drawing.x+drawing.points.at(-2);pointer.y=drawing.y+drawing.points.at(-1);
-            }
+            const drawing=frame.draft&&peerDrafts.get(frame.draft.id);
+            const onInk=pointer.tool==='pen'&&drawing?.object.type==='pen'&&(pointer.drawing||drawing.animating||drawing.settling||!drawing.complete);
+            if(onInk&&!drawing.paintedTip)continue;
+            cursor.hidden=false;
             if(cursor.dataset.role!==frame.role)cursor.dataset.role=frame.role;
             if(cursor.dataset.drawing!==String(pointer.drawing))cursor.dataset.drawing=String(pointer.drawing);
             if(cursor.dataset.pointerTool!==pointer.tool)cursor.dataset.pointerTool=pointer.tool;
             const icon=['erase','eraser'].includes(pointer.tool)?'eraser':pen?'pencil':'mouse-pointer-2';
             if(cursor.dataset.icon!==icon){cursor.dataset.icon=icon;cursor.firstChild.src=`static/icons/board/${icon}.svg`;}
-            if(cursor.lastChild.textContent!==frame.name)cursor.lastChild.textContent=frame.name;
-            cursor.style.transform=`translate(${stage.x()+pointer.x*stage.scaleX()-(pointer.tool==='laser'?4:2)}px,${stage.y()+pointer.y*stage.scaleY()-(pen?22:pointer.tool==='laser'?4:2)}px)`;
+            const name=M.firstName(frame.name);
+            if(cursor.lastChild.textContent!==name)cursor.lastChild.textContent=name;
+            const position=onInk?drawing.paintedTip:{x:stage.x()+pointer.x*stage.scaleX(),y:stage.y()+pointer.y*stage.scaleY()};
+            cursor.style.transform=`translate(${position.x-(pointer.tool==='laser'?4:2)}px,${position.y-(pen?22:pointer.tool==='laser'?4:2)}px)`;
         }
         for(const [key,cursor] of peerCursors)if(!present.has(key)){cursor.remove();peerCursors.delete(key);}
         return animating;
@@ -255,13 +295,24 @@
 
     function paintPeerDraft(entry,value,finished=false){
         entry.displayObject=value;entry.node.position({x:value.x,y:value.y});
+        entry.pendingTip=value.type==='pen'?{x:value.x+value.points.at(-2),y:value.y+value.points.at(-1)}:null;
         let shape=entry.node.getChildren()[0];
         if(value.type==='pen'&&value.smooth){
             if(!shape||shape.getClassName()!=='Path'){entry.node.destroyChildren();shape=new Konva.Path({fill:value.color,strokeEnabled:false});entry.node.add(shape);}
             if(shape.fill()!==value.color)shape.fill(value.color);
-            shape.data(Ink.inkPath(value,finished));
+            const geometry=Ink.inkGeometry(value,finished);
+            shape.data(geometry.path);entry.pendingTip={x:value.x+geometry.tip[0],y:value.y+geometry.tip[1]};
         }else if(['pen','erase','line','arrow'].includes(value.type)&&shape?.points){shape.points(value.points);}
         else {entry.node.destroyChildren();entry.node.add(shapeNode(value));}
+    }
+
+    function capturePeerInkPointers(){
+        if(exporting||stopped)return;
+        // Cursor coordinates belong to the canvas frame that was painted, not queued geometry.
+        for(const entry of peerDrafts.values())if(entry.pendingTip&&entry.node.getLayer()===inkLayer){
+            entry.paintedTip={x:stage.x()+entry.pendingTip.x*stage.scaleX(),y:stage.y()+entry.pendingTip.y*stage.scaleY()};
+        }
+        renderPeerCursors();
     }
 
     function animatePeerInk(time){
@@ -283,6 +334,7 @@
 
     function renderLiveFrames(frames=peerFrames){
         peerFrames=frames;
+        updateSummonButton();receiveSummons(frames);
         if(exporting)return;
         laser?.receive(frames);
         const now=Date.now(),tick=performance.now();let maskDirty=false;const changedLayers=new Set();
@@ -373,6 +425,8 @@
         const pointer={x:round((x-stage.x())/stage.scaleX()),y:round((y-stage.y())/stage.scaleY()),
             tool:tool.startsWith('diagram:')?'diagram':tool,color,drawing:['draw','laser'].includes(gesture?.type)};
         lastPointer=pointer;live?.update({pointer});
+        // Retain the canvas location while the teacher moves onto the summon button.
+        if(isTeacher){teacherCursorPoint={x:M.clampX(pointer.x),y:Math.max(boardTop,pointer.y)};updateSummonButton();}
         const local=$("localBoardCursor"),eraser=tool==='erase'||tool==='eraser',pen=tool==='pen'||eraser;
         local.dataset.pointerTool=tool;
         const icon=eraser?'eraser':'pencil';
@@ -1643,6 +1697,7 @@
             if(drawing.tool==='erase')refreshMasks();
         } else if(gesture?.type !== "edit") gesture = null;
         if(lastPointer)live?.update({pointer:{...lastPointer,drawing:false}});
+        applyPendingSummon();
         status();
     }
 
@@ -1655,6 +1710,7 @@
         imageLayer = new Konva.Layer();
         layer = new Konva.Layer();
         inkLayer = new Konva.Layer({listening:false,name:'active-ink'});
+        inkLayer.on('draw',capturePeerInkPointers);
         stage.add(imageLayer,layer,inkLayer);
         transformer = new Konva.Transformer({rotateEnabled:true,rotationSnaps:[0,45,90,135,180,225,270,315],rotateAnchorOffset:30,rotateAnchorCursor:'grab',flipEnabled:false,padding:4,
             borderStroke:"#2563eb",anchorStroke:"#2563eb",anchorSize:8,
@@ -1750,7 +1806,7 @@
             if($("currentBoardTitle").textContent!==result.board.title)$("currentBoardTitle").textContent=result.board.title;
             lessonStartedAt=result.board.lesson_started_at||null;
             updateHeaderTime();
-            if(isTeacher)roomPicker?.rooms(rooms,boardId,ownerId);
+            roomPicker?.rooms(rooms,boardId,ownerId);
             emptyPolls = result.changes.length ? 0 : emptyPolls+1;
             renderParticipants(result.members||[]);
             online = true;
@@ -1761,19 +1817,21 @@
                 lessonStartedAt=presence.lesson_started_at||lessonStartedAt;
                 updateHeaderTime();
                 renderParticipants(presence.members||[]);
+                if(!isTeacher)await refreshRooms();
             }
             if(queue.length && !sending) drain();
         } catch(error){
             if(currentGeneration === generation){ online = false; if(error.status===404&&!deletingBoard) lockAccess('Ta tablica została usunięta.',true); }
         } finally {
             polling = false;
+            if(currentGeneration===generation)applyPendingSummon();
             status();
             if(!stopped && !document.hidden) pollTimer = setTimeout(poll,online ? emptyPolls>3 ? 3000 : 1500 : 7000);
         }
     }
 
     async function loadBoard(next){
-        if(dirty()){ toast("Poczekaj na zapisanie zmian."); return; }
+        if(dirty()||gesture||pinch){ toast("Poczekaj na zapisanie zmian."); return; }
         clearInterval(libraryTimer);libraryEpoch++;
         $("boardLibrary").hidden=true;$("workspace").hidden=false;$("boardApp").dataset.view='board';
         $("currentBoardTitle").hidden=isTeacher;
@@ -1783,6 +1841,7 @@
         placementSelection=null;
         closeInlineEditors();
         generation++;
+        pendingSummon=null;teacherCursorPoint=null;
         boardBottomDirty=true;boardBottom=0;lessonStartedAt=null;
         live?.close();
         clearTimeout(pollTimer);
@@ -1815,7 +1874,7 @@
         boardTop=0;topInitialized=false;
         stage.scale({x:1,y:1}); stage.position({x:60,y:130}); updateView();
         $("boardSelect").value = boardId;
-        if(isTeacher)roomPicker?.rooms(rooms,boardId,ownerId);
+        roomPicker?.rooms(rooms,boardId,ownerId);
         $("currentBoardTitle").textContent=rooms.find(room=>room.id===next)?.title||'Tablica';
         const url = new URL(location.href);
         if(boardId)url.searchParams.set("board",boardId);else url.searchParams.delete('board');
@@ -1833,7 +1892,7 @@
         if(isTeacher&&!ownerId){rooms=[];roomPicker?.rooms(rooms,boardId,ownerId);return [];}
         const result = await request('/api/boards'+(isTeacher&&ownerId?`?owner_id=${ownerId}`:''));
         rooms=result.boards;
-        if(isTeacher)roomPicker?.rooms(rooms,boardId,ownerId);
+        roomPicker?.rooms(rooms,boardId,ownerId);
         return result.boards;
     }
 
@@ -1889,7 +1948,7 @@
 
     async function showLibrary(){
         if(!prepareInline())return;
-        if(dirty()){toast('Poczekaj na zapisanie zmian.');return;}
+        if(dirty()||gesture||pinch){toast('Poczekaj na zapisanie zmian.');return;}
         await loadBoard('');
         $("workspace").hidden=true;$("boardLibrary").hidden=false;$("boardApp").dataset.view='library';
         stage.size({width:1,height:1});
@@ -2386,6 +2445,7 @@
         $("followTeacher").addEventListener('click',()=>{
             followTeacher=!followTeacher;$("followTeacher").setAttribute('aria-pressed',String(followTeacher));if(followTeacher)followView();
         });
+        $("summonStudent").addEventListener('click',summonStudent);
         $("fitBoard").addEventListener("click",fit);
         $("toggleGrid").addEventListener("click",()=>{
             const hidden = $("workspace").classList.toggle("no-grid");
@@ -2476,12 +2536,13 @@
     }
 
     function startClock(){
-        const clock=$("boardClock"),format=new Intl.DateTimeFormat('pl-PL',{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23',timeZone:'Europe/Warsaw'});
+        const clock=$("boardClock"),teacherClock=$("teacherClock"),format=new Intl.DateTimeFormat('pl-PL',{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23',timeZone:'Europe/Warsaw'});
         const update=()=>{
             if(document.hidden)return;
             const now=new Date(),text=format.format(now);
             clock.hidden=isTeacher;
             if(!isTeacher&&clock.textContent!==text){clock.textContent=text;clock.dateTime=now.toISOString();}
+            if(isTeacher&&teacherClock.textContent!==text){teacherClock.textContent=text;teacherClock.dateTime=now.toISOString();}
             const stopwatch=$("boardStopwatch"),value=$("boardStopwatchValue");
             stopwatch.hidden=!isTeacher||!boardId||$("boardApp").dataset.view==='library';
             const started=Date.parse(lessonStartedAt),elapsed=Number.isFinite(started)?Math.max(0,Math.floor((now.getTime()-started)/1000)):0;

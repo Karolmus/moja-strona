@@ -1,4 +1,4 @@
-import {getStroke} from './lib/perfect-freehand/index.mjs';
+import {getStrokePoints,getStrokeOutlinePoints} from './lib/perfect-freehand/index.mjs';
 
 export function sampleStroke(samples, limit = 900){
     if(samples.length <= limit) return samples.map(p=>p.slice());
@@ -18,6 +18,10 @@ export function inkObject(samples, start, color, stroke, pressure = false){
 }
 
 export function inkPath(value, finished = true){
+    return inkGeometry(value,finished).path;
+}
+
+export function inkGeometry(value, finished = true){
     const samples = [];
     for(let i=0;i<value.points.length;i+=2) samples.push([value.points[i],value.points[i+1],value.pressures?.[i/2]??.5]);
     // Keep pressure on the intermediate points that the library adds to very short strokes.
@@ -26,9 +30,14 @@ export function inkPath(value, finished = true){
         samples.splice(1,0,...[.25,.5,.75].map(t=>a.map((value,axis)=>value+(b[axis]-value)*t)));
     }
     const style=value.penStyle==='soft'?{thinning:.45,start:{taper:5},end:{taper:9}}:{thinning:value.pressure ? .5 : .2};
-    const outline = getStroke(samples,{size:value.stroke,streamline:.22,smoothing:.65,
-        ...style,simulatePressure:!value.pressure,last:finished});
-    if(outline.length < 3) return '';
+    const options={size:value.stroke,streamline:.22,smoothing:.65,
+        ...style,simulatePressure:!value.pressure,last:finished};
+    const strokePoints=getStrokePoints(samples,options),tip=strokePoints.at(-1)?.point||[0,0];
+    if((strokePoints.at(-1)?.runningLength||0)<Math.max(1,value.stroke)){
+        options.start={cap:true};options.end={cap:true};
+    }
+    const outline=getStrokeOutlinePoints(strokePoints,options);
+    if(outline.length < 3) return {path:'',tip};
     const n = v=>Math.round(v*100)/100;
     const last=outline.at(-1),first=outline[0];
     const path=['M',n((last[0]+first[0])/2),n((last[1]+first[1])/2),'Q'];
@@ -36,5 +45,5 @@ export function inkPath(value, finished = true){
         const next=outline[(i+1)%outline.length];
         path.push(n(point[0]),n(point[1]),n((point[0]+next[0])/2),n((point[1]+next[1])/2));
     });
-    return path.join(' ')+' Z';
+    return {path:path.join(' ')+' Z',tip};
 }

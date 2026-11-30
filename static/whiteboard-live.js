@@ -18,7 +18,7 @@
         clock={setTimeout:(fn,delay)=>setTimeout(fn,delay),clearTimeout:id=>clearTimeout(id),now:()=>Date.now()}}){
         let board='',sequence=0,generation=0,timer,busy=false,peers=0,lastTick=0,remoteActive=false,failures=0;
         let motionUntil=0;const peerPointers=new Map();
-        let state={pointer:null,draft:null,view:null,cancelled:null,laser:null};
+        let state={pointer:null,draft:null,view:null,cancelled:null,laser:null,summon:null};
         const active=frame=>Boolean(frame.pointer?.drawing||frame.draft&&!frame.draft.complete||frame.laser);
         const fast=()=>active(state)||remoteActive||clock.now()<motionUntil;
         async function tick(){
@@ -51,10 +51,10 @@
             }
         }
         return {
-            open(next){generation++;board=next;peers=0;remoteActive=false;motionUntil=0;peerPointers.clear();failures=0;sequence++;state={pointer:null,draft:null,view:null,cancelled:null,laser:null};clock.clearTimeout(timer);if(!busy)tick();},
+            open(next){generation++;board=next;peers=0;remoteActive=false;motionUntil=0;peerPointers.clear();failures=0;sequence++;state={pointer:null,draft:null,view:null,cancelled:null,laser:null,summon:null};clock.clearTimeout(timer);if(!busy)tick();},
             update(patch){
                 if(!Object.entries(patch).some(([key,value])=>JSON.stringify(state[key])!==JSON.stringify(value)))return;
-                if(patch.pointer&&JSON.stringify(state.pointer)!==JSON.stringify(patch.pointer))motionUntil=clock.now()+MOTION_WINDOW;
+                if(patch.summon||patch.pointer&&JSON.stringify(state.pointer)!==JSON.stringify(patch.pointer))motionUntil=clock.now()+MOTION_WINDOW;
                 Object.assign(state,patch);sequence++;
                 if(board&&!busy&&!failures){clock.clearTimeout(timer);timer=clock.setTimeout(tick,Math.max(0,(fast()?ACTIVE_INTERVAL:120)-(clock.now()-lastTick)));}
             },

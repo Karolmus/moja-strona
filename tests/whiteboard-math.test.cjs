@@ -39,6 +39,28 @@ test('smooth strokes produce closed curves for taps, curves and pressure samples
     const firm=inkObject([[0,0,1],[40,0,1]],{x:0,y:0},'#202631',8,true);
     assert.notEqual(inkPath(soft),inkPath(firm));
 });
+test('cursor geometry uses the actual smoothed tip without changing the original path',async()=>{
+    const {inkObject,inkPath,inkGeometry}=await ink;
+    for(const pressure of [false,true])for(const samples of [[[0,0,.5]],[[0,0,.2],[80,0,.9]],Array.from({length:30},(_,i)=>[i*10,Math.sin(i/5)*20,.2+i/50])]){
+        const value=inkObject(samples,{x:0,y:0},'#202631',3,pressure),original=structuredClone(value);
+        for(const finished of [false,true]){
+            const geometry=inkGeometry(value,finished);assert.equal(geometry.path,inkPath(value,finished));
+            assert.equal(geometry.tip.length,2);assert.ok(geometry.tip.every(Number.isFinite));
+            if(finished&&samples.length>1)assert.deepEqual(geometry.tip,value.points.slice(-2));
+        }
+        assert.deepEqual(value,original);
+    }
+    const fast=inkObject([[0,0,.5],[40,0,.5],[80,0,.5],[120,0,.5]],{x:0,y:0},'#202631',3);
+    assert.ok(inkGeometry(fast,false).tip[0]<120);
+});
+test('single clicks and tiny pen movements produce visible dots without tapering them away',async()=>{
+    const {inkObject,inkGeometry}=await ink;
+    for(const pressure of [false,true])for(const samples of [[[0,0,.5]],[[0,0,.5],[.2,.1,.5]]])for(const finished of [false,true]){
+        const value=inkObject(samples,{x:0,y:0},'#202631',3,pressure),geometry=inkGeometry(value,finished);
+        const numbers=geometry.path.match(/-?\d+(?:\.\d+)?/g).map(Number),xs=numbers.filter((_,i)=>i%2===0),ys=numbers.filter((_,i)=>i%2);
+        assert.ok(Math.max(...xs)-Math.min(...xs)>1,geometry.path);assert.ok(Math.max(...ys)-Math.min(...ys)>1,geometry.path);
+    }
+});
 test('long strokes remain compact with exact endpoints and paired pressure',async()=>{
     const {sampleStroke,inkObject}=await ink;
     const samples=Array.from({length:6000},(_,i)=>[i/2,Math.sin(i/30)*20,(i%100)/100]);

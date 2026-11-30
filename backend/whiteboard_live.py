@@ -10,6 +10,7 @@ TTL = 12
 MAX_CLIENTS = 12
 MAX_ROOMS = 128
 MAX_PREVIEW_POINTS = 512
+SUMMON_TTL = 5
 _rooms = {}
 _lock = threading.Lock()
 TOOLS = {"pen", "hand", "select", "eraser", "erase", "line", "arrow", "rect", "circle", "ellipse", "text", "laser"}
@@ -55,6 +56,15 @@ def checked_frame(data, board_id, teacher):
     cancelled = data.get("cancelled")
     if cancelled is not None:
         cancelled = checked_key(cancelled)
+    summon=data.get('summon')
+    if summon is not None:
+        if not teacher:raise BoardError('Tylko nauczyciel może przywołać ucznia.',403)
+        if not isinstance(summon,dict):raise BoardError('Nieprawidłowe przywołanie.')
+        targets,revision=summon.get('targets'),summon.get('revision',0)
+        if not isinstance(targets,list) or not 1<=len(targets)<=MAX_CLIENTS or type(revision) is not int or not 0<=revision<=1_000_000_000:
+            raise BoardError('Nieprawidłowe przywołanie.')
+        summon={'id':checked_key(summon.get('id')),'x':number(summon.get('x')),'y':number(summon.get('y')),
+                'targets':list(dict.fromkeys(checked_key(target) for target in targets)),'revision':revision}
     laser=data.get('laser')
     if laser is not None:
         if not isinstance(laser,dict):raise BoardError('Nieprawidłowy laser.')
@@ -63,7 +73,7 @@ def checked_frame(data, board_id, teacher):
             raise BoardError('Nieprawidłowy ślad lasera.')
         if type(laser.get('sequence')) is not int or not 0<=laser['sequence']<=1_000_000_000:raise BoardError('Nieprawidłowy laser.')
         laser={'id':checked_key(laser.get('id')),'sequence':laser['sequence'],'points':[number(value) for value in points],'ages':[number(age,0,1000) for age in ages]}
-    return client, {"sequence": sequence, "pointer": pointer, "draft": draft, "view": view, "cancelled": cancelled,'laser':laser}
+    return client, {"sequence": sequence, "pointer": pointer, "draft": draft, "view": view, "cancelled": cancelled,'laser':laser,'summon':summon}
 
 
 def exchange(board_id, user, data):
@@ -89,8 +99,10 @@ def exchange(board_id, user, data):
             raise BoardError("Zbyt wiele osób na jednej tablicy.", 429)
         if not previous or frame["sequence"] > previous["sequence"]:
             changed_laser=not previous or frame['laser']!=previous.get('laser')
+            changed_summon=not previous or (frame['summon'] or {}).get('id')!=(previous.get('summon') or {}).get('id')
             room[client] = {**frame, "seen": now,
                             'laser_at':now if changed_laser else previous.get('laser_at',now),
+                            'summon_at':now if changed_summon else previous.get('summon_at',now),
                             "updated": now if not previous or frame["sequence"]>previous["sequence"] else previous["updated"],
                             "user_id": user["id"], "name": user["display_name"], "role": user["role"]}
         else:
@@ -98,7 +110,11 @@ def exchange(board_id, user, data):
         frames=[]
         for key,peer in room.items():
             if key==client:continue
-            result={'client_id':key,**{field:value for field,value in copy.deepcopy(peer).items() if field not in {'seen','laser_at'}}}
+            result={'client_id':key,**{field:value for field,value in copy.deepcopy(peer).items() if field not in {'seen','laser_at','summon_at'}}}
+            if result.get('summon'):
+                age=round((now-peer['summon_at'])*1000)
+                if age>=SUMMON_TTL*1000:result['summon']=None
+                else:result['summon_age']=max(0,age)
             if result.get('laser'):
                 age=round((now-peer['laser_at'])*1000)
                 if age>=1000:result['laser']=None

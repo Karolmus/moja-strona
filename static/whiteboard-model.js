@@ -66,6 +66,7 @@
         while(bytes>=1000&&unit<units.length-1){bytes/=1000;unit++;}
         return `${new Intl.NumberFormat('pl-PL',{maximumFractionDigits:2}).format(bytes)} ${units[unit]}`;
     }
+    const firstName=name=>String(name||'').trim().split(/\s+/)[0]||'';
     const snap = n=>Math.round(n/28)*28;
     function snapDiagram(value,minY=0){
         if(value.type!=='diagram'||!['axes','number-line'].includes(value.shape)||value.rotation)return value;
@@ -227,5 +228,5 @@
         return {x:Math.round(left/display.width*source.width),y:Math.round(top/display.height*source.height),
             width:Math.round((right-left)/display.width*source.width),height:Math.round((bottom-top)/display.height*source.height)};
     }
-    return {applyChange,sameDrawing,simplifyPoints,shape,zoomAround,displayPixelRatio,formatBytes,snap,snapDiagram,boardWidth,clampX,viewX,viewY,bounds,rotation,fitTransform,selectionRect,linkedSelection,polynomial,polynomialPreset,bindFunctionRefs,graphDefinitions,topBoundary,graphShape,numberLineShape,pdfPages,pdfFilename,cropPixels};
+    return {applyChange,sameDrawing,simplifyPoints,shape,zoomAround,displayPixelRatio,formatBytes,firstName,snap,snapDiagram,boardWidth,clampX,viewX,viewY,bounds,rotation,fitTransform,selectionRect,linkedSelection,polynomial,polynomialPreset,bindFunctionRefs,graphDefinitions,topBoundary,graphShape,numberLineShape,pdfPages,pdfFilename,cropPixels};
 });

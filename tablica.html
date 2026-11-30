@@ -8,13 +8,13 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' http://127.0.0.1:5000 http://localhost:5000 https://deltasigma-calculators.onrender.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'">
 <title>Tablica | Delta Sigma</title>
 <link rel="icon" href="img/logo3.png">
-<link rel="stylesheet" href="static/whiteboard.css?v=20261130-mobile-controls">
+<link rel="stylesheet" href="static/whiteboard.css?v=20261130-classroom-controls">
 <script src="static/security.js?v=20260914-remember" defer></script>
 <script src="static/auth.js?v=20261129-teacher-session" defer></script>
 <script src="static/whiteboard-access.js?v=20261129-student-links" defer></script>
 <script src="static/lib/konva/konva.min.js?v=10.11.0" defer></script>
-<script src="static/whiteboard-model.js?v=20261129-header-grid" defer></script>
-<script src="static/whiteboard-live.js?v=20261130-pointer-motion" defer></script>
+<script src="static/whiteboard-model.js?v=20261130-summon" defer></script>
+<script src="static/whiteboard-live.js?v=20261130-summon" defer></script>
 <script src="static/whiteboard-remote-ink.js?v=20261130-pointer-motion" defer></script>
 <script src="static/whiteboard-backup.js?v=20261129-backup-laser" defer></script>
 <script src="static/whiteboard-laser.js?v=20261129-backup-laser" defer></script>
@@ -25,10 +25,10 @@
 <script src="static/whiteboard-math.js?v=20261128-math" defer></script>
 <script src="static/whiteboard-materials.js?v=20261128-selection" defer></script>
 <script src="static/whiteboard-import.js?v=20261129-images-pdf" defer></script>
-<script src="static/whiteboard-room-picker.js?v=20261130-board-tabs" defer></script>
+<script src="static/whiteboard-room-picker.js?v=20261130-student-tabs" defer></script>
 <script src="static/whiteboard-calendar.js?v=20261130-calendar-all" defer></script>
 <script src="static/whiteboard-pdf.js?v=20261128-async" defer></script>
-<script src="static/whiteboard.js?v=20261130-mobile-controls" defer></script>
+<script src="static/whiteboard.js?v=20261130-classroom-controls" defer></script>
 </head>
 <body>
 <div id="accessGate" class="access-gate" role="status">Sprawdzanie dostępu...</div>
@@ -52,7 +52,7 @@
         <button class="icon-button" id="newBoard" aria-label="Dodaj zajęcia" data-tooltip="Dodaj zajęcia"><img src="static/icons/board/plus.svg" alt=""></button>
         </div>
         </div>
-        <div class="board-header-times"><time id="boardClock" class="board-clock" aria-label="Zegar, czas w Polsce" hidden></time><div id="boardStopwatch" class="board-stopwatch" hidden><span>Czas zajęć</span><time id="boardStopwatchValue">00:00:00</time></div></div>
+        <div class="board-header-times"><time id="boardClock" class="board-clock" aria-label="Zegar, czas w Polsce" hidden></time><div id="boardStopwatch" class="board-stopwatch" hidden><span>Czas zajęć</span><time id="boardStopwatchValue">00:00:00</time><time id="teacherClock" class="board-teacher-clock" aria-label="Aktualna godzina, czas w Polsce"></time></div></div>
         <div class="board-header-right">
         <div id="participants" class="participants" aria-label="Uczestnicy"><span class="presence"><img src="static/icons/board/users.svg" alt=""><span id="participantCount">0</span></span></div>
         <button class="icon-button" id="shareBoard" aria-label="Opcje linku ucznia" data-tooltip="Opcje linku ucznia" aria-expanded="false" aria-controls="studentLinkMenu"><img src="static/icons/board/chevron-down.svg" alt=""></button>
@@ -203,6 +203,7 @@
             <button class="icon-button" id="editGraph" aria-label="Edytuj wzór funkcji" data-tooltip="Edytuj wzór funkcji"><img src="static/icons/board/pencil.svg" alt=""></button>
         </div>
         <div class="zoom-toolbar" role="toolbar" aria-label="Widok tablicy">
+            <button class="icon-button" id="summonStudent" data-teacher-tool aria-label="Przywołaj ucznia do kursora" data-tooltip="Przywołaj ucznia do kursora" disabled hidden><img src="static/icons/board/users.svg" alt=""></button>
             <button class="icon-button" id="followTeacher" aria-label="Śledź widok nauczyciela" aria-pressed="false" data-tooltip="Śledź widok nauczyciela" hidden><img src="static/icons/board/users.svg" alt=""></button>
             <button class="icon-button" id="toggleGrid" aria-label="Kratka" aria-pressed="true" data-tooltip="Kratka"><img src="static/icons/board/grid-2x2.svg" alt=""></button>
             <button class="icon-button" id="fitBoard" aria-label="Pokaż całą tablicę" data-tooltip="Pokaż całą tablicę" aria-pressed="false"><img src="static/icons/board/scan.svg" alt=""></button>

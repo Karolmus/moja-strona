@@ -10,6 +10,11 @@ test('tabs contain the current board and four latest others, newest first withou
     assert.deepEqual(ids(boards),['1','2','3','4','5','6','7']);
     assert.deepEqual(ids(recent(boards.slice(0,2),'1')),['2','1']);assert.deepEqual(ids(recent([],'unknown')),[]);
 });
+test('today highlighting follows Warsaw dates, including dates close to UTC midnight',()=>{
+    const today=context.window.DSWhiteboardRoomPicker.isToday,now=new Date('2026-11-30T22:50:00Z');
+    assert.equal(today('2026-11-29T23:30:00Z',now),true);assert.equal(today('2026-11-30T23:30:00Z',now),false);
+    assert.match(pickerSource,/item.dataset.today=String\(today\)/);assert.match(source,/roomPicker\?\.rooms\(rooms,boardId,ownerId\)/);
+});
 test('selecting another recent tab retains browser-like tab order and older boards remain in the full menu',()=>{
     assert.deepEqual(ids(recent(boards,'7')),ids(recent(boards,'5')));
     assert.match(pickerSource,/for\(const room of values\)/);assert.match(pickerSource,/tabsSignature/);

@@ -713,6 +713,38 @@ class WhiteboardTests(TestCase):
             self.assertEqual(self.client.post(path+'/live',json=payload,headers=self.student).status_code,200)
             self.assertEqual(self.client.post(path+'/live',json={**payload,'client_id':'another-client-001'},headers=self.admin).status_code,429)
 
+    def test_summons_are_teacher_only_targeted_and_do_not_grow_saved_boards(self):
+        path=self.own_board()
+        command={'id':'summon-event-001','x':100.5,'y':900,'targets':['student-summon-001'],'revision':0}
+        frame={'client_id':'teacher-summon-001','sequence':1,'summon':command}
+        self.assertEqual(self.client.post(path+'/live',json=frame,headers=self.student).status_code,403)
+        self.assertEqual(self.client.post(path+'/live',json=frame,headers=self.admin).status_code,200)
+        peer=self.client.post(path+'/live',json={'client_id':'student-summon-001','sequence':1},headers=self.student).get_json()['frames'][0]
+        self.assertEqual(peer['summon'],command)
+        snapshot=self.client.get(path,headers=self.student).get_json()
+        self.assertEqual(snapshot['changes'],[]);self.assertEqual(snapshot['board']['revision'],0);self.assertEqual(snapshot['board']['storage_bytes'],0)
+        with app.app_context():
+            from teaching import assign_student
+            tutor=create_user('summon-tutor-'+secrets.token_hex(4),'Nauczyciel','test-password',role='teacher')
+            assign_student(self.student_id,tutor['id'])
+            headers={'Authorization':'Bearer '+app_module.create_auth_token(tutor)}
+        self.assertEqual(self.client.post(path+'/live',json={**frame,'client_id':'other-teacher-001'},headers=headers).status_code,200)
+
+    def test_summon_validation_and_expiry_are_independent_of_pointer_updates(self):
+        path=self.own_board();command={'id':'summon-event-001','x':100,'y':900,'targets':['student-summon-001'],'revision':0}
+        frame={'client_id':'teacher-summon-001','sequence':1,'summon':command}
+        for value in [True,{**command,'targets':[]},{**command,'targets':['target-001']*13},{**command,'targets':[123]},
+                      {**command,'x':float('inf')},{**command,'revision':True},{**command,'revision':-1}]:
+            with self.subTest(value=value):self.assertEqual(self.client.post(path+'/live',json={**frame,'summon':value},headers=self.admin).status_code,400)
+        with patch('whiteboard_live.time.monotonic',return_value=100):self.client.post(path+'/live',json=frame,headers=self.admin)
+        with patch('whiteboard_live.time.monotonic',return_value=104):
+            self.client.post(path+'/live',json={**frame,'sequence':2,'pointer':{'x':1,'y':2,'tool':'pen','color':'#202631'}},headers=self.admin)
+            peer=self.client.post(path+'/live',json={'client_id':'student-summon-001','sequence':1},headers=self.student).get_json()['frames'][0]
+            self.assertEqual(peer['summon_age'],4000)
+        with patch('whiteboard_live.time.monotonic',return_value=106):
+            peer=self.client.post(path+'/live',json={'client_id':'student-summon-001','sequence':2},headers=self.student).get_json()['frames'][0]
+            self.assertIsNone(peer['summon'])
+
     def test_laser_is_ephemeral_expires_without_activity_and_does_not_reset_when_cursor_moves(self):
         path=self.own_board()
         laser={'id':'laser-stroke-001','sequence':1,'points':[10,20,30,40],'ages':[50,0]}
