@@ -8,10 +8,12 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' http://127.0.0.1:5000 http://localhost:5000 https://deltasigma-calculators.onrender.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'">
 <title>Tablica | Delta Sigma</title>
 <link rel="icon" href="img/logo3.png">
-<link rel="stylesheet" href="static/whiteboard.css?v=20261130-classroom-controls">
+<link rel="stylesheet" href="nav.css?v=20261129-teacher-session">
+<link rel="stylesheet" href="static/whiteboard.css?v=20261130-calendar-navbar">
 <script src="static/security.js?v=20260914-remember" defer></script>
 <script src="static/auth.js?v=20261129-teacher-session" defer></script>
 <script src="static/whiteboard-access.js?v=20261129-student-links" defer></script>
+<script src="static/whiteboard-site-nav.js?v=20261130-calendar-navbar" defer></script>
 <script src="static/lib/konva/konva.min.js?v=10.11.0" defer></script>
 <script src="static/whiteboard-model.js?v=20261130-summon" defer></script>
 <script src="static/whiteboard-live.js?v=20261130-summon" defer></script>
@@ -28,11 +30,12 @@
 <script src="static/whiteboard-room-picker.js?v=20261130-student-tabs" defer></script>
 <script src="static/whiteboard-calendar.js?v=20261130-calendar-all" defer></script>
 <script src="static/whiteboard-pdf.js?v=20261128-async" defer></script>
-<script src="static/whiteboard.js?v=20261130-classroom-controls" defer></script>
+<script src="static/whiteboard.js?v=20261130-calendar-navbar" defer></script>
 </head>
 <body>
 <div id="accessGate" class="access-gate" role="status">Sprawdzanie dostępu...</div>
 <main id="boardApp" hidden>
+    <div id="nav" class="board-site-nav" hidden></div>
     <header class="board-header">
         <div class="board-header-left">
         <div class="board-header-navigation">

@@ -1762,7 +1762,7 @@
         new ResizeObserver(()=>{if(isTeacher&&!$("geometryToolbar").hidden)updateView();}).observe($("geometryToolbar"));
         new ResizeObserver(()=>{
             const height=Math.ceil(document.querySelector('.board-header').getBoundingClientRect().height);
-            $("boardApp").style.setProperty('--board-header-height',`${height}px`);
+            if(height)$("boardApp").style.setProperty('--board-header-height',`${height}px`);
         }).observe(document.querySelector('.board-header'));
         live=window.DSWhiteboardLive.connect({request,clientId,onFrames:renderLiveFrames,
             onRevision:revision=>{if(revision>cursor&&!polling&&!exporting)poll();}});
@@ -1834,7 +1834,9 @@
         if(dirty()||gesture||pinch){ toast("Poczekaj na zapisanie zmian."); return; }
         clearInterval(libraryTimer);libraryEpoch++;
         $("boardLibrary").hidden=true;$("workspace").hidden=false;$("boardApp").dataset.view='board';
+        window.DSWhiteboardSiteNav.hide();
         $("currentBoardTitle").hidden=isTeacher;
+        $("boardApp").style.setProperty('--board-header-height',`${Math.ceil(document.querySelector('.board-header').getBoundingClientRect().height)}px`);
         stage.size({width:$("workspace").clientWidth,height:$("workspace").clientHeight});
         canvasRect=stage.container().getBoundingClientRect();
         fitReturn=null;setFitLabel(false);
@@ -1951,6 +1953,7 @@
         if(dirty()||gesture||pinch){toast('Poczekaj na zapisanie zmian.');return;}
         await loadBoard('');
         $("workspace").hidden=true;$("boardLibrary").hidden=false;$("boardApp").dataset.view='library';
+        void window.DSWhiteboardSiteNav.show();
         stage.size({width:1,height:1});
         $("currentBoardTitle").textContent=isTeacher?'Tablice':'Moje tablice';$("currentBoardTitle").hidden=false;
         updateHeaderTime();

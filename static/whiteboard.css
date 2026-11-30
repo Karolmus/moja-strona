@@ -262,6 +262,11 @@ dialog textarea { resize: vertical; min-height: 90px; }
     .geometry-group + .geometry-group { border-left: 0; padding-left: 0; }
 }
 .geometry-toolbar { max-height:calc(100% - var(--geometry-top,70px) - 70px); overflow-y:auto; overscroll-behavior:contain; }
+#boardApp[data-view="library"] { display:flex; flex-direction:column; height:100dvh; }
+#boardApp[data-view="library"] > .board-site-nav,#boardApp[data-view="library"] > .board-header { flex:none; }
+#boardApp[data-view="library"][data-site-nav="ready"] > .board-header { display:none; }
+#boardApp[data-view="library"] > .board-library { flex:1; min-height:0; height:auto; }
+body.site-notices-visible #boardApp[data-view="library"] { height:calc(100dvh - var(--site-notice-height,0px)); }
 .board-library { height:calc(100dvh - var(--board-header-height,56px)); padding:26px max(18px,calc((100% - 1180px)/2)); overflow:auto; overscroll-behavior:contain; background:#f6f8fb; }
 .board-library-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:26px; }
 .board-library h1 { margin:0; font-size:22px; overflow-wrap:anywhere; }
