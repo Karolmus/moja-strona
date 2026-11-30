@@ -30,6 +30,21 @@ test('empty and duplicate snapshots do not redraw or reorder the board',()=>{
     assert.equal(applied,1);assert.equal(sorted,0);assert.equal(rendered,0);assert.equal(context.batchRendering,false);
 });
 
+test('a saved remote stroke finishes its preview before the persistent node is rendered',()=>{
+    const records=new Map(),value={type:'pen',x:20,y:30,color:'#202631',stroke:2,points:[0,0,100,40]};
+    let rendered=0,scheduled=0,destroyed=0,updates=0;
+    const preview={motion:{update(target,at,span){assert.equal(target,value);assert.equal(span,80);updates++;}},node:{destroy(){destroyed++;}}};
+    const context={M,records,peerDrafts:new Map([['stroke',preview]]),nodes:new Map(),optimistic:new Map(),exporting:false,
+        performance:{now:()=>100},peerInkFrame:0,requestAnimationFrame(){scheduled++;return 1;},animatePeerInk(){},
+        functionKey:()=>null,refreshFunctions(){},renderObject(){rendered++;},change:{id:'stroke',version:1,order:1,object:value}};
+    vm.createContext(context);vm.runInContext(code('apply')+'\napply(change);',context);
+    assert.equal(records.get('stroke').object,value);assert.equal(rendered,0);assert.equal(updates,1);assert.equal(scheduled,1);assert.equal(preview.settling,true);
+    vm.runInContext(code('finishPeerInk')+'\nfinishPeerInk("stroke",peerDrafts.get("stroke"));',context);
+    assert.equal(rendered,1);assert.equal(destroyed,1);assert.equal(context.peerDrafts.size,0);
+    assert.match(code('renderLiveFrames'),/if\(draft\.settling\)finishPeerInk\(key,draft\)/);
+    assert.match(source,/if\(entry\.settling\)finishPeerInk\(key,entry\)/);
+});
+
 test('an unchanged acknowledgement updates metadata without touching canvas attributes',()=>{
     const value={type:'pen',x:10,y:20,stroke:2,color:'#202631',points:[0,0,20,4]},renderedValues=new WeakMap();
     let mutations=0;

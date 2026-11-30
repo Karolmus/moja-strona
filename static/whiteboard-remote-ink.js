@@ -28,5 +28,30 @@
             const distance=frame(at).distance;target=value;lengths=measure(value);from=Math.min(distance,lengths.at(-1));started=at;span=duration;
         }};
     }
-    return {create};
+    function cadence(){
+        let previous,average=80,jitter=0;
+        return at=>{
+            if(previous!==undefined){
+                const gap=Math.max(0,at-previous);
+                if(gap>450){average=80;jitter=0;}
+                else {jitter=jitter*.75+Math.abs(gap-average)*.25;average=average*.8+gap*.2;}
+            }
+            previous=at;
+            return Math.min(260,Math.max(160,average*1.3+jitter*2+40));
+        };
+    }
+    function pointer(value,at){
+        let from={x:value.x,y:value.y},target=from,started=at,duration=0;
+        const timing=cadence();timing(at);
+        function frame(now){
+            const t=duration?Math.max(0,Math.min(1,(now-started)/duration)):1;
+            return {x:from.x+(target.x-from.x)*t,y:from.y+(target.y-from.y)*t,done:t>=1};
+        }
+        return {frame,update(value,at){
+            const current=frame(at);
+            if(value.x===target.x&&value.y===target.y)return;
+            from=current;target={x:value.x,y:value.y};started=at;duration=timing(at);
+        }};
+    }
+    return {create,cadence,pointer};
 });

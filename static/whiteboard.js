@@ -24,7 +24,7 @@
     const clientId = crypto.randomUUID();
     const backupWriter=window.DSWhiteboardBackup.writerId(),backupWrites=new WeakMap();
     let backupReady=Promise.resolve(null),backupWarning=false,laser;
-    const peerDrafts=new Map(),peerCursors=new Map();
+    const peerDrafts=new Map(),peerCursors=new Map(),peerPointerMotion=new Map();
     let peerInkFrame=0;
     let live,peerFrames=[],lastPointer=null,lastPointerScreen=null,followTeacher=false,teacherView=null,teacherViewKey='';
     let stage, imageLayer, layer, inkLayer, transformer, boardId = "", cursor = 0, generation = 0;
@@ -223,8 +223,8 @@
         updateView();
     }
 
-    function renderPeerCursors(){
-        const present=new Set();
+    function renderPeerCursors(time=performance.now()){
+        const present=new Set();let animating=false;
         for(const frame of peerFrames){
             if(!frame.pointer)continue;
             present.add(frame.client_id);
@@ -235,8 +235,10 @@
                 cursor.firstChild.alt='';$("boardCursors").appendChild(cursor);peerCursors.set(frame.client_id,cursor);
             }
             const pen=['pen','erase','eraser'].includes(frame.pointer.tool),pointer={...frame.pointer};
+            const motion=peerPointerMotion.get(frame.client_id)?.motion.frame(time);
+            if(motion){pointer.x=motion.x;pointer.y=motion.y;animating||=!motion.done;}
             const drawing=frame.draft&&peerDrafts.get(frame.draft.id)?.displayObject;
-            if(pointer.drawing&&drawing?.type==='pen'){
+            if((pointer.drawing||peerDrafts.get(frame.draft?.id)?.settling)&&drawing?.type==='pen'){
                 pointer.x=drawing.x+drawing.points.at(-2);pointer.y=drawing.y+drawing.points.at(-1);
             }
             if(cursor.dataset.role!==frame.role)cursor.dataset.role=frame.role;
@@ -248,6 +250,7 @@
             cursor.style.transform=`translate(${stage.x()+pointer.x*stage.scaleX()-(pointer.tool==='laser'?4:2)}px,${stage.y()+pointer.y*stage.scaleY()-(pen?22:pointer.tool==='laser'?4:2)}px)`;
         }
         for(const [key,cursor] of peerCursors)if(!present.has(key)){cursor.remove();peerCursors.delete(key);}
+        return animating;
     }
 
     function paintPeerDraft(entry,value,finished=false){
@@ -262,15 +265,20 @@
     }
 
     function animatePeerInk(time){
-        peerInkFrame=0;if(exporting)return;
+        peerInkFrame=0;if(exporting||stopped)return;
         let active=false;const changed=new Set();
-        for(const entry of peerDrafts.values()){
+        for(const [key,entry] of peerDrafts){
             if(!entry.animating)continue;
             const frame=entry.motion.frame(time);paintPeerDraft(entry,frame.value,entry.complete&&frame.done);
             entry.animating=!frame.done;active||=entry.animating;changed.add(entry.node.getLayer());
+            if(frame.done&&entry.settling)finishPeerInk(key,entry);
         }
-        renderPeerCursors();changed.forEach(parent=>parent?.batchDraw());
+        active=renderPeerCursors(time)||active;changed.forEach(parent=>parent?.batchDraw());
         if(active)peerInkFrame=requestAnimationFrame(animatePeerInk);
+    }
+
+    function finishPeerInk(key,entry){
+        peerDrafts.delete(key);entry.node.destroy();renderObject(key);
     }
 
     function renderLiveFrames(frames=peerFrames){
@@ -278,9 +286,19 @@
         if(exporting)return;
         laser?.receive(frames);
         const now=Date.now(),tick=performance.now();let maskDirty=false;const changedLayers=new Set();
+        const pointers=new Set();
+        for(const frame of frames){
+            if(!frame.pointer)continue;
+            pointers.add(frame.client_id);const previous=peerPointerMotion.get(frame.client_id),signature=JSON.stringify(frame.pointer);
+            if(previous?.signature===signature)continue;
+            const motion=previous?.motion||window.DSWhiteboardRemoteInk.pointer(frame.pointer,tick);
+            if(previous)motion.update(frame.pointer,tick);
+            peerPointerMotion.set(frame.client_id,{motion,signature});
+        }
+        for(const key of peerPointerMotion.keys())if(!pointers.has(key))peerPointerMotion.delete(key);
         for(const frame of frames){
             const draft=frame.draft;
-            if(frame.cancelled&&peerDrafts.has(frame.cancelled)){const old=peerDrafts.get(frame.cancelled);maskDirty||=old.object.type==='erase';changedLayers.add(old.node.getLayer());old.node.destroy();peerDrafts.delete(frame.cancelled);}
+            if(frame.cancelled&&peerDrafts.has(frame.cancelled)){const old=peerDrafts.get(frame.cancelled);maskDirty||=old.object.type==='erase';changedLayers.add(old.node.getLayer());if(old.settling)finishPeerInk(frame.cancelled,old);else{old.node.destroy();peerDrafts.delete(frame.cancelled);}}
             if(!draft||records.has(draft.id)||optimistic.has(draft.id))continue;
             const signature=JSON.stringify([draft.object,draft.complete]),previous=peerDrafts.get(draft.id);
             if(previous?.signature===signature){previous.expires=now+4000;continue;}
@@ -288,7 +306,8 @@
             const parent=draft.object.type==='erase'?layer:inkLayer;
             const entry=previous||{node:new Konva.Group({listening:false,name:'peer-draft',draftId:draft.id})};
             if(entry.node.getLayer()!==parent){changedLayers.add(entry.node.getLayer());entry.node.moveTo(parent);}
-            const duration=Math.min(draft.complete?60:120,Math.max(40,tick-(entry.receivedAt??tick-80)));
+            entry.cadence??=window.DSWhiteboardRemoteInk.cadence();
+            const duration=draft.complete?80:entry.cadence(tick);
             Object.assign(entry,{object:draft.object,signature,expires:now+4000,receivedAt:tick,complete:draft.complete});
             if(draft.object.type==='pen'){
                 if(entry.motion)entry.motion.update(draft.object,tick,duration);
@@ -298,7 +317,10 @@
             changedLayers.add(parent);peerDrafts.set(draft.id,entry);
         }
         for(const [key,draft] of peerDrafts){
-            if(records.has(key)||optimistic.has(key)||draft.expires<now){maskDirty||=draft.object.type==='erase';changedLayers.add(draft.node.getLayer());draft.node.destroy();peerDrafts.delete(key);}
+            if(records.has(key)&&(!draft.settling||records.get(key).object!==draft.object)||optimistic.has(key)||draft.expires<now){
+                maskDirty||=draft.object.type==='erase';changedLayers.add(draft.node.getLayer());
+                if(draft.settling)finishPeerInk(key,draft);else{draft.node.destroy();peerDrafts.delete(key);}
+            }
         }
         const presenter=frames.filter(frame=>['admin','teacher'].includes(frame.role)&&frame.view).sort((a,b)=>b.updated-a.updated)[0];
         if(presenter){
@@ -306,9 +328,9 @@
             const key=JSON.stringify(teacherView);
             if(key!==teacherViewKey){teacherViewKey=key;followView();}
         }
-        renderPeerCursors();if(maskDirty)refreshMasks();
+        const movingPointers=renderPeerCursors(tick);if(maskDirty)refreshMasks();
         changedLayers.forEach(parent=>parent?.batchDraw());
-        if(!peerInkFrame&&[...peerDrafts.values()].some(entry=>entry.animating))peerInkFrame=requestAnimationFrame(animatePeerInk);
+        if(!peerInkFrame&&(movingPointers||[...peerDrafts.values()].some(entry=>entry.animating)))peerInkFrame=requestAnimationFrame(animatePeerInk);
     }
 
     function trackPointer(event){
@@ -1227,7 +1249,13 @@
     function apply(change){
         const previousFunction=functionKey(records.get(change.id)?.object);
         if(M.applyChange(records,change)){
-            renderObject(change.id);
+            const preview=peerDrafts.get(change.id);
+            if(!exporting&&preview?.motion&&change.object?.type==='pen'&&!optimistic.has(change.id)&&!nodes.has(change.id)){
+                // Finish the last received segment before replacing it with the saved path.
+                preview.object=change.object;preview.complete=true;preview.settling=true;
+                preview.motion.update(change.object,performance.now(),80);preview.animating=true;
+                if(!peerInkFrame)peerInkFrame=requestAnimationFrame(animatePeerInk);
+            }else renderObject(change.id);
             if(previousFunction!==functionKey(change.object))refreshFunctions();
             return true;
         }
@@ -1766,6 +1794,7 @@
         materialPoint=null;placingMaterial=false;$("insertionMarker").hidden=true;materialPanel?.reset();
         peerFrames=[];teacherView=null;teacherViewKey='';followTeacher=false;lastPointer=null;lastPointerScreen=null;
         cancelAnimationFrame(peerInkFrame);peerInkFrame=0;
+        peerPointerMotion.clear();
         peerDrafts.forEach(draft=>draft.node.destroy());peerDrafts.clear();
         peerCursors.forEach(cursor=>cursor.remove());peerCursors.clear();$("localBoardCursor").hidden=true;
         $("followTeacher").setAttribute('aria-pressed',String(followTeacher));
@@ -1986,6 +2015,7 @@
     }
 
     async function exportPdf(){
+        for(const [key,entry] of peerDrafts)if(entry.settling)finishPeerInk(key,entry);
         if(!nodes.size){toast('Tablica jest pusta.');return;}
         if(dirty()){toast('Poczekaj na zapisanie zmian.');return;}
         flushInk(true);
@@ -2032,6 +2062,10 @@
 
     function toggleGeometry(open,explicit=false){
         if(isTeacher&&!explicit)return;
+        if(open&&explicit&&window.matchMedia('(max-width:650px)').matches){
+            document.querySelector('.board-toolbar').classList.remove('tools-expanded');
+            $("moreToolsToggle").setAttribute('aria-expanded','false');
+        }
         $("geometryToolbar").hidden=!open;
         $("toggleGeometry").setAttribute('aria-expanded',String(open));
         if(isTeacher&&explicit){try{localStorage.setItem('dsBoardGeometryOpen',String(open));}catch(_error){}}

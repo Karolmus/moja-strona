@@ -45,12 +45,12 @@ async function main(){
         for(const width of [320,390,768,1440])for(const page of [t,s]){
             await page.setViewportSize({width,height:1000});await frame(page);
             const layout=await page.evaluate(()=>{
-                const header=document.querySelector('.board-header').getBoundingClientRect(),left=document.querySelector('.board-header-left').getBoundingClientRect(),right=document.querySelector('.board-header-right').getBoundingClientRect();
+                const header=document.querySelector('.board-header').getBoundingClientRect(),left=document.querySelector(innerWidth<=650?'.board-header-navigation':'.board-header-left').getBoundingClientRect(),right=document.querySelector('.board-header-right').getBoundingClientRect();
                 const times=document.querySelector('.board-header-times').getBoundingClientRect(),copy=document.querySelector('#copyStudentLink').getBoundingClientRect();
                 return {overflow:document.documentElement.scrollWidth>innerWidth,overlap:left.right>right.x+.5&&left.y<right.bottom&&left.bottom>right.y,center:Math.abs(times.x+times.width/2-innerWidth/2),height:header.height,copyWidth:copy.width,workspace:document.querySelector('#workspace').getBoundingClientRect().top};
             });
             assert.equal(layout.overflow,false);assert.equal(layout.overlap,false);assert.ok(layout.center<=1,JSON.stringify({width,layout}));assert.ok(Math.abs(layout.workspace-layout.height)<1);
-            if(page===t){assert.ok(layout.copyWidth<=34);await t.locator('#boardSelect').click();const box=await t.locator('#boardPickerMenu').boundingBox();assert.ok(box.x>=0&&box.x+box.width<=width+.5);await t.keyboard.press('Escape');}
+            if(page===t){assert.ok(width<=650?layout.copyWidth===44:layout.copyWidth<=34);await t.locator('#boardSelect').click();const box=await t.locator('#boardPickerMenu').boundingBox();assert.ok(box.x>=0&&box.x+box.width<=width+.5);await t.keyboard.press('Escape');}
             if(width===390||width===1440)await page.screenshot({path:out+`/whiteboard-header-${page===t?'teacher':'student'}-${width}-20261129.png`,scale:'css'});
         }
         await t.setViewportSize({width:1440,height:1000});

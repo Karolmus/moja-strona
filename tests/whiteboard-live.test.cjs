@@ -68,3 +68,17 @@ test('a failed request from the previous board cannot throttle the newly opened 
     const next=timer.advance(0);await new Promise(resolve=>setImmediate(resolve));assert.match(pending[1].path,/new-board/);
     session.close();pending[1].resolve({frames:[],revision:0});await next;assert.equal(timer.size(),0);
 });
+test('hover movement uses the writing cadence and returns to idle after movement stops',async()=>{
+    const timer=clock(),calls=[];
+    const session=live.connect({clock:timer,isHidden:()=>false,clientId:'test-client',onFrames(){},onRevision(){},request:async()=>{calls.push(timer.now());return {frames:[],revision:0};}});
+    session.open('test-board');await new Promise(resolve=>setImmediate(resolve));
+    for(let i=0;i<40;i++){session.update({pointer:{x:i,y:0,tool:'pen',color:'#202631',drawing:false}});await timer.advance(10);}
+    assert.deepEqual(calls,[0,80,160,240,320,400]);await timer.advance(3000);
+    assert.ok(calls.slice(-3).every((at,index,array)=>!index||at-array[index-1]===700));session.close();
+});
+test('receiving a moving pointer keeps polling fast without being reset by stationary heartbeats',async()=>{
+    const timer=clock(),calls=[];
+    const session=live.connect({clock:timer,isHidden:()=>false,clientId:'test-client',onFrames(){},onRevision(){},request:async()=>{calls.push(timer.now());return {frames:[{client_id:'other-client',pointer:{x:Math.min(calls.length,5),y:0,tool:'pen',color:'#202631',drawing:false}}],revision:0};}});
+    session.open('test-board');await new Promise(resolve=>setImmediate(resolve));await timer.advance(2200);
+    assert.deepEqual(calls.slice(0,6),[0,80,160,240,320,400]);assert.equal(calls.at(-1)-calls.at(-2),180);session.close();
+});

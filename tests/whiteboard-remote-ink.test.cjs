@@ -24,3 +24,16 @@ test('dots, repeated samples, changed sampling density and independent peers sta
     motion.update(pen([0,0,10,0,20,0,30,0]),40,40);assert.equal(motion.frame(40).distance,10);assert.equal(motion.frame(80).distance,30);
     const other=ink.create(pen([0,0,100,100]),0);assert.equal(motion.frame(1000).distance,30);assert.ok(other.frame(40).distance>70);
 });
+test('pointer motion stays continuous across packets, settles exactly and ignores duplicate positions',()=>{
+    const motion=ink.pointer({x:0,y:20},0);assert.deepEqual(motion.frame(0),{x:0,y:20,done:true});
+    motion.update({x:100,y:40},80);const halfway=motion.frame(160);assert.equal(halfway.x,50);assert.equal(halfway.y,30);
+    motion.update({x:200,y:60},160);assert.deepEqual(motion.frame(160),{...halfway,done:false});
+    motion.update({x:200,y:60},200);assert.deepEqual(motion.frame(320),{x:200,y:60,done:true});
+    assert.deepEqual(motion.frame(10000),{x:200,y:60,done:true});
+});
+test('animation buffer adapts to network jitter without keeping old idle delays',()=>{
+    const timing=ink.cadence();assert.equal(timing(0),160);assert.equal(timing(80),160);
+    assert.ok(timing(250)>160);
+    assert.equal(timing(10000),160);
+    for(let t=10350;t<13000;t+=350){const value=timing(t);assert.ok(value>=160&&value<=260);}
+});

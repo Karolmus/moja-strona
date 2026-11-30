@@ -8,14 +8,14 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' http://127.0.0.1:5000 http://localhost:5000 https://deltasigma-calculators.onrender.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'">
 <title>Tablica | Delta Sigma</title>
 <link rel="icon" href="img/logo3.png">
-<link rel="stylesheet" href="static/whiteboard.css?v=20261130-smooth-remote-ink">
+<link rel="stylesheet" href="static/whiteboard.css?v=20261130-mobile-controls">
 <script src="static/security.js?v=20260914-remember" defer></script>
 <script src="static/auth.js?v=20261129-teacher-session" defer></script>
 <script src="static/whiteboard-access.js?v=20261129-student-links" defer></script>
 <script src="static/lib/konva/konva.min.js?v=10.11.0" defer></script>
 <script src="static/whiteboard-model.js?v=20261129-header-grid" defer></script>
-<script src="static/whiteboard-live.js?v=20261130-smooth-remote-ink" defer></script>
-<script src="static/whiteboard-remote-ink.js?v=20261130-smooth-remote-ink" defer></script>
+<script src="static/whiteboard-live.js?v=20261130-pointer-motion" defer></script>
+<script src="static/whiteboard-remote-ink.js?v=20261130-pointer-motion" defer></script>
 <script src="static/whiteboard-backup.js?v=20261129-backup-laser" defer></script>
 <script src="static/whiteboard-laser.js?v=20261129-backup-laser" defer></script>
 <script src="static/whiteboard-header.js?v=20261128-crisp-compressed" defer></script>
@@ -28,15 +28,17 @@
 <script src="static/whiteboard-room-picker.js?v=20261130-board-tabs" defer></script>
 <script src="static/whiteboard-calendar.js?v=20261130-calendar-all" defer></script>
 <script src="static/whiteboard-pdf.js?v=20261128-async" defer></script>
-<script src="static/whiteboard.js?v=20261130-smooth-remote-ink" defer></script>
+<script src="static/whiteboard.js?v=20261130-mobile-controls" defer></script>
 </head>
 <body>
 <div id="accessGate" class="access-gate" role="status">Sprawdzanie dostępu...</div>
 <main id="boardApp" hidden>
     <header class="board-header">
         <div class="board-header-left">
+        <div class="board-header-navigation">
         <a class="icon-button" id="backToAccount" href="profil.html" aria-label="Konto" data-tooltip="Konto"><img src="img/logo3.png" alt="Delta Sigma"></a>
         <button class="board-library-back" id="boardLibraryButton" aria-label="Wróć do listy tablic" hidden><img src="static/icons/board/chevron-left.svg" alt=""><span>Moje tablice</span></button>
+        </div>
         <strong id="currentBoardTitle" hidden>Moje tablice</strong>
         <div id="boardPicker" class="board-picker" hidden>
             <button id="boardSelect" type="button" class="board-picker-toggle" aria-label="Wybierz tablicę" aria-expanded="false" aria-controls="boardPickerMenu"><span><strong id="boardPickerTitle">Wybierz ucznia</strong><small id="boardPickerDate"></small></span><img src="static/icons/board/chevron-down.svg" alt=""></button>
@@ -45,8 +47,10 @@
                 <div class="board-picker-actions"><button id="pickerNewBoard" type="button"><img src="static/icons/board/plus.svg" alt="">Dodaj dzisiejszą tablicę</button><button id="pickerRenameBoard" type="button"><img src="static/icons/board/pencil.svg" alt="">Zmień temat</button><button id="pickerDeleteBoard" type="button"><img src="static/icons/board/trash-2.svg" alt="">Usuń tablicę</button></div>
             </div>
         </div>
+        <div class="board-owner-actions">
         <button id="copyStudentLink" type="button" class="student-link-copy" aria-label="Kopiuj link ucznia" data-tooltip="Kopiuj link ucznia" hidden><img src="static/icons/board/copy.svg" alt=""></button>
         <button class="icon-button" id="newBoard" aria-label="Dodaj zajęcia" data-tooltip="Dodaj zajęcia"><img src="static/icons/board/plus.svg" alt=""></button>
+        </div>
         </div>
         <div class="board-header-times"><time id="boardClock" class="board-clock" aria-label="Zegar, czas w Polsce" hidden></time><div id="boardStopwatch" class="board-stopwatch" hidden><span>Czas zajęć</span><time id="boardStopwatchValue">00:00:00</time></div></div>
         <div class="board-header-right">
