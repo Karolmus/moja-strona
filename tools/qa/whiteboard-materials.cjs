@@ -56,7 +56,7 @@ async function main(){
             }
         });
         await t.waitForFunction(()=>document.querySelector('#sheetMessage').textContent===''&&document.querySelector('#sheetCanvas').width>100);
-        const sheet=await t.locator('#sheetCanvas').boundingBox();
+        await t.locator('#sheetCrop').click();const sheet=await t.locator('#sheetCanvas').boundingBox();
         await t.mouse.move(sheet.x+30,sheet.y+30);await t.mouse.down();await t.mouse.move(sheet.x+300,sheet.y+200,{steps:12});await t.mouse.up();
         await t.locator('#cutFormula:not([disabled])').click();await t.locator('#sheetDialog').waitFor({state:'hidden'});
         await t.locator('#boardApp[data-pending="false"]').waitFor();

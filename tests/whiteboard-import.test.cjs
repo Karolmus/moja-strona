@@ -1,5 +1,12 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const {pages,selectionText}=require('../static/whiteboard-import.js');
+const {pages,selectionText,pageSize}=require('../static/whiteboard-import.js');
+test('imported PDF pages fit the available viewport at 100% without losing their aspect ratio',()=>{
+    for(const viewport of [{width:1920,height:700},{width:1366,height:450},{width:360,height:600},{width:3200,height:1700}])for(const page of [{width:595,height:842},{width:842,height:595}]){
+        const size=pageSize(page,viewport);assert.ok(size.width<=viewport.width-31.99);assert.ok(size.height<=viewport.height-31.99);
+        assert.ok(Math.abs(size.width/size.height-page.width/page.height)<.0001);
+        assert.ok(Math.abs(size.width-(viewport.width-32))<.02||Math.abs(size.height-(viewport.height-32))<.02);
+    }
+});
 test('PDF selection accepts individual pages and ranges, deduplicates and keeps document order',()=>{
     assert.deepEqual(pages('5, 1, 3-5, 2',8),[1,2,3,4,5]);assert.deepEqual(pages('2–3',3),[2,3]);
     for(const invalid of ['', '0','2-1','4','1.5','1,','1;2','-1'])assert.throws(()=>pages(invalid,3));

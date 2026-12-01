@@ -39,7 +39,7 @@ test('new function presets use real plotting, thin axes and separate function na
         vm.createContext(ctx);vm.runInContext(js.slice(start,end),ctx);await ctx.insertFunctionPreset(kind);
         assert.equal(values.length,1);const value=values[0];assert.equal(value.expression,expression);assert.equal(value.stroke,2);assert.equal(value.functionName,'f');assert.equal(value.xUnit,undefined);
         assert.equal(value.xStep,1);assert.equal(value.yStep,1);assert.ok(Math.abs(compile(value.expression).at(x)-y)<1e-10);assert.equal(ctx.uploads,0);
-        assert.equal(editors.length,kind==='homographic'?0:1);
+        assert.equal(editors.length,1);
         if(editors.length)assert.equal(editors[0].before.expression,expression);
     }
 });
@@ -52,11 +52,12 @@ test('physicochemical sheets are included in both the picker and its allowed loc
     const file='wzory_fizykochemiczne_EM2023.pdf';assert.ok(html.includes(`value="${file}"`));assert.ok(fs.readFileSync('static/whiteboard-materials.js','utf8').includes(`'${file}'`));
     assert.equal(fs.readFileSync(file).subarray(0,5).toString(),'%PDF-');
 });
-test('confirming a page number cancels its pending debounce and does not erase a crop by rendering twice',()=>{
+test('confirming a page number scrolls once without resetting the crop or rendering the document twice',()=>{
     const source=fs.readFileSync('static/whiteboard-materials.js','utf8'),start=source.indexOf('        function changePage('),end=source.indexOf('\n        }',start)+10;
-    let rendered=0;const cancelled=[],input={value:'4'},ctx={pageTimer:12,doc:{numPages:24},page:1,$:()=>input,clearTimeout:key=>cancelled.push(key),renderPage:()=>{rendered++;input.value=ctx.page;}};
+    let rendered=0;const cancelled=[],input={value:'4'},viewport={scrollTop:0},pages=new Map([1,4,24].map(n=>[n,{root:{offsetTop:n*1000}}])),ctx={pageTimer:12,doc:{numPages:24},page:1,sheetPages:pages,
+        $:key=>key==='sheetPageNumber'?input:key==='sheetViewport'?viewport:{offsetTop:10},clearTimeout:key=>cancelled.push(key),queuePage:()=>{rendered++;}};
     vm.createContext(ctx);vm.runInContext(source.slice(start,end),ctx);ctx.changePage();assert.equal(ctx.page,4);assert.equal(rendered,1);
-    ctx.changePage();assert.equal(rendered,1);assert.deepEqual(cancelled,[12,12]);
+    assert.equal(viewport.scrollTop,4000);ctx.changePage();assert.equal(rendered,1);assert.deepEqual(cancelled,[12,12]);
     input.value='99';ctx.changePage();assert.equal(ctx.page,24);assert.equal(rendered,2);
     input.value='0';ctx.changePage();assert.equal(ctx.page,1);assert.equal(rendered,3);
 });

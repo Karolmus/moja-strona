@@ -61,6 +61,14 @@ test('single clicks and tiny pen movements produce visible dots without tapering
         assert.ok(Math.max(...xs)-Math.min(...xs)>1,geometry.path);assert.ok(Math.max(...ys)-Math.min(...ys)>1,geometry.path);
     }
 });
+test('click jitter with only two smoothed points keeps rounded full-width caps instead of an invisible tapered path',async()=>{
+    const {inkObject,inkGeometry}=await ink;
+    for(const pressure of [false,true])for(const stroke of [1,2,3,4,8,12])for(const distance of [1,1.5,2,3,4]){
+        const value=inkObject([[0,0,.5],[distance,distance/2,.5]],{x:0,y:0},'#202631',stroke,pressure);
+        const {path}=inkGeometry(value,true),numbers=path.match(/-?\d+(?:\.\d+)?/g).map(Number),ys=numbers.filter((_,i)=>i%2);
+        assert.ok(Math.max(...ys)-Math.min(...ys)>=stroke*.5,`${stroke}, ${distance}: ${path}`);
+    }
+});
 test('long strokes remain compact with exact endpoints and paired pressure',async()=>{
     const {sampleStroke,inkObject}=await ink;
     const samples=Array.from({length:6000},(_,i)=>[i/2,Math.sin(i/30)*20,(i%100)/100]);

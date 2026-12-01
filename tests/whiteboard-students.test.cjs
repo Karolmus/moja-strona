@@ -63,7 +63,7 @@ test('PDF and formula page engines load locally on demand, with a selection tool
     assert.match(html,/id="studentList"/);assert.match(html,/id="axesSettings"/);assert.match(html,/id="participants"/);
     assert.match(html,/id="cutFormula"/);assert.match(html,/id="sheetCanvas"/);
     assert.doesNotMatch(html,/<script src="[^\"]*(pdfjs|jspdf)/);
-    assert.match(pdf,/new Uint8Array\(await image\.arrayBuffer\(\)\),'PNG',10,10,190,190\*pages\[i\]\.height\/pages\[i\]\.width/);assert.match(materials,/scale:2\.5/);
+    assert.match(pdf,/new Uint8Array\(await image\.arrayBuffer\(\)\),'PNG',10,10,190,190\*pages\[i\]\.height\/pages\[i\]\.width/);assert.match(materials,/scale=Math.min\(2\.5/);
     assert.match(materials,/isEvalSupported:false,useWasm:false/);
     assert.match(materials,/cropPixels/);assert.match(materials,/canvas\.toBlob/);
 });

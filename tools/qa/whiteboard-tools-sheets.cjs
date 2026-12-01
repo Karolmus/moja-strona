@@ -41,9 +41,9 @@ async function main(){
         await t.screenshot({path:path.join(out,'whiteboard-calculator-monospace.png'),scale:'css'});
         await t.locator('#showSheets').click();await t.locator('#sheetSource').selectOption('wzory_fizykochemiczne_EM2023.pdf');
         await t.locator('#sheetPageCount').filter({hasText:'/ 24'}).waitFor();await t.waitForFunction(()=>document.querySelector('#sheetCanvas').width>1000&&document.querySelector('#sheetMessage').textContent==='');
-        await t.locator('#sheetPageNumber').fill('4');await t.locator('#sheetPageNumber').dispatchEvent('change');await t.waitForFunction(()=>document.querySelector('#sheetMessage').textContent==='');
+        await t.locator('#sheetPageNumber:not([disabled])').fill('4');await t.locator('#sheetPageNumber').dispatchEvent('change');await t.locator('#sheetPages [data-page="4"][data-ready="true"]').waitFor();
         await t.screenshot({path:path.join(out,'whiteboard-physchem-sheet.png'),scale:'css'});
-        const canvas=await t.locator('#sheetCanvas').boundingBox();await t.mouse.move(canvas.x+60,canvas.y+140);await t.mouse.down();await t.mouse.move(canvas.x+350,canvas.y+290,{steps:6});await t.mouse.up();
+        await t.locator('#sheetCrop').click();const canvas=await t.locator('#sheetPages [data-page="4"] canvas').boundingBox();await t.mouse.move(canvas.x+60,canvas.y+140);await t.mouse.down();await t.mouse.move(canvas.x+350,canvas.y+290,{steps:6});await t.mouse.up();
         try{const [uploaded]=await Promise.all([t.waitForResponse(r=>r.url().endsWith('/images')&&r.request().method()==='POST',{timeout:10000}),t.locator('#cutFormula:not(:disabled)').click()]);assert.equal(uploaded.status(),201);}catch(error){
             console.error(await t.evaluate(()=>({sheet:document.querySelector('#sheetMessage').textContent,toast:document.querySelector('#boardToast').textContent,pending:document.querySelector('#boardApp').dataset.pending})));
             await t.screenshot({path:path.join(out,'whiteboard-sheet-crop-error.png'),scale:'css'});throw error;

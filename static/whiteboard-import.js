@@ -27,6 +27,10 @@
         }
         return parts.join(', ');
     }
+    function pageSize(page,viewport){
+        const scale=Math.min(Math.max(1,viewport.width-32)/page.width,Math.max(1,viewport.height-32)/page.height);
+        return {width:Math.round(page.width*scale*100)/100,height:Math.round(page.height*scale*100)/100};
+    }
     const encode=(canvas,type,quality)=>new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('Nie udało się przygotować obrazu.')),type,quality));
     async function compressedCanvas(source,original=null){
         const canvas=document.createElement('canvas');
@@ -166,18 +170,21 @@
             event.preventDefault();if(!doc||running||!valid())return;
             let selected;try{selected=pages($('importPdfPages').value,doc.numPages);}catch(error){message(error.message);return;}
             const current=session;running=true;stopPreviews();syncSelection();$('importPdfPages').disabled=true;
-            let inserted=0,at=options.position(),first=null;
+            let inserted=0,at=null,first=null;
+            const available=options.viewport();
             try{
                 for(const number of selected){
                     if(!valid(current))break;message(`Wstawianie: ${inserted+1} / ${selected.length}`);
                     const page=await doc.getPage(number);if(!valid(current))break;
                     const base=page.getViewport({scale:1}),scale=Math.min(2400/base.width,4096/Math.max(base.width,base.height),Math.sqrt(12000000/(base.width*base.height)));
+                    const display=pageSize(base,available);
+                    at=at?{x:first.x+(first.width-display.width)/2,y:at.y}:options.position(display);
                     const viewport=page.getViewport({scale}),canvas=document.createElement('canvas');
                     canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
                     try{
                         renderTask=page.render({canvasContext:canvas.getContext('2d'),viewport,background:'white'});await renderTask.promise;
                         const blob=await compressedCanvas(canvas);if(!valid(current))break;
-                        const value=await options.insert(blob,at,true,()=>valid(current));if(!value||!valid(current))break;
+                        const value=await options.insert(blob,at,true,()=>valid(current),display);if(!value||!valid(current))break;
                         first=first||value;at={x:at.x,y:value.y+value.height+84};inserted++;
                         $('importPdfPages').value=selectionText(selected.slice(inserted));
                     }finally{canvas.width=canvas.height=1;page.cleanup();renderTask=null;}
@@ -206,5 +213,5 @@
         $('boardCanvas').addEventListener('drop',event=>{event.preventDefault();void insert(event.dataTransfer.files[0]);});
         return {close};
     }
-    return {pages,selectionText,compress,compressedCanvas,bind};
+    return {pages,selectionText,pageSize,compress,compressedCanvas,bind};
 });

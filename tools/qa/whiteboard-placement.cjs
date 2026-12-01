@@ -35,8 +35,8 @@ async function main(){
         let saved=await scene();assert.equal(saved[0].object.x,268);assert.equal(saved[0].object.y,184);assert.deepEqual(moveVersions,[[1],[2]]);
         await t.locator('#boardCanvas').focus();for(const x of [212,100,null]){await t.keyboard.press('Control+z');await idle(t);saved=await scene();if(x===null)assert.equal(saved.length,0);else assert.equal(saved[0].object.x,x);}
         for(const x of [100,212,268]){await t.keyboard.press('Control+y');await idle(t);assert.equal((await scene())[0].object.x,x);}
-        await mode(t,'select');await t.mouse.click(...Object.values(await screen(t,900,550)));await frame(t);await mode(t,'pen');assert.equal((await scene()).length,1);
-        await drag(t,await screen(t,900,600),await screen(t,960,630));await idle(t);await mode(t,'pen');assert.equal((await scene()).filter(c=>c.object.type==='pen').length,1);
+        await mode(t,'select');await t.mouse.click(...Object.values(await screen(t,900,550)));await idle(t);await mode(t,'pen');assert.equal((await scene()).length,2);
+        await drag(t,await screen(t,900,600),await screen(t,960,630));await idle(t);await mode(t,'pen');assert.equal((await scene()).filter(c=>c.object.type==='pen').length,2);
         await t.locator('[data-tool="select"]').click();await t.mouse.click(...Object.values(await screen(t,700,400)));await mode(t,'select');
         await t.locator('[data-tool="diagram:cube"]').click();await drag(t,await screen(t,700,100),await screen(t,840,240));await idle(t);await mode(t,'select');
         const cube=(await scene()).find(c=>c.object.shape==='cube');assert.ok(cube);
@@ -57,8 +57,8 @@ async function main(){
         const center=await child.evaluate(id=>{const n=Konva.stages[0].findOne('#'+id),b=n.getClientRect(),r=Konva.stages[0].container().getBoundingClientRect();return{x:r.left+b.x+b.width/2,y:r.top+b.y+b.height/2};},triangle.id);
         await touchDrag(center,{x:center.x+35,y:center.y+20});await idle(child);
         const moved=(await scene()).find(c=>c.id===triangle.id);assert.ok(moved.object.x>triangle.object.x);assert.ok(moved.object.y>triangle.object.y);
-        const count=(await scene()).length;await child.touchscreen.tap(330,canvas.y+500);await frame(child);await mode(child,'pen');assert.equal((await scene()).length,count);await touch.detach();
-        assert.deepEqual(errors,[]);console.log(JSON.stringify({url,autoSelection:true,movementBeforeSave:true,repeatedPendingMoves:true,noJumpOnSave:true,undoRedoCreationAndMoves:true,blankClickWithoutDot:true,manualSelectionUnchanged:true,solids:true,graphPresets:true,studentTouch:true,errors},null,2));
+        const count=(await scene()).length;await child.touchscreen.tap(330,canvas.y+500);await idle(child);await mode(child,'pen');assert.equal((await scene()).length,count+1);await touch.detach();
+        assert.deepEqual(errors,[]);console.log(JSON.stringify({url,autoSelection:true,movementBeforeSave:true,repeatedPendingMoves:true,noJumpOnSave:true,undoRedoCreationAndMoves:true,firstClickDrawsDot:true,manualSelectionUnchanged:true,solids:true,graphPresets:true,studentTouch:true,errors},null,2));
     }finally{for(const c of contexts)await c.close();await browser.close();}
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

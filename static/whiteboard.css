@@ -194,6 +194,8 @@ dialog::backdrop { background: #20263145; }
 .student-work-dialog { width:min(1280px,calc(100vw - 20px)); height:calc(100dvh - 24px); max-height:none; padding:0; overflow:hidden; }
 .student-work-heading { height:48px; display:flex; align-items:center; justify-content:space-between; padding:4px 12px; border-bottom:1px solid #dfe4eb; }
 .student-work-heading h2 { margin:0; font-size:15px; }
+.student-work-return { display:inline-flex; align-items:center; gap:5px; height:34px; padding:0 9px; border:1px solid #b9d1e6; border-radius:4px; background:#edf5fc; color:#255376; font:600 13px Arial,sans-serif; white-space:nowrap; }
+.student-work-return img { width:16px; height:16px; }
 #studentWorkFrame { display:block; width:100%; height:calc(100% - 48px); border:0; }
 dialog h2 { font-size: 18px; margin: 0 0 20px; }
 dialog label { display: block; font-size: 13px; margin: 12px 0 6px; }
@@ -539,9 +541,12 @@ body.site-notices-visible #boardApp[data-view="library"] { height:calc(100dvh - 
 .sheet-controls input { width: 55px; height: 34px; padding: 5px; text-align: center; }
 #sheetPageCount { font-size: 12px; color: #657084; }
 .sheet-next img { transform: rotate(180deg); }
-.sheet-viewport { overflow: auto; flex: 1; min-height: 0; background: #edf0f4; padding: 12px; }
-.sheet-page { position: relative; width: 100%; touch-action: none; user-select: none; cursor: crosshair; line-height: 0; }
-#sheetCanvas { width: 100%; height: auto; display: block; background: #fff; }
+.sheet-viewport { position:relative; overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; flex:1; min-height:0; background:#edf0f4; padding:12px; }
+#sheetPages { position:relative; display:flex; flex-direction:column; gap:16px; }
+.sheet-page { position:relative; width:100%; flex:none; touch-action:pan-y; user-select:none; background:#fff; line-height:0; box-shadow:0 1px 3px #20263120; }
+.sheet-page canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
+.sheet-page[data-ready="false"] canvas { visibility:hidden; }
+#sheetPages[data-cropping="true"] .sheet-page { touch-action:none; cursor:crosshair; }
 .sheet-selection { position: absolute; border: 2px solid #2563eb; background: #2563eb20; pointer-events: none; }
 .sheet-footer { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-top: 10px; min-height: 42px; font-size: 12px; color: #657084; }
 @media (max-width: 650px) {
@@ -660,12 +665,12 @@ body.site-notices-visible #boardApp[data-view="library"] { height:calc(100dvh - 
 @media (max-width:760px) { .geometry-dock { display:none; } }
 @media (min-width:761px) {
     .board-workspace[data-geometry-dock="side"] .geometry-toolbar {
-        left:8px; transform:none; width:178px; max-width:calc(100% - 16px); flex-direction:column; align-items:stretch; justify-content:flex-start; gap:6px; padding:6px;
+        left:8px; transform:none; width:72px; max-width:calc(100% - 16px); flex-direction:column; flex-wrap:nowrap; align-items:center; justify-content:flex-start; gap:4px; padding:6px;
     }
-    .board-workspace[data-geometry-dock="side"] .geometry-dock { align-self:flex-end; }
-    .board-workspace[data-geometry-dock="side"] .geometry-group { display:grid; width:100%; grid-template-columns:repeat(4,minmax(0,1fr)); gap:3px; align-items:start; }
-    .board-workspace[data-geometry-dock="side"] .geometry-group > span { grid-column:1 / -1; padding:2px; }
-    .board-workspace[data-geometry-dock="side"] .geometry-group + .geometry-group { border-left:0; padding-left:0; border-top:1px solid #e3e7ee; padding-top:6px; }
-    .board-workspace[data-geometry-dock="side"] .geometry-group .icon-button { justify-self:center; }
-    .board-workspace[data-geometry-dock="side"] .trig-tools { display:flex; flex-direction:column; align-items:stretch; }
+    .board-workspace[data-geometry-dock="side"] .geometry-dock { align-self:center; position:sticky; top:0; z-index:1; background:#e0f0fc; }
+    .board-workspace[data-geometry-dock="side"] :is(.geometry-group,.solid-option,.graph-presets) { display:contents; }
+    .board-workspace[data-geometry-dock="side"] .geometry-group > span { display:none; }
+    .board-workspace[data-geometry-dock="side"] .geometry-toolbar button { flex-shrink:0; }
+    .board-workspace[data-geometry-dock="side"] .dimension-option { width:40px; height:32px; }
+    .board-workspace[data-geometry-dock="side"] .graph-preset { flex-basis:auto; height:34px; }
 }

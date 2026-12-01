@@ -6,7 +6,7 @@
     const geometryDockMedia=window.matchMedia('(min-width:761px)');
     const access=window.DSWhiteboardAccess;
     let Ink;
-    const inkReady = import('./whiteboard-ink.mjs?v=20261201-tap-dots').then(module=>{Ink=module;});
+    const inkReady = import('./whiteboard-ink.mjs?v=20261201-short-strokes').then(module=>{Ink=module;});
     const records = new Map(), nodes = new Map(), optimistic = new Map(), images = new Map();
     const renderedValues=new WeakMap(),deferredInk=new Set();
     let inkFlushTimer;
@@ -16,6 +16,7 @@
     const headers = new Map();
     const graphRenders = new Set();
     const calculators = new Map(), calculatorDrafts = new Map();
+    const graphClickDrafts=new Map();
     const sizedTypes = new Set(['image','formula','diagram','rect','ellipse','header']);
     const isMedia = value=>['image','formula','header'].includes(value?.type);
     const toolKeys={z:'line',w:'pen',t:'text',v:'select',e:'eraser',d:'hand',k:'laser'};
@@ -60,7 +61,7 @@
     const round = n => Math.round(n * 100) / 100;
     const id = () => crypto.randomUUID();
     const endpoint = () => `/api/boards/${encodeURIComponent(boardId)}`;
-    const dirty = () => sending || queue.length > 0 || uploads > 0 || calculatorDrafts.size>0 || inlineDraft;
+    const dirty = () => sending || queue.length > 0 || uploads > 0 || calculatorDrafts.size>0 || graphClickDrafts.size>0 || inlineDraft;
     let connectionErrorShown=false,copyingStudentLink=false,deletingBoard=false,switchingStudent=false;
 
     function backupError(error){
@@ -142,8 +143,10 @@
         disable('showStudentWork',!boardId||!ownerId||switchingStudent);
         disable('showHomework',!boardId||!ownerId||switchingStudent||stopped);
         for(const key of ['insertFormula','insertCalculator','showSheets','showLessons'])disable(key,!boardId||stopped);
-        disable('insertDocument',!boardId||stopped||dirty());
-        disable('exportPdf',!boardId||exporting||restoringGeneration===generation);
+        disable('insertDocument',!boardId||stopped);
+        disable('exportPdf',!boardId||stopped);
+        const pdfBusy=String(exporting||restoringGeneration===generation);
+        if($("exportPdf").getAttribute('aria-busy')!==pdfBusy)$("exportPdf").setAttribute('aria-busy',pdfBusy);
         disable('fitBoard',!boardId||restoringGeneration===generation);
         updateSummonButton();
         $("boardApp").dataset.pending=String(dirty()||['draw','edit','rotate'].includes(gesture?.type));
@@ -256,6 +259,32 @@
         if(!targets.length)return;
         let revision=cursor;for(const record of records.values())revision=Math.max(revision,record.version);
         live.update({summon:{id:id(),...teacherCursorPoint,targets,revision}});live.resume();
+    }
+
+    function openStudentWork(addHistory=true){
+        if(!isTeacher||!boardId||!ownerId||switchingStudent||stopped||$("studentWorkDialog").open)return;
+        finishDrawing(true);spaceHeld=false;
+        if(addHistory)history.pushState({...history.state,studentWorkBoard:boardId},'');
+        $("studentWorkDialog").showModal();
+        $("studentWorkFrame").contentWindow.location.replace(`admin.html?board_student=${ownerId}`);
+    }
+
+    function closeStudentWork(){
+        if($("studentWorkDialog").open)return;
+        $("studentWorkFrame").contentWindow.location.replace('about:blank');
+        if(history.state?.studentWorkBoard===boardId)history.back();
+        $("boardCanvas").focus({preventScroll:true});
+    }
+
+    function studentWorkHistoryChanged(){
+        if(history.state?.studentWorkBoard===boardId)openStudentWork(false);
+        else if($("studentWorkDialog").open)$("studentWorkDialog").close();
+    }
+
+    function restoreStudentWorkFrame(){
+        if($("studentWorkDialog").open&&$("studentWorkFrame").contentDocument?.URL==='about:blank'){
+            $("studentWorkFrame").contentWindow.location.replace(`admin.html?board_student=${ownerId}`);
+        }
     }
 
     function receiveSummons(frames){
@@ -624,10 +653,11 @@
         if(move?.type!=='selection-move')return;
         paintInputFrame(()=>{
             const point=move.last;
-            move.dx=round(Math.max(-move.left,Math.min(M.boardWidth-move.right,point.x-move.start.x)));
-            move.dy=round(Math.max(boardTop-move.top,point.y-move.start.y));
+            const moved=Math.hypot(point.x-move.start.x,point.y-move.start.y)*stage.scaleX()>=3;
+            move.dx=moved?round(Math.max(-move.left,Math.min(M.boardWidth-move.right,point.x-move.start.x))):0;
+            move.dy=moved?round(Math.max(boardTop-move.top,point.y-move.start.y)):0;
             const anchor=move.items.find(item=>item.before.type==='diagram'&&['axes','number-line'].includes(item.before.shape)&&!item.before.rotation);
-            if(anchor){
+            if(anchor&&moved){
                 const snapped=M.snapDiagram({...anchor.before,x:anchor.before.x+move.dx,y:anchor.before.y+move.dy},boardTop);
                 move.dx=round(Math.max(-move.left,Math.min(M.boardWidth-move.right,snapped.x-anchor.before.x)));
                 move.dy=round(Math.max(boardTop-move.top,snapped.y-anchor.before.y));
@@ -787,7 +817,7 @@
             const key=id(),value={type:'diagram',shape:'axes',...graphPosition(448,height),
                 width:448,height,color:'#202631',stroke:2,xStep:trig?0.25:1,yStep:trig?0.5:1,...(trig?{xUnit:'pi'}:{}),functionName,functionRefs:{},expression};
             commit(key,value);revealGraph(value);selectPlacement(key);toggleGeometry(false);
-            if(['exponential','logarithmic'].includes(kind))openGraph({id:key,before:clone(value),version:0});
+            openGraph({id:key,before:clone(value),version:0});
         }catch(error){toast(error.message);}
         finally{uploads--;status();}
     }
@@ -807,23 +837,25 @@
     function graphModeChanged(keepExpression=false){
         const mode=$("graphMode").value;
         if(keepExpression&&mode==='custom'&&$("graphMode").dataset.previousMode!=='custom'){
-            try{$("graphExpression").value=M.graphExpression($("graphMode").dataset.previousMode,['graphA','graphB','graphC'].map(key=>$(key).value));}catch(_error){}
+            try{$("graphExpression").value=M.graphExpression($("graphMode").dataset.previousMode,['graphA','graphB','graphC','graphD'].map(key=>$(key).value));}catch(_error){}
+        }
+        const parameters=M.graphParameters(mode);
+        if(keepExpression&&mode!=='custom'&&mode!==$("graphMode").dataset.previousMode){
+            ['graphA','graphB','graphC','graphD'].forEach((key,i)=>{$(key).value=parameters.defaults[i]||'0';});
         }
         $("graphMode").dataset.previousMode=mode;
         $("graphPreview").replaceChildren();
         $("graphCoefficients").hidden=mode==='custom';$("graphExpression").hidden=mode!=='custom';
-        const baseMode=['exponential','logarithmic'].includes(mode);
-        $("graphBLabel").hidden=baseMode;
-        $("graphA").setAttribute('aria-label',baseMode?'Podstawa a':'Współczynnik a');
+        ['graphA','graphB','graphC','graphD'].forEach((key,i)=>{
+            const label=parameters?.labels[i];$(key+'Label').hidden=!label;$(key).required=Boolean(label);
+            $(key+'Name').textContent=label||'';$(key).setAttribute('aria-label',i===0&&['exponential','logarithmic'].includes(mode)?'Podstawa a':`Współczynnik ${label||''}`);
+        });
         $("graphAbsolute").hidden=mode!=='custom';
         $("graphPresetExpression").hidden=mode==='custom';
         $("graphPresetExpression").replaceChildren();
-        const formulas={linear:'ax+b',quadratic:'ax^{2}+bx+c',exponential:'a^{x}',logarithmic:'\\log_{a}(x)'};
-        if(mode!=='custom')window.DSWhiteboardMath.render(formulas[mode],20).then(rendered=>{
+        if(parameters)window.DSWhiteboardMath.render(parameters.tex,20).then(rendered=>{
             if($("graphMode").value===mode)$("graphPresetExpression").innerHTML=rendered.svg;
         }).catch(()=>{});
-        $("graphCLabel").hidden=mode!=='quadratic';
-        for(const key of ['graphA','graphB','graphC'])$(key).required=mode!=='custom'&&(key==='graphA'||key==='graphB'&&!baseMode||key==='graphC'&&mode==='quadratic');
         previewGraph();
         positionInlineEditors();
     }
@@ -832,7 +864,7 @@
         const sequence=++graphPreviewSequence;clearTimeout(graphPreviewTimer);
         graphPreviewTimer=setTimeout(async()=>{
             try{
-                const expression=$("graphMode").value==='custom'?$("graphExpression").value.trim():M.graphExpression($("graphMode").value,['graphA','graphB','graphC'].map(key=>$(key).value));
+                const expression=$("graphMode").value==='custom'?$("graphExpression").value.trim():M.graphExpression($("graphMode").value,['graphA','graphB','graphC','graphD'].map(key=>$(key).value));
                 if(!expression){$("graphPreview").replaceChildren();return;}
                 await window.DSWhiteboardFunctions.ensure();
                 const before=graphEditing?.before,definitions=before?functionDefinitions(graphEditing.id,before):{};
@@ -861,7 +893,7 @@
         $("graphExpression").value=editing?.before.expression||'';
         const preset=M.graphPreset(editing.before.expression);
         $("graphMode").value=preset.mode;
-        ['graphA','graphB','graphC'].forEach((key,i)=>{$(key).value=preset.coefficients[i]||'0';});
+        ['graphA','graphB','graphC','graphD'].forEach((key,i)=>{$(key).value=preset.coefficients[i]||'0';});
         graphModeChanged();
         $("graphXStep").value=editing?.before.xStep||axisStep('axisXStep');
         $("graphYStep").value=editing?.before.yStep||axisStep('axisYStep');
@@ -874,7 +906,7 @@
         const button=$("submitGraph"),roomGeneration=generation,editing=graphEditing;
         button.disabled=true;$("graphError").textContent='';uploads++;status();
         try{
-            let expression=$("graphMode").value==='custom'?$("graphExpression").value.trim():M.graphExpression($("graphMode").value,['graphA','graphB','graphC'].map(key=>$(key).value));
+            let expression=$("graphMode").value==='custom'?$("graphExpression").value.trim():M.graphExpression($("graphMode").value,['graphA','graphB','graphC','graphD'].map(key=>$(key).value));
             const prefixed=/^([a-df-wyz])\s*\(\s*x\s*\)\s*=/.exec(expression.replace(/^\$|\$$/g,''));
             if(prefixed&&prefixed[1]!==$("graphName").value)throw new Error('Oznaczenie przed wzorem nie pasuje do wybranej funkcji.');
             if(expression){await window.DSWhiteboardFunctions.ensure();expression=window.DSWhiteboardFunctions.normalize(expression);}
@@ -1359,7 +1391,7 @@
         });
         group.on("dblclick dbltap", () => {
             if(tool==='select'&&value.type==='diagram'&&value.shape==='axes'&&!optimistic.has(objectId)){
-                openGraph({id:objectId,before:clone(records.get(objectId).object),version:records.get(objectId).version});return;
+                editGraphObject(objectId);return;
             }
             if(isTeacher && tool==='select' && value.type==='formula' && !optimistic.has(objectId)){
                 openFormula(null,{id:objectId,before:clone(records.get(objectId).object),version:records.get(objectId).version});
@@ -1584,6 +1616,47 @@
         return null;
     }
 
+    function graphAt(screen){
+        let found=null,order=-1;
+        for(const [key,node] of nodes){
+            if(node.getAttr('boardType')!=='diagram'||!node.isVisible())continue;
+            const value=optimistic.get(key)||records.get(key)?.object;if(value?.shape!=='axes')continue;
+            const point=node.getAbsoluteTransform().copy().invert().point(screen),next=records.get(key)?.order??Number.MAX_SAFE_INTEGER;
+            if(point.x>=0&&point.y>=0&&point.x<=value.width&&point.y<=value.height&&next>=order){found=key;order=next;}
+        }
+        return found;
+    }
+
+    function settleGraphClick(key,cancel=false){
+        const pending=graphClickDrafts.get(key);if(!pending)return;
+        graphClickDrafts.delete(key);clearTimeout(pending.timer);pending.preview?.destroy();inkLayer.batchDraw();
+        if(cancel||pending.generation!==generation||stopped)live?.update({draft:null,cancelled:key});
+        else {publishDraft(pending.drawing,pending.value,true);commit(key,pending.value);}
+        status();
+    }
+
+    function deferGraphClick(drawing,value,preview){
+        const key=drawing.draftId,pending={drawing,value,preview,generation,timer:null};
+        graphClickDrafts.set(key,pending);pending.timer=setTimeout(()=>settleGraphClick(key),500);
+    }
+
+    function isGraphTap(drawing){
+        return Boolean(drawing.graphClick)&&Math.max(...drawing.samples.map(point=>Math.hypot(point[0],point[1])))*stage.scaleX()<=3;
+    }
+
+    function flushGraphClicks(){for(const key of graphClickDrafts.keys())settleGraphClick(key);}
+
+    function editGraphObject(key){
+        if(!isTeacher||!boardId||stopped||exporting||switchingStudent||!['pen','hand','select'].includes(tool))return false;
+        const record=records.get(key);if(record?.object?.type!=='diagram'||record.object.shape!=='axes')return false;
+        if(graphEditing?.id===key&&!$("graphEditor").hidden){$($("graphMode").value==='custom'?'graphExpression':'graphA').focus();return true;}
+        if(!prepareInline())return false;
+        if(optimistic.has(key)){toast('Poczekaj na zapisanie wykresu.');return false;}
+        for(const [id,pending] of graphClickDrafts)if(pending.drawing.graphClick===key)settleGraphClick(id,true);
+        finishDrawing(false);setTool('select');select(key);
+        openGraph({id:key,before:clone(record.object),version:record.version});return true;
+    }
+
     function startDrawing(event){
         if(!boardId || stopped || exporting || switchingStudent || event.evt.button > 0) return;
         if(placingMaterial){
@@ -1621,14 +1694,16 @@
             if(!prepareInline())return;
             if(placementSelection){
                 if(!$("graphEditor").hidden)closeInlineEditors();
-                if(objectId!==placementSelection&&!selectionIds.has(objectId)&&event.target!==selectionBox){setTool('pen');return;}
+                if(objectId!==placementSelection&&!selectionIds.has(objectId)&&event.target!==selectionBox)setTool('pen');
             }
-            if(objectId){select(objectId);beginSelectionMove(point);}
-            else if(event.target===selectionBox)beginSelectionMove(point);
-            else {
-                deselect();gesture={type:'marquee',start:point};marquee.setAttrs({...M.selectionRect(point,point),visible:true});inkLayer.batchDraw();
+            if(tool==='select'){
+                if(objectId){select(objectId);beginSelectionMove(point);}
+                else if(event.target===selectionBox)beginSelectionMove(point);
+                else {
+                    deselect();gesture={type:'marquee',start:point};marquee.setAttrs({...M.selectionRect(point,point),visible:true});inkLayer.batchDraw();
+                }
+                return;
             }
-            return;
         }
         if(tool === "eraser"){
             gesture = {type:"erase"};
@@ -1642,7 +1717,8 @@
         if(tool==='laser'){gesture={type:'laser',pointerId:event.evt.pointerId};laser.start(point);positionLocalPointer();return;}
         gesture = {type:"draw",draftId:id(),start:point,points:[0,0,0,0],samples:[[0,0,event.evt.pressure||.5]],
             rect:stage.container().getBoundingClientRect(),pointerId:event.evt.pointerId,pointerType:event.evt.pointerType,
-            pressure:event.evt.pointerType==='pen',tool,color,stroke:tool==='erase'?Math.max(8,stroke*4):stroke,lineStyle};
+            pressure:event.evt.pointerType==='pen',tool,color,stroke:tool==='erase'?Math.max(8,stroke*4):stroke,lineStyle,
+            graphClick:isTeacher&&tool==='pen'&&event.evt.pointerType==='mouse'?graphAt(screen):null};
         draft = new Konva.Group({x:point.x,y:point.y,listening:false});
         draft.add(shapeNode(tool==='pen'?Ink.inkObject(gesture.samples,point,color,stroke,gesture.pressure):tool==='erase'?{type:'erase',points:[0,0,0,0],color,stroke:gesture.stroke}:M.shape(tool,point,point,color,stroke)));
         // Pixel erasing must share the saved-ink canvas; other drafts redraw independently.
@@ -1683,7 +1759,7 @@
                 const value={...Ink.inkObject(drawing.samples,drawing.start,drawing.color,drawing.stroke,drawing.pressure),type:drawing.tool};
                 if(drawing.tool==='pen')draft.getChildren()[0].data(Ink.inkPath(value,false));
                 else {draft.getChildren()[0].points(value.points);refreshMasks({...value,type:'erase'});}
-                publishDraft(drawing,value);
+                if(!isGraphTap(drawing))publishDraft(drawing,value);
             } else {
                 const shape=drawing.tool==='diagram:axes'
                     ? M.graphShape(drawing.start,drawing.last||drawing.start,drawing.color,drawing.stroke,axisStep('axisXStep'),axisStep('axisYStep'))
@@ -1757,13 +1833,16 @@
             if(draftFrame){cancelAnimationFrame(draftFrame);draftFrame=0;}
             renderDraft();
             const value = ['pen','erase'].includes(drawing.tool) ? {...Ink.inkObject(drawing.samples,drawing.start,drawing.color,drawing.stroke,drawing.pressure),type:drawing.tool} : drawing.value;
-            draft?.destroy();
+            // Hold only a mouse tap over a graph so a double-click does not leave ink dots.
+            const held=save&&isGraphTap(drawing);
+            const preview=draft;if(!held)draft?.destroy();
             inkLayer.batchDraw();
             draft = null;
             gesture = null;
             if(save && value && (['pen','erase'].includes(value.type)||Math.max(value.width||0,value.height||0,...(value.points||[]).map(Math.abs))>8)){
                 if(value.type==='diagram')Object.assign(value,M.snapDiagram(value,boardTop));
-                const objectId=drawing.draftId;publishDraft(drawing,value,true);commit(objectId,value);
+                const objectId=drawing.draftId;
+                if(held)deferGraphClick(drawing,value,preview);else{publishDraft(drawing,value,true);commit(objectId,value);}
                 if(!['pen','erase','line'].includes(value.type))selectPlacement(objectId);
             }else live?.update({draft:null,cancelled:drawing.draftId});
             if(drawing.tool==='erase')refreshMasks();
@@ -1800,6 +1879,16 @@
         stage.container().addEventListener('pointerenter',trackPointer);
         stage.container().addEventListener('pointerdown',trackPointer);
         bindMiddlePan();
+        stage.container().addEventListener('dblclick',event=>{
+            if(!isTeacher||event.button!==0)return;
+            const rect=stage.container().getBoundingClientRect(),key=graphAt({x:event.clientX-rect.left,y:event.clientY-rect.top});
+            if(tool==='pen'&&[...graphClickDrafts.values()].filter(pending=>pending.drawing.graphClick===key).length<2)return;
+            if(key&&editGraphObject(key)){event.preventDefault();event.stopPropagation();}
+        });
+        document.addEventListener('pointerdown',event=>{
+            if(event.target.closest('#boardCanvas'))return;
+            flushGraphClicks();
+        },true);
         stage.container().addEventListener('pointerleave',()=>{
             if(gesture?.type==='draw')return;
             lastPointer=null;lastPointerScreen=null;$("localBoardCursor").hidden=true;live?.update({pointer:null});
@@ -1809,6 +1898,12 @@
             if(wasTouch && pointers.size < 2) pinch = null;
             if(!ignoreTouch && !(gesture?.type==='draw' && event.evt.pointerId!==gesture.pointerId)) finishDrawing(event.type !== "pointercancel",event.evt);
             if(!pointers.size) ignoreTouch = false;
+        });
+        window.addEventListener('pointerup',event=>{
+            if(gesture?.type==='draw'&&event.pointerId===gesture.pointerId&&!ignoreTouch)finishDrawing(true,event);
+        });
+        window.addEventListener('pointercancel',event=>{
+            if(gesture?.type==='draw'&&event.pointerId===gesture.pointerId)finishDrawing(false);
         });
         stage.on("wheel", event => {
             event.evt.preventDefault();
@@ -2089,7 +2184,7 @@
         await loadBoard(rooms[0]?.id||'');toast('Tablica została usunięta.');
     }
 
-    async function insertImage(file,at=null,prepared=false,valid=()=>true){
+    async function insertImage(file,at=null,prepared=false,valid=()=>true,display=null){
         if(!file || !boardId || stopped) return;
         const currentGeneration = generation;
         uploads++;
@@ -2100,7 +2195,7 @@
             const result = await request(`${endpoint()}/images`,{method:"POST",headers:{"Content-Type":file.type || "application/octet-stream"},body:file});
             if(currentGeneration !== generation||!valid()) return;
             const center = worldPoint({x:stage.width()/2,y:stage.height()/2});
-            const width = Math.min(result.width,800,10000*result.width/result.height), height = result.height*width/result.width;
+            const width = Math.min(display?.width??800,result.width,10000*result.width/result.height), height = result.height*width/result.width;
             const value={type:"image",imageId:result.image_id,x:Math.max(0,Math.min(M.boardWidth-width,round(at?.x??center.x-width/2))),y:Math.max(boardTop,round(at?.y??center.y-height/2)),width:round(width),height:round(height)};
             if(value.y+height>100000)throw new Error('Brak miejsca poniżej obecnej zawartości tablicy.');
             commit(id(),value);
@@ -2167,6 +2262,8 @@
     }
 
     async function exportPdf(){
+        if(exporting||stopped||!boardId)return;
+        if(restoringGeneration===generation||gesture){toast('Poczekaj na zakończenie bieżącej czynności.');return;}
         for(const [key,entry] of peerDrafts)if(entry.settling)finishPeerInk(key,entry);
         if(!nodes.size){toast('Tablica jest pusta.');return;}
         if(dirty()){toast('Poczekaj na zapisanie zmian.');return;}
@@ -2473,7 +2570,7 @@
             $("graphMode").value='custom';graphModeChanged(true);const input=$("graphExpression"),start=custom?(input.selectionStart??input.value.length):0,end=custom?(input.selectionEnd??start):input.value.length;
             input.setRangeText(`\\left|${input.value.slice(start,end)||'x'}\\right|`,start,end,'end');input.dispatchEvent(new Event('input'));input.focus();
         });
-        for(const key of ['graphName','graphExpression','graphA','graphB','graphC'])$(key).addEventListener('input',previewGraph);
+        for(const key of ['graphName','graphExpression','graphA','graphB','graphC','graphD'])$(key).addEventListener('input',previewGraph);
         $("editGraph").addEventListener('click',()=>{
             const record=records.get(selected);
             if(record?.object?.shape==='axes'&&!optimistic.has(selected))openGraph({id:selected,before:clone(record.object),version:record.version});
@@ -2511,7 +2608,7 @@
         }));
         $("insertFormula").addEventListener('click',()=>openFormula(worldPoint({x:stage.width()/2,y:stage.height()/2})));
         const markInline=()=>{inlineDraft=true;if(!$("graphEditor").hidden)$("graphError").textContent='';positionInlineEditors();status();};
-        for(const key of ['graphName','graphExpression','graphXStep','graphYStep','graphA','graphB','graphC'])$(key).addEventListener('input',markInline);
+        for(const key of ['graphName','graphExpression','graphXStep','graphYStep','graphA','graphB','graphC','graphD'])$(key).addEventListener('input',markInline);
         $("boardText").addEventListener('input',markInline);$("textSize").addEventListener('input',markInline);
         $("mathInput").addEventListener('input',()=>{markInline();queueMathPreview();});
         $("mathSize").addEventListener('input',()=>{markInline();queueMathPreview();});
@@ -2565,16 +2662,14 @@
             followTeacher=!followTeacher;$("followTeacher").setAttribute('aria-pressed',String(followTeacher));if(followTeacher)followView();
         });
         $("summonStudent").addEventListener('click',summonStudent);
-        $("showStudentWork").addEventListener('click',()=>{
-            if(!isTeacher||!ownerId)return;
-            $("studentWorkFrame").src=`admin.html?board_student=${ownerId}`;
-            $("studentWorkDialog").showModal();
-        });
+        $("showStudentWork").addEventListener('click',()=>openStudentWork());
         homeworkPanel=window.DSWhiteboardHomework.bind({request,board:()=>boardId,teacher:isTeacher,onSaved:room=>{
             const cached=rooms.find(value=>value.id===room.id);if(cached)Object.assign(cached,room);
             if(boardId===room.id){homeworkPanel.sync(room);roomPicker?.rooms(rooms,boardId,ownerId);}
         }});
-        $("studentWorkDialog").addEventListener('close',()=>{$("studentWorkFrame").src='about:blank';});
+        $("studentWorkDialog").addEventListener('close',closeStudentWork);
+        $("studentWorkFrame").addEventListener('load',restoreStudentWorkFrame);
+        window.addEventListener('popstate',studentWorkHistoryChanged);
         $("fitBoard").addEventListener("click",fit);
         $("toggleGrid").addEventListener("click",()=>{
             const hidden = $("workspace").classList.toggle("no-grid");
@@ -2628,8 +2723,12 @@
         window.DSWhiteboardImport.bind({insert:insertImage,token:()=>generation,
             ready:()=>Boolean(boardId&&!stopped&&!dirty()&&!switchingStudent&&!$("boardApp").hidden&&!$("workspace").hidden&&!exporting),
             busy:value=>{uploads+=value?1:-1;status();},toast,
-            position:()=>({x:(M.boardWidth-800)/2,y:nodes.size?contentBounds().y+contentBounds().height+84:boardTop}),
-            focus:value=>{positionTask(value);updateView();}});
+            viewport:()=>({width:stage.width()-workspaceLeft(),height:stage.height()-workspaceTop()-70}),
+            position:size=>({x:(M.boardWidth-size.width)/2,y:nodes.size?contentBounds().y+contentBounds().height+84:boardTop}),
+            focus:value=>{
+                stopFollowing();fitReturn=null;setFitLabel(false);stage.scale({x:1,y:1});
+                stage.position({x:workspaceLeft()+(stage.width()-workspaceLeft()-value.width)/2-value.x,y:workspaceTop()+16-value.y});updateView();
+            }});
         $("exportPdf").addEventListener('click',exportPdf);
         $("restoreBackup").addEventListener('click',restoreBackup);
         $("downloadBackup").addEventListener('click',()=>downloadBackup().catch(backupError));
@@ -2644,6 +2743,9 @@
             if(event.key==="Delete" || event.key==="Backspace"){event.preventDefault();deleteSelected();}
             if(event.key==="Escape"){finishDrawing(false);deselect();toggleGeometry(false);}
             if(!event.ctrlKey&&!event.metaKey&&!event.altKey){
+                if(event.key.toLowerCase()==='p'){
+                    event.preventDefault();if(!event.repeat)summonStudent();return;
+                }
                 if(event.key.toLowerCase()==='b'){
                     event.preventDefault();finishDrawing(true);toggleGeometry($("geometryToolbar").hidden,true);return;
                 }
@@ -2655,10 +2757,10 @@
             }
         });
         document.addEventListener("keyup",event=>{if(event.code==="Space")spaceHeld=false;});
-        window.addEventListener("blur",()=>{spaceHeld=false;finishDrawing(true);lastPointer=null;lastPointerScreen=null;$("localBoardCursor").hidden=true;live?.update({pointer:null});});
+        window.addEventListener("blur",()=>{spaceHeld=false;finishDrawing(true);flushGraphClicks();lastPointer=null;lastPointerScreen=null;$("localBoardCursor").hidden=true;live?.update({pointer:null});});
         window.addEventListener("beforeunload",event=>{if(dirty()){event.preventDefault();event.returnValue="";}});
         document.addEventListener("visibilitychange",()=>{
-            if(document.hidden){clearTimeout(pollTimer);finishDrawing(true);lastPointer=null;lastPointerScreen=null;$("localBoardCursor").hidden=true;live?.update({pointer:null});}
+            if(document.hidden){clearTimeout(pollTimer);finishDrawing(true);flushGraphClicks();lastPointer=null;lastPointerScreen=null;$("localBoardCursor").hidden=true;live?.update({pointer:null});}
             else {if(!$("boardLibrary").hidden)refreshLibrary();else{poll();live?.resume();}}
         });
         window.addEventListener("online",()=>{poll();drain();});

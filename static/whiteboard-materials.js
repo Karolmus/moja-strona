@@ -2,7 +2,9 @@
     'use strict';
     const $=id=>document.getElementById(id);
     function bind(options){
-        let catalog,doc,renderTask,loadingTask,version=0,page=1,crop=null,start=null,pdfjs,rendering=false;
+        let catalog,doc,loadingTask,version=0,page=1,crop=null,start=null,pdfjs;
+        let sheetObserver=null,sheetQueue=[],sheetWorker=0,scrollFrame=0;
+        const sheetPages=new Map(),sheetTasks=new Set();
         let cleanup=Promise.resolve();
         let taskVersion=0,previewUrls=[];
         let lessonVersion=0;
@@ -101,7 +103,79 @@
         const pointChanged=()=>{const point=options.point();$('materialPointLabel').textContent=point?`X: ${point.x}, Y: ${point.y}`:'Automatycznie';$('chooseMaterialPoint').setAttribute('aria-pressed','false');};
         $('chooseMaterialPoint').addEventListener('click',()=>{if(options.choosePoint())$('chooseMaterialPoint').setAttribute('aria-pressed','true');});
         $('resetMaterialPoint').addEventListener('click',()=>{options.resetPoint();pointChanged();});
-        function clearCrop(){crop=start=null;$('sheetSelection').hidden=true;$('cutFormula').disabled=true;}
+        function clearCrop(){crop=start=null;sheetPages.forEach(entry=>{entry.selection.hidden=true;});$('cutFormula').disabled=true;}
+        function stopSheets(){
+            sheetObserver?.disconnect();sheetObserver=null;sheetQueue=[];sheetWorker=0;
+            sheetTasks.forEach(task=>task.cancel());sheetTasks.clear();
+            if(scrollFrame)cancelAnimationFrame(scrollFrame);scrollFrame=0;
+        }
+        function clearPages(){
+            sheetPages.forEach(entry=>{entry.canvas.width=entry.canvas.height=1;});sheetPages.clear();
+            $('sheetPages').replaceChildren();
+        }
+        function trimPages(){
+            const ready=[...sheetPages.values()].filter(entry=>entry.root.dataset.ready==='true'),viewport=$('sheetViewport').getBoundingClientRect();let count=ready.length;
+            ready.filter(entry=>{
+                const rect=entry.root.getBoundingClientRect();return crop?.entry!==entry&&(rect.bottom<=viewport.top||rect.top>=viewport.bottom);
+            }).sort((a,b)=>Math.abs(b.number-page)-Math.abs(a.number-page)).forEach(entry=>{
+                if(count<=5)return;
+                entry.canvas.width=entry.canvas.height=1;entry.root.dataset.ready='false';count--;
+            });
+        }
+        function updatePageNumber(){
+            scrollFrame=0;
+            const viewport=$('sheetViewport').getBoundingClientRect();let best=0;
+            for(const entry of sheetPages.values()){
+                const rect=entry.root.getBoundingClientRect(),visible=Math.max(0,Math.min(rect.bottom,viewport.bottom)-Math.max(rect.top,viewport.top));
+                if(visible>best){best=visible;page=entry.number;}
+                if(visible>0){entry.visible=true;queuePage(entry);}
+            }
+            if(document.activeElement!==$('sheetPageNumber'))$('sheetPageNumber').value=page;
+            trimPages();
+        }
+        function queuePage(entry){
+            if(entry.root.dataset.ready==='true'||entry.rendering||sheetQueue.includes(entry))return;
+            sheetQueue.push(entry);void renderPages();
+        }
+        async function renderPages(){
+            const current=version,document=doc;if(!document||sheetWorker===current)return;sheetWorker=current;
+            try{
+                while(current===version&&sheetQueue.length){
+                    const entry=sheetQueue.shift();if(!entry.visible||entry.root.dataset.ready==='true')continue;
+                    let pdfPage,task;entry.rendering=true;
+                    try{
+                        pdfPage=await document.getPage(entry.number);if(current!==version)return;
+                        const base=pdfPage.getViewport({scale:1}),scale=Math.min(2.5,4096/Math.max(base.width,base.height),Math.sqrt(12000000/(base.width*base.height)));
+                        const viewport=pdfPage.getViewport({scale}),canvas=entry.canvas;
+                        canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
+                        task=pdfPage.render({canvasContext:canvas.getContext('2d'),viewport,background:'white'});sheetTasks.add(task);await task.promise;
+                        if(current===version){entry.root.dataset.ready='true';entry.root.dataset.error='false';message('');trimPages();}
+                    }catch(error){if(current===version&&error.name!=='RenderingCancelledException'){entry.root.dataset.error='true';message('Nie udało się wyświetlić strony.');}}
+                    finally{entry.rendering=false;if(task)sheetTasks.delete(task);pdfPage?.cleanup();}
+                }
+            }finally{if(sheetWorker===current)sheetWorker=0;}
+        }
+        async function buildPages(current){
+            const document=doc;
+            sheetObserver=new IntersectionObserver(entries=>{
+                if(current!==version)return;
+                for(const observed of entries){
+                    const entry=sheetPages.get(Number(observed.target.dataset.page));if(!entry)continue;
+                    entry.visible=observed.isIntersecting;if(entry.visible)queuePage(entry);
+                }
+                trimPages();
+            },{root:$('sheetViewport'),rootMargin:'500px 0px'});
+            for(let number=1;number<=document.numPages;number++){
+                const pdfPage=await document.getPage(number);if(current!==version)return;
+                const viewport=pdfPage.getViewport({scale:1});pdfPage.cleanup();
+                const root=window.document.createElement('div'),canvas=window.document.createElement('canvas'),selection=window.document.createElement('div');
+                root.className='sheet-page';root.dataset.page=number;root.dataset.ready='false';root.style.aspectRatio=`${viewport.width} / ${viewport.height}`;
+                canvas.width=canvas.height=1;canvas.setAttribute('aria-label',`Strona ${number} karty wzorów`);selection.className='sheet-selection';selection.hidden=true;
+                if(number===1){root.id='sheetPage';canvas.id='sheetCanvas';selection.id='sheetSelection';}
+                root.append(canvas,selection);$('sheetPages').append(root);
+                const entry={number,root,canvas,selection,visible:false,rendering:false};sheetPages.set(number,entry);sheetObserver.observe(root);
+            }
+        }
         async function engine(){
             if(!pdfjs){
                 pdfjs=await import('./lib/pdfjs/pdf.mjs?v=6.5.438');
@@ -112,11 +186,11 @@
         async function openDocument(){
             clearTimeout(pageTimer);
             const current=++version,previous=loadingTask;
-            clearCrop();renderTask?.cancel();loadingTask=null;doc=null;rendering=true;
+            clearCrop();stopSheets();clearPages();loadingTask=null;doc=null;
             // PDF.js owns document cleanup on the loading task, including its worker.
             const released=cleanup.then(()=>previous?.destroy());
             cleanup=released.catch(()=>{});
-            $('sheetCanvas').width=$('sheetCanvas').height=1;message('Wczytywanie...');
+            $('sheetViewport').scrollTop=0;$('sheetPageNumber').disabled=true;message('Wczytywanie...');
             try {
                 await released;if(current!==version)return;
                 const lib=await engine();
@@ -132,70 +206,69 @@
                 const next=await loadingTask.promise;
                 if(current!==version)return;
                 doc=next;page=1;$('sheetPageCount').textContent=`/ ${doc.numPages}`;$('sheetPageNumber').max=doc.numPages;
-                await renderPage();
-            } catch(error){if(current===version){rendering=false;message('Nie udało się wczytać karty wzorów.');}}
-        }
-        async function renderPage(){
-            if(!doc)return;
-            const current=++version;renderTask?.cancel();clearCrop();message('Wczytywanie...');rendering=true;
-            $('sheetPageNumber').value=page;$('sheetPrevious').disabled=page<=1;$('sheetNext').disabled=page>=doc.numPages;
-            try {
-                const entry=await doc.getPage(page);
-                if(current!==version)return;
-                const viewport=entry.getViewport({scale:2.5}),canvas=$('sheetCanvas');
-                canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
-                renderTask=entry.render({canvasContext:canvas.getContext('2d'),viewport});
-                await renderTask.promise;
-                if(current===version)message('');
-            }catch(error){if(current===version&&error.name!=='RenderingCancelledException')message('Nie udało się wyświetlić strony.');}
-            finally {if(current===version)rendering=false;}
+                $('sheetPageNumber').value=page;await buildPages(current);
+                if(current===version)$('sheetPageNumber').disabled=false;
+            } catch(error){if(current===version)message('Nie udało się wczytać karty wzorów.');}
         }
         $('showSheets').addEventListener('click',()=>{
             $('sheetDialog').showModal();
             if(!doc)openDocument();
         });
         $('sheetSource').addEventListener('change',openDocument);
-        $('sheetPrevious').addEventListener('click',()=>{if(doc&&page>1){page--;renderPage();}});
-        $('sheetNext').addEventListener('click',()=>{if(doc&&page<doc.numPages){page++;renderPage();}});
+        $('sheetViewport').addEventListener('scroll',()=>{if(!scrollFrame)scrollFrame=requestAnimationFrame(updatePageNumber);},{passive:true});
+        $('sheetCrop').addEventListener('click',()=>{
+            const active=$('sheetCrop').getAttribute('aria-pressed')!=='true';$('sheetCrop').setAttribute('aria-pressed',String(active));
+            $('sheetPages').dataset.cropping=String(active);if(!active)clearCrop();
+        });
         let pageTimer;
         function changePage(){
             clearTimeout(pageTimer);if(!doc)return;
             const next=Math.min(doc.numPages,Math.max(1,Math.floor(Number($('sheetPageNumber').value)||1)));
             if(next===page){$('sheetPageNumber').value=page;return;}
-            page=next;renderPage();
+            page=next;
+            const entry=sheetPages.get(page);if(!entry)return;
+            $('sheetViewport').scrollTop=entry.root.offsetTop;
+            entry.visible=true;queuePage(entry);
         }
         $('sheetPageNumber').addEventListener('change',changePage);
+        $('sheetPageNumber').addEventListener('blur',updatePageNumber);
         $('sheetPageNumber').addEventListener('input',()=>{
             clearTimeout(pageTimer);pageTimer=setTimeout(changePage,250);
         });
-        const position=event=>{const rect=$('sheetCanvas').getBoundingClientRect();return{x:event.clientX-rect.left,y:event.clientY-rect.top};};
-        $('sheetPage').addEventListener('pointerdown',event=>{
-            if(!doc||rendering||event.button>0)return;
-            start=position(event);$('sheetPage').setPointerCapture(event.pointerId);event.preventDefault();clearSelection(start,start);
+        const position=(event,entry)=>{const rect=entry.canvas.getBoundingClientRect();return{x:event.clientX-rect.left,y:event.clientY-rect.top};};
+        $('sheetPages').addEventListener('pointerdown',event=>{
+            const entry=sheetPages.get(Number(event.target.closest('.sheet-page')?.dataset.page));
+            if(!doc||!entry||entry.root.dataset.ready!=='true'||event.button>0||$('sheetCrop').getAttribute('aria-pressed')!=='true')return;
+            clearCrop();start={...position(event,entry),entry,pointerId:event.pointerId};
+            entry.root.setPointerCapture(event.pointerId);event.preventDefault();clearSelection(start,position(event,entry));
         });
         function clearSelection(a,b){
-            const rect=$('sheetCanvas').getBoundingClientRect();
-            crop=window.DSWhiteboardModel.cropPixels(a,b,rect,$('sheetCanvas'));
-            const selection=$('sheetSelection');selection.hidden=false;
-            selection.style.left=`${crop.x/$('sheetCanvas').width*100}%`;selection.style.top=`${crop.y/$('sheetCanvas').height*100}%`;
-            selection.style.width=`${crop.width/$('sheetCanvas').width*100}%`;selection.style.height=`${crop.height/$('sheetCanvas').height*100}%`;
+            const entry=a.entry,rect=entry.canvas.getBoundingClientRect();
+            crop={...window.DSWhiteboardModel.cropPixels(a,b,rect,entry.canvas),entry};
+            const selection=entry.selection;selection.hidden=false;
+            selection.style.left=`${crop.x/entry.canvas.width*100}%`;selection.style.top=`${crop.y/entry.canvas.height*100}%`;
+            selection.style.width=`${crop.width/entry.canvas.width*100}%`;selection.style.height=`${crop.height/entry.canvas.height*100}%`;
             $('cutFormula').disabled=crop.width<10||crop.height<10;
         }
-        $('sheetPage').addEventListener('pointermove',event=>{if(start)clearSelection(start,position(event));});
-        $('sheetPage').addEventListener('pointerup',event=>{if(start){clearSelection(start,position(event));start=null;}});
-        $('sheetPage').addEventListener('pointercancel',clearCrop);
+        $('sheetPages').addEventListener('pointermove',event=>{if(start&&start.pointerId===event.pointerId)clearSelection(start,position(event,start.entry));});
+        $('sheetPages').addEventListener('pointerup',event=>{if(start&&start.pointerId===event.pointerId){clearSelection(start,position(event,start.entry));start=null;}});
+        $('sheetPages').addEventListener('pointercancel',clearCrop);
         $('cutFormula').addEventListener('click',async()=>{
             if(!crop||crop.width<10||crop.height<10)return;
             $('cutFormula').disabled=true;
             try {
                 const canvas=document.createElement('canvas');canvas.width=crop.width;canvas.height=crop.height;
-                canvas.getContext('2d').drawImage($('sheetCanvas'),crop.x,crop.y,crop.width,crop.height,0,0,crop.width,crop.height);
+                canvas.getContext('2d').drawImage(crop.entry.canvas,crop.x,crop.y,crop.width,crop.height,0,0,crop.width,crop.height);
                 const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
                 if(!blob)throw new Error('Nie udało się wyciąć wzoru.');
                 await options.insertImage(blob);$('sheetDialog').close();
             }catch(error){message(error.message);$('cutFormula').disabled=false;}
         });
-        $('sheetDialog').addEventListener('close',()=>{start=null;});
+        $('sheetDialog').addEventListener('close',()=>{
+            clearTimeout(pageTimer);version++;clearCrop();stopSheets();clearPages();
+            const previous=loadingTask;loadingTask=doc=null;cleanup=cleanup.then(()=>previous?.destroy()).catch(()=>{});
+            $('sheetCrop').setAttribute('aria-pressed','false');$('sheetPages').dataset.cropping='false';
+        });
         return {pointChanged,reset(){clearStudentTasks();pointChanged();$('lessonMessage').textContent='';if($('materialSource').value!=='lesson'&&!$('lessonPanel').hidden)void loadStudentTasks();}};
     }
     window.DSWhiteboardMaterials={bind};

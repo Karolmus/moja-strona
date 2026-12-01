@@ -10,13 +10,13 @@
 <link rel="icon" href="img/logo3.png">
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="nav.css?v=20261129-teacher-session">
-<link rel="stylesheet" href="static/whiteboard.css?v=20261201-homework">
+<link rel="stylesheet" href="static/whiteboard.css?v=20261201-work-return">
 <script src="static/security.js?v=20260914-remember" defer></script>
 <script src="static/auth.js?v=20261129-teacher-session" defer></script>
 <script src="static/whiteboard-access.js?v=20261129-student-links" defer></script>
 <script src="static/whiteboard-site-nav.js?v=20261130-calendar-navbar" defer></script>
 <script src="static/lib/konva/konva.min.js?v=10.11.0" defer></script>
-<script src="static/whiteboard-model.js?v=20261201-graph-bases" defer></script>
+<script src="static/whiteboard-model.js?v=20261201-graph-editing" defer></script>
 <script src="static/whiteboard-live.js?v=20261130-summon" defer></script>
 <script src="static/whiteboard-remote-ink.js?v=20261130-pointer-motion" defer></script>
 <script src="static/whiteboard-backup.js?v=20261129-backup-laser" defer></script>
@@ -26,13 +26,13 @@
 <script src="static/whiteboard-functions.js?v=20261129-absolute-latex" defer></script>
 <script src="static/whiteboard-eraser.js?v=20261129-rotate-presets" defer></script>
 <script src="static/whiteboard-math.js?v=20261128-math" defer></script>
-<script src="static/whiteboard-materials.js?v=20261201-physchem" defer></script>
-<script src="static/whiteboard-import.js?v=20261201-pdf-preview" defer></script>
+<script src="static/whiteboard-materials.js?v=20261201-pdf-scroll" defer></script>
+<script src="static/whiteboard-import.js?v=20261201-pdf-scroll" defer></script>
 <script src="static/whiteboard-room-picker.js?v=20261201-new-board-student" defer></script>
 <script src="static/whiteboard-calendar.js?v=20261201-homework" defer></script>
 <script src="static/whiteboard-homework.js?v=20261201-homework" defer></script>
 <script src="static/whiteboard-pdf.js?v=20261128-async" defer></script>
-<script src="static/whiteboard.js?v=20261201-homework" defer></script>
+<script src="static/whiteboard.js?v=20261201-work-return" defer></script>
 </head>
 <body>
 <div id="accessGate" class="access-gate" role="status">Sprawdzanie dostępu...</div>
@@ -180,15 +180,16 @@
             <form id="graphForm">
                 <div class="panel-heading"><strong>Wzór funkcji</strong><button type="button" class="icon-button" data-cancel-editor="graph" aria-label="Zamknij wzór funkcji"><img src="static/icons/board/x.svg" alt=""></button></div>
                 <label class="graph-mode-label" for="graphMode">Funkcja</label>
-                <select id="graphMode"><option value="custom">Własny wzór</option><option value="linear">Liniowa</option><option value="quadratic">Kwadratowa</option><option value="exponential">Wykładnicza</option><option value="logarithmic">Logarytmiczna</option></select>
+                <select id="graphMode"><option value="custom">Własny wzór</option><option value="linear">Liniowa</option><option value="quadratic">Kwadratowa</option><option value="sin">Sinus</option><option value="cos">Cosinus</option><option value="tan">Tangens</option><option value="homographic">Homograficzna</option><option value="exponential">Wykładnicza</option><option value="logarithmic">Logarytmiczna</option></select>
                 <div class="graph-definition"><input id="graphName" value="f" maxlength="1" pattern="[a-df-wyz]" aria-label="Oznaczenie funkcji" autocomplete="off" required><span><math><mo>(</mo><mi>x</mi><mo>)</mo><mo>=</mo></math></span><span id="graphPresetExpression" hidden></span></div>
                 <input id="graphExpression" maxlength="200" autocomplete="off" spellcheck="false" placeholder="x^2 - 4" aria-label="Wzór funkcji">
                 <button id="graphAbsolute" type="button" class="secondary" aria-label="Wstaw wartość bezwzględną" title="Wartość bezwzględna">|x|</button>
                 <div id="graphPreview" class="graph-preview" aria-label="Podgląd wzoru"></div>
                 <div id="graphCoefficients" class="graph-coefficients" hidden>
-                    <label>a<input id="graphA" value="1" maxlength="24" inputmode="text" autocomplete="off" aria-label="Współczynnik a"></label>
-                    <label id="graphBLabel">b<input id="graphB" value="0" maxlength="24" inputmode="text" autocomplete="off" aria-label="Współczynnik b"></label>
-                    <label id="graphCLabel">c<input id="graphC" value="0" maxlength="24" inputmode="text" autocomplete="off" aria-label="Współczynnik c"></label>
+                    <label id="graphALabel"><span id="graphAName">a</span><input id="graphA" value="1" maxlength="24" inputmode="text" autocomplete="off" aria-label="Współczynnik a"></label>
+                    <label id="graphBLabel"><span id="graphBName">b</span><input id="graphB" value="0" maxlength="24" inputmode="text" autocomplete="off" aria-label="Współczynnik b"></label>
+                    <label id="graphCLabel"><span id="graphCName">c</span><input id="graphC" value="0" maxlength="24" inputmode="text" autocomplete="off" aria-label="Współczynnik c"></label>
+                    <label id="graphDLabel" hidden><span id="graphDName">q</span><input id="graphD" value="0" maxlength="24" inputmode="text" autocomplete="off" aria-label="Współczynnik q"></label>
                 </div>
                 <div id="graphDefinitions" class="graph-definitions"></div>
                 <div class="graph-scales">
@@ -220,7 +221,7 @@
             <button class="icon-button" id="editGraph" aria-label="Edytuj wzór funkcji" data-tooltip="Edytuj wzór funkcji"><img src="static/icons/board/pencil.svg" alt=""></button>
         </div>
         <div class="zoom-toolbar" role="toolbar" aria-label="Widok tablicy">
-            <button class="icon-button" id="summonStudent" data-teacher-tool aria-label="Przywołaj ucznia do kursora" data-tooltip="Przywołaj ucznia do kursora" disabled hidden><img src="static/icons/board/users.svg" alt=""></button>
+            <button class="icon-button" id="summonStudent" data-teacher-tool data-shortcut="p" aria-keyshortcuts="P" aria-label="Przywołaj ucznia do kursora" data-tooltip="Przywołaj ucznia do kursora (P)" disabled hidden><img src="static/icons/board/users.svg" alt=""></button>
             <button class="icon-button" id="followTeacher" aria-label="Śledź widok nauczyciela" aria-pressed="false" data-tooltip="Śledź widok nauczyciela" hidden><img src="static/icons/board/users.svg" alt=""></button>
             <button class="icon-button" id="toggleGrid" aria-label="Kratka" aria-pressed="true" data-tooltip="Kratka"><img src="static/icons/board/grid-2x2.svg" alt=""></button>
             <button class="icon-button" id="fitBoard" aria-label="Pokaż całą tablicę" data-tooltip="Pokaż całą tablicę" aria-pressed="false"><img src="static/icons/board/scan.svg" alt=""></button>
@@ -261,16 +262,15 @@
 <dialog id="sheetDialog" class="sheet-dialog">
     <div class="sheet-controls">
         <select id="sheetSource" aria-label="Karta wzorów"><option value="wzory_matura.pdf">Tablice CKE - matura</option><option value="wzory_eo.pdf">Karta wzorów - EO</option><option value="wzory_spoza_tablic_mp.pdf">Wzory spoza tablic</option><option value="wzory_fizykochemiczne_EM2023.pdf">Tablice fizykochemiczne CKE</option></select>
-        <button class="icon-button" id="sheetPrevious" aria-label="Poprzednia strona"><img src="static/icons/board/chevron-left.svg" alt=""></button>
         <input id="sheetPageNumber" type="number" min="1" value="1" aria-label="Strona karty wzorów"><span id="sheetPageCount"></span>
-        <button class="icon-button sheet-next" id="sheetNext" aria-label="Następna strona"><img src="static/icons/board/chevron-left.svg" alt=""></button>
+        <button class="icon-button" id="sheetCrop" aria-label="Zaznacz wzór" data-tooltip="Zaznacz wzór" aria-pressed="false"><img src="static/icons/board/mouse-pointer-2.svg" alt=""></button>
         <button class="icon-button" data-close="sheetDialog" aria-label="Zamknij karty wzorów"><img src="static/icons/board/x.svg" alt=""></button>
     </div>
-    <div id="sheetViewport" class="sheet-viewport"><div id="sheetPage" class="sheet-page"><canvas id="sheetCanvas" aria-label="Strona karty wzorów"></canvas><div id="sheetSelection" class="sheet-selection" hidden></div></div></div>
+    <div id="sheetViewport" class="sheet-viewport"><div id="sheetPages" data-cropping="false"><div id="sheetPage" class="sheet-page"><canvas id="sheetCanvas" aria-label="Strona karty wzorów"></canvas><div id="sheetSelection" class="sheet-selection" hidden></div></div></div></div>
     <div class="sheet-footer"><span id="sheetMessage" role="status"></span><button id="cutFormula" class="panel-primary" disabled>Wytnij na tablicę</button></div>
 </dialog>
 <dialog id="studentWorkDialog" class="student-work-dialog" aria-labelledby="studentWorkTitle">
-    <form method="dialog" class="student-work-heading"><h2 id="studentWorkTitle">Praca ucznia</h2><button class="icon-button" aria-label="Zamknij podgląd"><img src="static/icons/board/x.svg" alt=""></button></form>
+    <form method="dialog" class="student-work-heading"><button id="returnToBoard" class="student-work-return"><img src="static/icons/board/chevron-left.svg" alt="">Wróć do tablicy</button><h2 id="studentWorkTitle">Praca ucznia</h2><button class="icon-button" aria-label="Zamknij podgląd"><img src="static/icons/board/x.svg" alt=""></button></form>
     <iframe id="studentWorkFrame" title="Postępy i zadania ucznia" src="about:blank"></iframe>
 </dialog>
 <dialog id="homeworkDialog" class="homework-dialog" aria-labelledby="homeworkTitle">

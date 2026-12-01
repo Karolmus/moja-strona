@@ -32,5 +32,5 @@ test('text and math editors belong to the board, preserve undo guards and never 
     assert.doesNotMatch(js,/\$\("(?:textDialog|mathDialog)"\)/);
     assert.match(js,/session!==inlineSession \|\| version!==mathSequence/);
     assert.match(js,/data-cancel-editor/);
-    assert.match(js,/calculatorDrafts\.size>0 \|\| inlineDraft/);
+    assert.match(js,/calculatorDrafts\.size>0 \|\| graphClickDrafts\.size>0 \|\| inlineDraft/);
 });

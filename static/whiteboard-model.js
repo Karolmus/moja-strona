@@ -143,7 +143,22 @@
         const match=quadratic||linear;
         return match?{mode:quadratic?'quadratic':'linear',coefficients:match.slice(1)}:{mode:'custom',coefficients:['1','0','0']};
     }
+    function graphParameters(mode){
+        if(['sin','cos','tan'].includes(mode))return {labels:['a','b','p','q'],defaults:['1','1','0','0'],tex:`a\\${mode==='tan'?'tan':mode}\\left(b(x-p)\\right)+q`};
+        return {
+            linear:{labels:['a','b'],defaults:['1','0'],tex:'ax+b'},
+            quadratic:{labels:['a','b','c'],defaults:['1','0','0'],tex:'ax^{2}+bx+c'},
+            exponential:{labels:['a'],defaults:['2'],tex:'a^{x}'},
+            logarithmic:{labels:['a'],defaults:['2'],tex:'\\log_{a}(x)'},
+            homographic:{labels:['a','p','q'],defaults:['1','0','0'],tex:'\\frac{a}{x-p}+q'}
+        }[mode]||null;
+    }
     function graphExpression(mode,coefficients){
+        if(['sin','cos','tan','homographic'].includes(mode)){
+            const count=mode==='homographic'?3:4,values=coefficients.slice(0,count).map(coefficient);
+            if(values.length!==count)throw new Error('Uzupełnij współczynniki.');
+            return mode==='homographic'?`(${values[0]})/(x-(${values[1]}))+(${values[2]})`:`(${values[0]})*${mode}((${values[1]})*(x-(${values[2]})))+(${values[3]})`;
+        }
         if(!['exponential','logarithmic'].includes(mode))return polynomial(mode,coefficients);
         const base=coefficient(coefficients[0]),[a,b='1']=base.split('/').map(Number),value=a/b;
         if(value<=0||value===1)throw new Error('Podstawa a musi być dodatnia i różna od 1.');
@@ -151,6 +166,14 @@
     }
     function graphPreset(expression){
         const text=String(expression||'').replace(/\s/g,'');
+        const simple={'sin(x)':'sin','cos(x)':'cos','tan(x)':'tan','1/x':'homographic'}[text];
+        if(simple)return {mode:simple,coefficients:graphParameters(simple).defaults};
+        const trig=/^\(([^()]+)\)\*(sin|cos|tan)\(\(([^()]+)\)\*\(x-\(([^()]+)\)\)\)\+\(([^()]+)\)$/.exec(text);
+        const homographic=/^\(([^()]+)\)\/\(x-\(([^()]+)\)\)\+\(([^()]+)\)$/.exec(text);
+        if(trig||homographic){
+            const mode=trig?trig[2]:'homographic',coefficients=trig?[trig[1],trig[3],trig[4],trig[5]]:homographic.slice(1);
+            try{graphExpression(mode,coefficients);return {mode,coefficients};}catch(_error){}
+        }
         const exponential=/^(?:\(([^()]+)\)|([+]?\d+(?:\.\d*)?|[+]?\.\d+))\^x$/.exec(text);
         const logarithmic=/^log\(x,([^()]+)\)$/.exec(text);
         const base=exponential?.[1]||exponential?.[2]||logarithmic?.[1];
@@ -245,5 +268,5 @@
         return {x:Math.round(left/display.width*source.width),y:Math.round(top/display.height*source.height),
             width:Math.round((right-left)/display.width*source.width),height:Math.round((bottom-top)/display.height*source.height)};
     }
-    return {applyChange,sameDrawing,simplifyPoints,shape,zoomAround,displayPixelRatio,formatBytes,firstName,snap,snapDiagram,boardWidth,clampX,viewX,viewY,bounds,rotation,fitTransform,selectionRect,linkedSelection,polynomial,polynomialPreset,graphExpression,graphPreset,bindFunctionRefs,graphDefinitions,topBoundary,graphShape,numberLineShape,pdfPages,pdfFilename,cropPixels};
+    return {applyChange,sameDrawing,simplifyPoints,shape,zoomAround,displayPixelRatio,formatBytes,firstName,snap,snapDiagram,boardWidth,clampX,viewX,viewY,bounds,rotation,fitTransform,selectionRect,linkedSelection,polynomial,polynomialPreset,graphParameters,graphExpression,graphPreset,bindFunctionRefs,graphDefinitions,topBoundary,graphShape,numberLineShape,pdfPages,pdfFilename,cropPixels};
 });

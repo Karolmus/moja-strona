@@ -51,7 +51,7 @@ async function main(){
                     return {width:innerWidth,dock:document.querySelector('#workspace').dataset.geometryDock,panel:{x:panel.x,right:panel.right,bottom:panel.bottom,height:panel.height},overflow:document.documentElement.scrollWidth>innerWidth,
                         graphCount:cards.length,rows:new Set(cards.map(r=>Math.round(r.y))).size,scrollable:strip.scrollWidth>strip.clientWidth,
                         squares:swatches.every(({r,fill})=>r.width===r.height&&parseFloat(fill.borderRadius)>0),minColor:Math.min(...swatches.map(({r})=>r.height))};
-                });metrics.push(layout);assert.equal(layout.overflow,false,JSON.stringify(layout));assert.equal(layout.graphCount,8);assert.equal(layout.rows,1,JSON.stringify(layout));assert.equal(layout.squares,true);assert.ok(layout.panel.x>=0&&layout.panel.right<=width+1,JSON.stringify(layout));
+                });metrics.push(layout);assert.equal(layout.overflow,false,JSON.stringify(layout));assert.equal(layout.graphCount,8);assert.equal(layout.rows,dock==='side'&&width>=761?8:1,JSON.stringify(layout));assert.equal(layout.squares,true);assert.ok(layout.panel.x>=0&&layout.panel.right<=width+1,JSON.stringify(layout));
                 if(width>=1366&&dock==='top')assert.ok(layout.panel.height<=60,JSON.stringify(layout));
                 await t.locator('[data-trig="logarithmic"]').scrollIntoViewIfNeeded();
                 assert.equal(await t.locator('[data-trig="logarithmic"]').isVisible(),true);

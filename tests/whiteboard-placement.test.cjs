@@ -32,10 +32,11 @@ test('undoing a placement move preserves the ability to undo and redo creation',
     ctx.changes=[{id:'shape',version:4,object:{...value,x:99}}];vm.runInContext('updateHistoryVersions(changes);',ctx);assert.equal(created.version,3);
 });
 
-test('only completed shapes enter temporary placement and an outside click returns to pen without starting a stroke',()=>{
+test('only completed shapes enter temporary placement and the first outside click can immediately draw',()=>{
     assert.match(source,/if\(!\['pen','erase','line'\]\.includes\(value\.type\)\)selectPlacement\(objectId\)/);
     assert.match(code('selectPlacement'),/setTool\('select'\);placementSelection=key;select\(key\)/);
-    assert.match(code('startDrawing'),/event\.target!==selectionBox\)\{setTool\('pen'\);return;\}/);
+    assert.match(code('startDrawing'),/event\.target!==selectionBox\)setTool\('pen'\);/);
+    assert.match(code('startDrawing'),/if\(tool==='select'\)\{/);
     assert.match(code('updateSelection'),/selectionIds\.has\(placementSelection\)/);
     assert.match(code('beginSelectionMove'),/dependsOn:pending\.op_id/);
 });

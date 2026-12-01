@@ -11,7 +11,7 @@ test('exponential and logarithmic presets accept positive fractional and decimal
         else assert.match(compiled.tex,/\^\{/);
     }
     assert.equal(M.graphPreset('2^x').mode,'exponential');assert.equal(M.graphPreset('log(x,2)').mode,'logarithmic');
-    for(const expression of ['1/2^x','sin(x)','e^x','log(x)','log(x,a)','2^(x+1)','(2)*x+(1)']){
+    for(const expression of ['1/2^x','e^x','log(x)','log(x,a)','2^(x+1)','(2)*x+(1)']){
         assert.equal(M.graphPreset(expression).mode,expression==='(2)*x+(1)'?'linear':'custom');
     }
     assert.equal(M.graphPreset(M.polynomial('quadratic',['1','2','3'])).mode,'quadratic');

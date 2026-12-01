@@ -19,7 +19,7 @@ test('pen previews retain every input sample and paint in their existing schedul
     const ctx=fixture(),events=[],value={type:'pen',points:[0,0,10,5]};
     Object.assign(ctx,{draftFrame:4,gesture:{type:'draw',tool:'pen',samples:[[0,0,.5],[10,5,.6]],start:{x:0,y:0},color:'#202631',stroke:3,pressure:true},
         Ink:{inkObject(samples){assert.equal(samples,ctx.gesture.samples);return value;},inkPath:()=> 'path'},
-        draft:{getChildren:()=>[{data(path){events.push(path);}}],getLayer:()=>({draw(){events.push('paint');}})},publishDraft(){events.push('publish');}});
+        draft:{getChildren:()=>[{data(path){events.push(path);}}],getLayer:()=>({draw(){events.push('paint');}})},isGraphTap:()=>false,publishDraft(){events.push('publish');}});
     vm.runInContext(code('renderDraft')+'\nrenderDraft();',ctx);
     assert.deepEqual(events,['path','publish','paint']);assert.equal(ctx.draftFrame,0);assert.equal(ctx.Konva.autoDrawEnabled,true);
     assert.doesNotMatch(code('renderDraft'),/batchDraw|requestAnimationFrame/);

@@ -37,7 +37,8 @@ export function inkGeometry(value, finished = true){
     const options={size:value.stroke,streamline:.22,smoothing:.65,
         ...style,simulatePressure:!value.pressure,last:finished};
     const strokePoints=getStrokePoints(samples,options),tip=strokePoints.at(-1)?.point||[0,0];
-    if((strokePoints.at(-1)?.runningLength||0)<Math.max(1,value.stroke)){
+    const length=samples.reduce((sum,point,i)=>sum+(i?Math.hypot(point[0]-samples[i-1][0],point[1]-samples[i-1][1]):0),0);
+    if(strokePoints.length<3||length<=Math.max(1,value.stroke,(style.start?.taper||0)+(style.end?.taper||0))){
         options.start={cap:true};options.end={cap:true};
     }
     const outline=getStrokeOutlinePoints(strokePoints,options);
