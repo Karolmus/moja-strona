@@ -5,6 +5,8 @@
     const Geometry = window.DSWhiteboardGeometry;
     const geometryDockMedia=window.matchMedia('(min-width:761px)');
     const access=window.DSWhiteboardAccess;
+    const viewMemory=window.DSWhiteboardView.create();
+    let openingView=null,viewReady=false;
     let Ink;
     const inkReady = import('./whiteboard-ink.mjs?v=20261201-short-strokes').then(module=>{Ink=module;});
     const records = new Map(), nodes = new Map(), optimistic = new Map(), images = new Map();
@@ -207,7 +209,7 @@
 
     function updateView(){
         stage.x(M.viewX(stage.x(),stage.scaleX(),stage.width()));
-        if(!exporting){
+        if(!exporting&&restoringGeneration!==generation&&(topInitialized||!openingView)){
             if(boardBottomDirty){
                 boardBottom=boardTop;
                 nodes.forEach(node=>{if(node.getAttr('boardType')!=='erase'){const box=node.getAttr('worldBounds');boardBottom=Math.max(boardBottom,box.y+box.height);}});
@@ -235,6 +237,33 @@
             live.update({view:{x:round((16-stage.x())/scale),y:round((top-stage.y())/scale),
                 width:round(Math.max(1,(stage.width()-32)/scale)),height:round(Math.max(1,(stage.height()-top-bottom)/scale))}});
         }
+        rememberBoardView();
+    }
+
+    function rememberBoardView(){
+        if(!viewReady||!boardId||!topInitialized||exporting||restoringGeneration===generation||$("workspace").hidden)return;
+        viewMemory.update(window.DSWhiteboardView.capture(stage.position(),stage.scaleX(),{width:stage.width(),left:workspaceLeft(),top:workspaceTop()}));
+    }
+
+    function setRememberedView(view){
+        stage.scale({x:view.scale,y:view.scale});
+        stage.position(window.DSWhiteboardView.position(view,{width:stage.width(),left:workspaceLeft(),top:workspaceTop()}));
+    }
+
+    function restoreRememberedView(){
+        const view=openingView;openingView=null;
+        if(gesture)return false;
+        if(view){setRememberedView(view);return true;}
+        let last=null;
+        for(const record of records.values()){
+            if(!record.object||['image','header','erase'].includes(record.object.type))continue;
+            if(!last||record.version>last.version)last=record;
+        }
+        if(!last)return false;
+        const box=M.bounds(last.object),scale=stage.scaleX(),top=workspaceTop(),left=workspaceLeft();
+        stage.position({x:(left+stage.width())/2-(box.x+box.width/2)*scale,
+            y:top+Math.max(1,stage.height()-top-70)/2-(box.y+box.height/2)*scale});
+        return true;
     }
 
     function workspaceTop(){
@@ -1042,6 +1071,18 @@
 
     function calculatorKeys(){return ['C','⌫','%','√','7','8','9','÷','4','5','6','×','1','2','3','−','±','0',',','+','='];}
 
+    function calculatorKeyboardKey(event){
+        if(event.isComposing||event.ctrlKey||event.metaKey||event.altKey)return null;
+        if(/^[0-9]$/.test(event.key))return event.key;
+        const aliases={Enter:'=','=':'=',Backspace:'⌫',Delete:'C',Escape:'C',c:'C',C:'C',
+            '+':'+','-':'−','−':'−','*':'×','×':'×','/':'÷','÷':'÷',',':',','.':',','%':'%','√':'√'};
+        if(Object.hasOwn(aliases,event.key))return aliases[event.key];
+        if(event.key&&event.key!=='Unidentified')return null;
+        const digit=/^Numpad([0-9])$/.exec(event.code);if(digit)return digit[1];
+        const keypad={NumpadAdd:'+',NumpadSubtract:'−',NumpadMultiply:'×',NumpadDivide:'÷',NumpadDecimal:',',NumpadComma:',',NumpadEnter:'=',NumpadEqual:'='};
+        return Object.hasOwn(keypad,event.code)?keypad[event.code]:null;
+    }
+
     function calculatorModes(){return {
         arithmetic:{name:'Podstawowy',fields:[]},binomial:{name:'Symbol Newtona',fields:[['n','n'],['k','k']]},
         newton:{name:'Dwumian Newtona (x + b)ⁿ',fields:[['b','b'],['n','n']]},
@@ -1120,7 +1161,7 @@
     function updateCalculator(key,value){
         let widget=calculators.get(key);
         if(!widget){
-            widget=document.createElement('section');widget.className='shared-calculator';widget.setAttribute('aria-label','Kalkulator współdzielony');
+            widget=document.createElement('section');widget.className='shared-calculator';widget.tabIndex=0;widget.setAttribute('aria-label','Kalkulator współdzielony');
             const header=document.createElement('div');header.className='calculator-heading';
             const close=document.createElement('button');close.className='icon-button';close.setAttribute('aria-label','Usuń kalkulator');
             const icon=document.createElement('img');icon.src='static/icons/board/x.svg';icon.alt='';close.appendChild(icon);
@@ -1134,6 +1175,7 @@
                 button.addEventListener('click',()=>{
                     const next={...calculatorValue(key),mode,width:mode==='arithmetic'?248:300,height:mode==='arithmetic'?362:340,params:{},result:'',resultTex:''};
                     queueCalculator(key,next,['mode','width','height','params','result','resultTex']);calculatorModeView(key,widget,next);menu.hidden=true;
+                    (mode==='arithmetic'?widget:widget.querySelector('.calculator-advanced input'))?.focus({preventScroll:true});
                 });menu.appendChild(button);
             });
             header.append(modeButton,close);
@@ -1166,34 +1208,52 @@
                     output.textContent=value.result;queueCalculator(key,value);
                 }catch(_error){output.textContent='Sprawdź zapis';queueCalculator(key,{...calculatorValue(key),expression:input.value,result:'Sprawdź zapis'});}
             };
-            input.addEventListener('input',()=>edit(input.value));input.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();calculate();}});
+            input.addEventListener('input',()=>edit(input.value));
+            const press=async label=>{
+                if(label==='='){calculate();return;}
+                if(label==='√'||label==='%'){
+                    const before=input.value,expression=output.textContent&&output.textContent!=='Sprawdź zapis'?output.textContent:before;
+                    try{
+                        await ensureArithmetic();if(!widget.isConnected||input.value!==before)return;
+                        edit(window.DeltaSigmaMath.calculatorUnary(expression||'0',label));calculate();
+                    }catch(_error){output.textContent='Sprawdź zapis';queueCalculator(key,{...calculatorValue(key),expression:input.value,result:'Sprawdź zapis'});}
+                    return;
+                }
+                let expression=input.value;
+                let start=input.selectionStart??expression.length,end=input.selectionEnd??start;
+                if(output.textContent&&output.textContent!=='Sprawdź zapis'&&label!=='C'){
+                    expression=/^[0-9,]$/.test(label)?'':output.textContent;start=end=expression.length;
+                }
+                if(label==='C')expression='';
+                else if(label==='⌫'){
+                    if(start===end)start=Math.max(0,start-1);
+                    edit(expression.slice(0,start)+expression.slice(end));input.setSelectionRange(start,start);return;
+                }
+                else if(label==='±')expression=expression.startsWith('-')?expression.slice(1):'-'+expression;
+                else {
+                    const insertion=({'÷':'/','×':'*','−':'-'}[label]||label);
+                    expression=expression.slice(0,start)+insertion+expression.slice(end);edit(expression);
+                    input.setSelectionRange(start+insertion.length,start+insertion.length);return;
+                }
+                edit(expression);input.setSelectionRange(expression.length,expression.length);
+            };
+            widget.addEventListener('keydown',event=>{
+                const mode=calculatorValue(key)?.mode||'arithmetic';
+                if(mode!=='arithmetic'||event.target.closest('.calculator-heading,.calculator-menu'))return;
+                if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==='a'&&event.target!==input){
+                    event.preventDefault();event.stopPropagation();input.focus({preventScroll:true});input.select();return;
+                }
+                const label=calculatorKeyboardKey(event);if(!label)return;
+                if(event.target===input&&!output.textContent&&(/^[0-9,+*/.\-]$/.test(event.key)||event.key==='Backspace'))return;
+                event.preventDefault();event.stopPropagation();void press(label);
+            });
+            widget.addEventListener('pointerdown',event=>{
+                if(!event.target.closest('input,button'))widget.focus({preventScroll:true});
+            });
             calculatorKeys().forEach(label=>{
                 const button=document.createElement('button');button.type='button';button.textContent=label;button.setAttribute('aria-label',label==='⌫'?'Usuń cyfrę':label);
                 button.className=label==='='?'equals':/^[0-9,]$/.test(label)?'number-key':'operation-key';
-                button.addEventListener('click',async()=>{
-                    if(label==='='){calculate();return;}
-                    if(label==='√'||label==='%'){
-                        const before=input.value,expression=output.textContent&&output.textContent!=='Sprawdź zapis'?output.textContent:before;
-                        try{
-                            await ensureArithmetic();if(!widget.isConnected||input.value!==before)return;
-                            edit(window.DeltaSigmaMath.calculatorUnary(expression||'0',label));calculate();
-                        }catch(_error){output.textContent='Sprawdź zapis';queueCalculator(key,{...calculatorValue(key),expression:input.value,result:'Sprawdź zapis'});}
-                        return;
-                    }
-                    let expression=input.value;
-                    let start=input.selectionStart??expression.length,end=input.selectionEnd??start;
-                    if(output.textContent&&output.textContent!=='Sprawdź zapis'&&!['C','⌫'].includes(label)){
-                        expression=/^[0-9,]$/.test(label)?'':output.textContent;start=end=expression.length;
-                    }
-                    if(label==='C')expression='';else if(label==='⌫')expression=expression.slice(0,-1);
-                    else if(label==='±')expression=expression.startsWith('-')?expression.slice(1):'-'+expression;
-                    else {
-                        const insertion=({'÷':'/','×':'*','−':'-'}[label]||label);
-                        expression=expression.slice(0,start)+insertion+expression.slice(end);edit(expression);
-                        input.setSelectionRange(start+insertion.length,start+insertion.length);return;
-                    }
-                    edit(expression);input.setSelectionRange(expression.length,expression.length);
-                });keys.appendChild(button);
+                button.addEventListener('click',()=>{widget.focus({preventScroll:true});void press(label);});keys.appendChild(button);
             });
             let drag=null;
             header.addEventListener('pointerdown',event=>{
@@ -1442,7 +1502,8 @@
             const keys=[];
             changes.forEach(change=>{if(M.applyChange(records,change))keys.push(change.id);});
             boardTop=M.topBoundary([...records.values()].map(record=>record.object));topInitialized=true;
-            if(!gesture){
+            const remembered=restoreRememberedView();
+            if(!gesture&&!remembered){
                 const header=[...records.values()].map(record=>record.object).find(value=>value?.type==='header'&&value.y>=boardTop&&value.y<=boardTop+112);
                 if(header)positionTask(header,boardTop);else stage.y(workspaceTop()-boardTop*stage.scaleY());
             }
@@ -1950,14 +2011,17 @@
                 [...calculators.keys()].forEach(cleanupCalculator);
                 undo.length = 0; redo.length = 0;
             }
-            if(!topInitialized&&result.changes.length>40)await restoreChanges(result.changes,currentGeneration);
+            if(!topInitialized&&result.changes.length>40){
+                await restoreChanges(result.changes,currentGeneration);
+                if(currentGeneration===generation)updateView();
+            }
             else applyChanges(result.changes);
             if(currentGeneration!==generation)return;
             if(!topInitialized||result.reset){
                 const first=!topInitialized;
                 boardTop=M.topBoundary([...records.values()].map(record=>record.object));topInitialized=true;
                 boardBottomDirty=true;
-                if(first){
+                if(first&&!restoreRememberedView()&&!gesture){
                     const header=[...records.values()].map(record=>record.object).find(value=>value?.type==='header'&&value.y>=boardTop&&value.y<=boardTop+112);
                     if(header)positionTask(header,boardTop);
                     else if(nodes.size){
@@ -1968,6 +2032,7 @@
                 }
                 updateView();
             }
+            if(!viewReady){viewReady=true;rememberBoardView();}
             cursor = result.board.revision;
             const room=rooms.find(room=>room.id===boardId);if(room)Object.assign(room,result.board);
             if($("currentBoardTitle").textContent!==result.board.title)$("currentBoardTitle").textContent=result.board.title;
@@ -2000,6 +2065,8 @@
 
     async function loadBoard(next){
         if(dirty()||gesture||pinch){ toast("Poczekaj na zapisanie zmian."); return; }
+        rememberBoardView();viewReady=false;
+        openingView=viewMemory.open(currentUser.id,next);
         creatingBoard=false;
         homeworkPanel?.reset();
         clearInterval(libraryTimer);libraryEpoch++;
@@ -2045,7 +2112,9 @@
         headers.forEach(entry=>URL.revokeObjectURL(entry.url));headers.clear();
         deselect();
         boardTop=0;topInitialized=false;
-        stage.scale({x:1,y:1}); stage.position({x:60,y:130}); updateView();
+        stage.scale({x:1,y:1});stage.position({x:60,y:130});
+        if(openingView)setRememberedView(openingView);
+        updateView();
         $("boardSelect").value = boardId;
         roomPicker?.rooms(rooms,boardId,ownerId);
         homeworkPanel?.sync(rooms.find(room=>room.id===next));
@@ -2596,7 +2665,8 @@
         }));
         $("insertCalculator").addEventListener('click',()=>{
             const center=worldPoint({x:stage.width()/2,y:stage.height()/2});
-            commit(id(),{type:'calculator',x:round(center.x-124),y:Math.max(boardTop,round(center.y-181)),width:248,height:362,color:'#202631',stroke:2,expression:'',result:''});
+            const key=id();commit(key,{type:'calculator',x:round(center.x-124),y:Math.max(boardTop,round(center.y-181)),width:248,height:362,color:'#202631',stroke:2,expression:'',result:''});
+            calculators.get(key)?.focus({preventScroll:true});
         });
         materialPanel=window.DSWhiteboardMaterials.bind({request,importLesson,insertImage,endpoint,
             owner:()=>ownerId,point:()=>materialPoint,importTasks:data=>importBoardTasks('student-tasks',data),
@@ -2758,9 +2828,10 @@
         });
         document.addEventListener("keyup",event=>{if(event.code==="Space")spaceHeld=false;});
         window.addEventListener("blur",()=>{spaceHeld=false;finishDrawing(true);flushGraphClicks();lastPointer=null;lastPointerScreen=null;$("localBoardCursor").hidden=true;live?.update({pointer:null});});
-        window.addEventListener("beforeunload",event=>{if(dirty()){event.preventDefault();event.returnValue="";}});
+        window.addEventListener('pagehide',()=>{rememberBoardView();viewMemory.flush();});
+        window.addEventListener("beforeunload",event=>{rememberBoardView();viewMemory.flush();if(dirty()){event.preventDefault();event.returnValue="";}});
         document.addEventListener("visibilitychange",()=>{
-            if(document.hidden){clearTimeout(pollTimer);finishDrawing(true);flushGraphClicks();lastPointer=null;lastPointerScreen=null;$("localBoardCursor").hidden=true;live?.update({pointer:null});}
+            if(document.hidden){rememberBoardView();viewMemory.flush();clearTimeout(pollTimer);finishDrawing(true);flushGraphClicks();lastPointer=null;lastPointerScreen=null;$("localBoardCursor").hidden=true;live?.update({pointer:null});}
             else {if(!$("boardLibrary").hidden)refreshLibrary();else{poll();live?.resume();}}
         });
         window.addEventListener("online",()=>{poll();drain();});

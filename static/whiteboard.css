@@ -510,6 +510,7 @@ body.site-notices-visible #boardApp[data-view="library"] { height:calc(100dvh - 
 #lessonMessage { margin: 8px 0 0; color: #657084; font-size: 12px; }
 .calculator-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
 .shared-calculator { position: absolute; width: 248px; height: 362px; padding: 10px 12px; border: 1px solid #bcc8d4; border-radius: 6px; background: #edf1f5; box-shadow: 0 6px 22px #20263124; transform-origin: 0 0; pointer-events: auto; }
+.shared-calculator:focus-visible { outline:2px solid #255376; outline-offset:2px; }
 .calculator-heading { height: 28px; display: flex; justify-content: space-between; align-items: center; cursor: grab; touch-action: none; font-size: 13px; }
 .calculator-heading .icon-button { width: 25px; height: 25px; padding: 5px; flex-basis: 25px; }
 .calculator-heading .icon-button img { width: 16px; height: 16px; }

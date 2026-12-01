@@ -104,7 +104,7 @@ function restoreContext(cancel=false){
     const changes=Array.from({length:20},(_,i)=>({id:'object-'+i,version:i+1,object:{type:'rect',x:0,y:i===19?0:5000,width:20,height:20}}));
     const context={M,changes,records:new Map(),generation:7,stopped:false,topInitialized:false,boardTop:0,batchRendering:false,restoringGeneration:-1,status(){},gesture:null,imageLayer:{},layer:{},
         stage:{scaleX:()=>1,scaleY:()=>1,x:()=>0,y(value){if(value!==undefined)y=value;return y;},width:()=>1000,height:()=>1000},
-        workspaceTop:()=>100,updateView(){},intersects:(a,b)=>a.y<=b.y+b.height&&a.y+a.height>=b.y,
+        workspaceTop:()=>100,restoreRememberedView:()=>false,updateView(){},intersects:(a,b)=>a.y<=b.y+b.height&&a.y+a.height>=b.y,
         performance:{now:()=>time},renderObject(key){assert.equal(context.records.size,changes.length);rendered.push(key);time+=3;},sortNodes(){},renderLiveFrames(){},
         setTimeout(fn){yields++;if(cancel){context.generation++;context.records.clear();}return setTimeout(fn,0);}};
     vm.createContext(context);
@@ -115,6 +115,10 @@ test('initial restore yields between short batches and prioritizes the visible v
     const fixture=restoreContext();await fixture.run();
     assert.equal(fixture.rendered[0],'object-19');assert.equal(fixture.rendered.length,20);assert.ok(fixture.yields()>1);
     assert.equal(fixture.context.batchRendering,false);assert.equal(fixture.context.restoringGeneration,-1);
+});
+test('large-board restore renders the remembered work area first instead of the beginning',async()=>{
+    const fixture=restoreContext();fixture.context.restoreRememberedView=()=>{fixture.context.stage.y(-4900);return true;};await fixture.run();
+    assert.equal(fixture.rendered[0],'object-0');assert.equal(fixture.context.stage.y(),-4900);assert.equal(fixture.rendered.length,20);
 });
 
 test('switching boards cancels pending restore work without modifying the next board',async()=>{
