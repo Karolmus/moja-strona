@@ -59,7 +59,7 @@
             const visible=showDetails?boards.filter(board=>{
                 const key=dayKey(board.created_at);return key>=cells[0].key&&key<=cells.at(-1).key;
             }).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)||String(b.id).localeCompare(String(a.id))):monthBoards(boards,month);
-            const next=JSON.stringify([owner,month,today,create?canCreate():null,visible.map(({id,title,created_at,total_bytes,storage_bytes,student_name})=>[id,title,created_at,showDetails?total_bytes:null,showDetails?storage_bytes:null,showDetails?student_name:null])]);
+            const next=JSON.stringify([owner,month,today,create?canCreate():null,visible.map(({id,title,created_at,total_bytes,storage_bytes,student_name,homework})=>[id,title,created_at,homework||'',showDetails?total_bytes:null,showDetails?storage_bytes:null,showDetails?student_name:null])]);
             if(next===signature)return;signature=next;
             const title=monthLabel.format(monthDate(month));$('boardCalendarTitle').textContent=title.charAt(0).toUpperCase()+title.slice(1);
             $('boardCalendarCount').textContent=countLabel(visible.length);
@@ -135,6 +135,16 @@
                         label+=`, ${time}, ${size}`;
                         if(board.student_name)label=`${board.student_name}, ${label}`;
                     }
+                    let homework=row.children[showDetails?3:1];
+                    if(board.homework&&!homework){
+                        homework=element('span','board-calendar-homework');
+                        const heading=element('b');heading.textContent='Praca domowa';homework.append(heading,element('span'));row.append(homework);
+                    }
+                    if(homework){
+                        homework.hidden=!board.homework;
+                        if(homework.children[1].textContent!==(board.homework||''))homework.children[1].textContent=board.homework||'';
+                    }
+                    if(board.homework)label+=`, praca domowa: ${board.homework}`;
                     row.setAttribute('aria-label',label);
                     return row;
                 });

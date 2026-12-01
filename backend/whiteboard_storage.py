@@ -82,6 +82,11 @@ def init_whiteboard_db(db):
         db.execute('ALTER TABLE wb_boards ADD COLUMN IF NOT EXISTS lesson_started_at TEXT')
     elif 'lesson_started_at' not in {row['name'] for row in db.execute('PRAGMA table_info(wb_boards)').fetchall()}:
         db.execute('ALTER TABLE wb_boards ADD COLUMN lesson_started_at TEXT')
+    for column,definition in [('homework',"TEXT NOT NULL DEFAULT ''"),('homework_version','INTEGER NOT NULL DEFAULT 0')]:
+        if database_engine()=='postgres':
+            db.execute(f'ALTER TABLE wb_boards ADD COLUMN IF NOT EXISTS {column} {definition}')
+        elif column not in {row['name'] for row in db.execute('PRAGMA table_info(wb_boards)')}:
+            db.execute(f'ALTER TABLE wb_boards ADD COLUMN {column} {definition}')
     db.execute("CREATE INDEX IF NOT EXISTS idx_wb_owner ON wb_boards(owner_id,updated_at)")
     db.execute("CREATE INDEX IF NOT EXISTS idx_wb_owner_created ON wb_boards(owner_id,created_at DESC,id DESC)")
     db.execute("CREATE INDEX IF NOT EXISTS idx_wb_created ON wb_boards(created_at DESC,id DESC)")
@@ -241,7 +246,7 @@ def calendar_boards(user, month):
     if user['role']=='teacher':
         where+=' AND EXISTS(SELECT 1 FROM student_teachers st WHERE st.student_id=b.owner_id AND st.teacher_id=?)'
         values.append(user['id'])
-    rows=execute(f'''SELECT b.id,b.title,b.owner_id,b.created_at,b.storage_bytes,u.display_name AS student_name,
+    rows=execute(f'''SELECT b.id,b.title,b.owner_id,b.created_at,b.storage_bytes,b.homework,b.homework_version,u.display_name AS student_name,
         COALESCE((SELECT SUM(i.size) FROM wb_images i WHERE i.board_id=b.id AND i.is_deleted=0),0) AS image_bytes,
         COALESCE((SELECT SUM(i.size) FROM wb_images i WHERE i.board_id=b.id AND i.is_deleted=1),0) AS retained_image_bytes
         FROM wb_boards b JOIN users u ON u.id=b.owner_id WHERE {where}
@@ -310,6 +315,29 @@ def rename_board(board_id,title):
     row=execute('UPDATE wb_boards SET title=?,updated_at=? WHERE id=? RETURNING *',(title,now_iso(),board_id)).fetchone()
     if row is None:raise BoardError('Nie znaleziono tablicy.',404)
     get_db().commit()
+    return board_by_id(board_id)
+
+
+def save_homework(board_id,data):
+    if not isinstance(data,dict):raise BoardError('Nieprawidłowe dane.')
+    text,version=data.get('homework'),data.get('expected_version')
+    if not isinstance(text,str) or len(text)>2000 or any(ord(char)<32 and char not in '\n\r\t' for char in text):
+        raise BoardError('Wpisz pracę domową (do 2000 znaków).')
+    try:text.encode('utf-8')
+    except UnicodeEncodeError:raise BoardError('Nieprawidłowy tekst pracy domowej.') from None
+    if type(version) is not int or not 0<=version<2_000_000_000:raise BoardError('Nieprawidłowa wersja pracy domowej.')
+    text=text.replace('\r\n','\n').replace('\r','\n').strip()
+    db=get_db()
+    try:
+        row=execute('''UPDATE wb_boards SET homework=?,homework_version=homework_version+1,updated_at=?
+            WHERE id=? AND homework_version=? RETURNING id''',(text,now_iso(),checked_key(board_id),version)).fetchone()
+        if row is None:
+            current=board_by_id(board_id)
+            raise BoardError('Praca domowa została zmieniona na innym urządzeniu. Wczytaj aktualną wersję.',409,
+                             {'homework':current['homework'],'homework_version':current['homework_version']})
+        db.commit()
+    except Exception:
+        db.rollback();raise
     return board_by_id(board_id)
 
 

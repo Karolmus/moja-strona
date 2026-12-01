@@ -94,11 +94,25 @@ test('aggregated calendar names the student on staff entries only, and month nav
     app.elements.boardCalendarToday.listeners.click();assert.equal(app.view.month(),'2026-11');assert.deepEqual(requested,['2026-10','2026-11']);
     const student=calendar(false);student.view.render([board],12);assert.equal(student.rows()[0].children.length,1);assert.doesNotMatch(student.rows()[0].attributes['aria-label'],/Kowalska/);
 });
-test('today highlights the whole calendar day and remains visible on mobile even without boards',()=>{
+test('today is subtly marked without green backgrounds and remains visible on mobile without boards',()=>{
     const css=fs.readFileSync('static/whiteboard.css','utf8');
-    assert.match(css,/\.board-calendar-day\[data-today="true"\] \{ background:#e2f3e9; box-shadow:inset 0 0 0 2px #16865c/);
+    assert.match(css,/\.board-calendar-day\[data-today="true"\] \{ background:#f0f4f8; box-shadow:inset 0 0 0 1px #b1c2d3/);
+    assert.doesNotMatch(css,/\.board-tab\[data-today="true"\][^{]*\{[^}]*#(?:16865c|e4f2e9|e2f3e9)/);
     assert.match(css,/\.board-calendar-date::before \{ content:'Dzisiaj'/);
     assert.match(css,/\[data-empty="true"\]:not\(\[data-today="true"\]\)/);
+});
+test('homework is shown safely below the topic and refreshes without rebuilding the student calendar',()=>{
+    for(const staff of [false,true]){
+        const app=calendar(staff),board={id:'one',title:'Funkcja kwadratowa',created_at:'2026-11-30T09:00:00Z'};
+        app.view.render([board],12);const row=app.rows()[0],day=app.day('2026-11-30');
+        app.view.render([{...board,homework:'Zadania 1-3.\n<img src=x onerror=alert(1)>'}],12);
+        assert.equal(app.rows()[0],row);assert.equal(app.day('2026-11-30'),day);
+        const homework=row.children[staff?3:1];assert.equal(homework.className,'board-calendar-homework');assert.equal(homework.children[0].textContent,'Praca domowa');
+        assert.equal(homework.children[1].textContent,'Zadania 1-3.\n<img src=x onerror=alert(1)>');assert.equal(homework.children[1].children.length,0);
+        assert.match(row.attributes['aria-label'],/praca domowa: Zadania 1-3/);
+        app.view.render([{...board,homework:'Zadanie 5.'}],12);assert.equal(homework.children[1].textContent,'Zadanie 5.');
+        app.view.render([{...board,homework:''}],12);assert.equal(homework.hidden,true);assert.doesNotMatch(row.attributes['aria-label'],/praca domowa/);
+    }
 });
 test('only staff can create a board from a plus tile directly under today, including empty calendars',()=>{
     let created=0,enabled=true;

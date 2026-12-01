@@ -37,6 +37,8 @@ async function main(){
         for(const width of [320,390,768,1440]){
             await t.setViewportSize({width,height:1000});await frame(t);assert.equal(await t.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
             assert.equal(await t.locator('#chooseBoardStudent').isVisible(),true);assert.equal(await t.locator('#studentList').isVisible(),true);
+            await t.mouse.move(width/2,700);await frame(t);
+            assert.equal(await t.locator('#boardCanvas').evaluate(canvas=>getComputedStyle(canvas).cursor),'default');assert.equal(await t.locator('#localBoardCursor').isVisible(),false);
             if(width===390||width===1440)await t.screenshot({path:path.join(out,`new-board-student-choice-${width}.png`),scale:'css'});
         }
         await t.locator('#boardLibraryButton').click();await t.locator('#boardLibrary').waitFor();assert.equal(new URL(t.url()).searchParams.has('new'),false);assert.equal(posts.length,0);
@@ -44,8 +46,10 @@ async function main(){
         await t.locator(`[data-student="${pupils[1].student.id}"]`).dblclick();await t.waitForFunction(()=>new URL(location.href).searchParams.has('board'));await idle(t);
         assert.equal(posts.length,1);const created=(await api(teacher,'/api/boards/'+new URL(t.url()).searchParams.get('board')+'/info')).board;
         assert.equal(created.owner_id,pupils[1].student.id);assert.equal(await t.locator('#chooseBoardStudent').isVisible(),false);assert.equal(new URL(t.url()).searchParams.has('new'),false);
+        await t.mouse.move(650,700);await t.locator('#localBoardCursor').waitFor();assert.equal(await t.locator('#boardCanvas').evaluate(canvas=>getComputedStyle(canvas).cursor),'none');
         assert.equal((await boards(teacher)).boards.length,1);assert.equal((await api(teacher,'/api/boards/'+original.id+'/info')).board.title,'Istniejąca tablica');
         const a=await open(admin);await a.goto(base+'/tablica.html?new=1');await a.locator('#chooseBoardStudent').waitFor();
+        assert.equal(await a.locator('#boardCanvas').evaluate(canvas=>getComputedStyle(canvas).cursor),'default');
         await a.locator(`[data-student="${pupils[0].student.id}"]`).click();await a.waitForFunction(()=>new URL(location.href).searchParams.has('board'));await idle(a);
         assert.equal((await api(admin,'/api/boards/'+new URL(a.url()).searchParams.get('board')+'/info')).board.owner_id,pupils[0].student.id);
         for(const [index,{student,session}] of pupils.entries()){
@@ -70,7 +74,7 @@ async function main(){
             assert.equal((await api(session,'/api/auth/me')).user.id,student.id);
         }
         await a.goto(base+'/zadania.html?category=kurs');await a.locator('#sourceList button').first().waitFor();assert.equal(await a.locator('#courseUnlockNotice').isVisible(),false);
-        assert.deepEqual(errors,[]);console.log(JSON.stringify({workspaceBeforeStudentChoice:true,noBoardCreatedUntilChoice:true,cancelAndReloadSafe:true,doubleClickCreatesOneBoard:true,adminAndTeacherSupported:true,originalBoardUnchanged:true,mobileAndDesktop:true,studentCannotCreate:true,mpAndEoNotice:true,directTestLink:true,noticeRemovedAfterCompletion:true,staffNoticeHidden:true,errors},null,2));
+        assert.deepEqual(errors,[]);console.log(JSON.stringify({workspaceBeforeStudentChoice:true,nativeCursorBeforeChoice:true,penCursorAfterChoice:true,noBoardCreatedUntilChoice:true,cancelAndReloadSafe:true,doubleClickCreatesOneBoard:true,adminAndTeacherSupported:true,originalBoardUnchanged:true,mobileAndDesktop:true,studentCannotCreate:true,mpAndEoNotice:true,directTestLink:true,noticeRemovedAfterCompletion:true,staffNoticeHidden:true,errors},null,2));
     }finally{for(const context of contexts)await context.close();await browser.close();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

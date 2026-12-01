@@ -73,6 +73,19 @@ export function evaluate(value) {
   return result;
 }
 
+export function calculatorUnary(value, operation) {
+  if (!['√', '%'].includes(operation)) throw new Error('Unsupported operation');
+  const root = parse(value);
+  const current = root.compile().evaluate();
+  const binary = root.isOperatorNode && root.args.length === 2 && ['+', '-', '*', '/'].includes(root.op);
+  const left = binary ? root.args[0].compile().evaluate() : 0;
+  const argument = (binary ? root.args[1] : root).compile().evaluate();
+  let result = operation === '√' ? Math.sqrt(argument) : argument / 100;
+  if (operation === '%' && binary && ['+', '-'].includes(root.op)) result *= left;
+  if (![current, left, argument, result].every(n => typeof n === 'number' && Number.isFinite(n))) throw new Error('Non-real or non-finite result');
+  return binary ? `(${left})${root.op}(${result})` : String(result);
+}
+
 export function equivalent(value, expected) {
   try {
     const actual = evaluate(value);

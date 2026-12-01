@@ -110,6 +110,7 @@
             return pdfjs;
         }
         async function openDocument(){
+            clearTimeout(pageTimer);
             const current=++version,previous=loadingTask;
             clearCrop();renderTask?.cancel();loadingTask=null;doc=null;rendering=true;
             // PDF.js owns document cleanup on the loading task, including its worker.
@@ -120,7 +121,7 @@
                 await released;if(current!==version)return;
                 const lib=await engine();
                 if(current!==version)return;
-                const sources=new Set(['wzory_matura.pdf','wzory_eo.pdf','wzory_spoza_tablic_mp.pdf']);
+                const sources=new Set(['wzory_matura.pdf','wzory_eo.pdf','wzory_spoza_tablic_mp.pdf','wzory_fizykochemiczne_EM2023.pdf']);
                 if(!sources.has($('sheetSource').value))throw new Error('Nieprawidłowa karta.');
                 const response=await fetch(new URL($('sheetSource').value,document.baseURI),{credentials:'same-origin'});
                 if(!response.ok)throw new Error('Nie udało się wczytać karty wzorów.');
@@ -156,14 +157,16 @@
         $('sheetSource').addEventListener('change',openDocument);
         $('sheetPrevious').addEventListener('click',()=>{if(doc&&page>1){page--;renderPage();}});
         $('sheetNext').addEventListener('click',()=>{if(doc&&page<doc.numPages){page++;renderPage();}});
-        $('sheetPageNumber').addEventListener('change',()=>{
-            if(!doc)return;page=Math.min(doc.numPages,Math.max(1,Math.floor(Number($('sheetPageNumber').value)||1)));renderPage();
-        });
         let pageTimer;
+        function changePage(){
+            clearTimeout(pageTimer);if(!doc)return;
+            const next=Math.min(doc.numPages,Math.max(1,Math.floor(Number($('sheetPageNumber').value)||1)));
+            if(next===page){$('sheetPageNumber').value=page;return;}
+            page=next;renderPage();
+        }
+        $('sheetPageNumber').addEventListener('change',changePage);
         $('sheetPageNumber').addEventListener('input',()=>{
-            clearTimeout(pageTimer);pageTimer=setTimeout(()=>{
-                if(!doc)return;page=Math.min(doc.numPages,Math.max(1,Math.floor(Number($('sheetPageNumber').value)||1)));renderPage();
-            },250);
+            clearTimeout(pageTimer);pageTimer=setTimeout(changePage,250);
         });
         const position=event=>{const rect=$('sheetCanvas').getBoundingClientRect();return{x:event.clientX-rect.left,y:event.clientY-rect.top};};
         $('sheetPage').addEventListener('pointerdown',event=>{

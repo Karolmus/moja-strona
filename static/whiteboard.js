@@ -3,6 +3,7 @@
     const $ = id => document.getElementById(id);
     const M = window.DSWhiteboardModel;
     const Geometry = window.DSWhiteboardGeometry;
+    const geometryDockMedia=window.matchMedia('(min-width:761px)');
     const access=window.DSWhiteboardAccess;
     let Ink;
     const inkReady = import('./whiteboard-ink.mjs?v=20261201-tap-dots').then(module=>{Ink=module;});
@@ -37,7 +38,7 @@
     let textAt = null, editingText = null;
     let draftFrame=0, pointerFrame=0, mathTimer, mathSequence=0, mathPreviewUrl=null, editingFormula=null, mathAt=null;
     let currentUser, isTeacher=false, ownerId=null, students=[], rooms=[], exporting=false, arithmeticLoading;
-    let roomPicker,calendar,boardBottom=0,boardBottomDirty=true,lessonStartedAt=null;
+    let roomPicker,calendar,homeworkPanel,boardBottom=0,boardBottomDirty=true,lessonStartedAt=null;
     let updateHeaderTime=()=>{};
     let graphEditing=null,graphPreviewTimer,graphPreviewSequence=0;
     let editingBoardTitle=null;
@@ -139,6 +140,7 @@
         roomPicker?.students(students,ownerId,copyingStudentLink||switchingStudent);
         disable('boardSelect',!ownerId||switchingStudent||copyingStudentLink);
         disable('showStudentWork',!boardId||!ownerId||switchingStudent);
+        disable('showHomework',!boardId||!ownerId||switchingStudent||stopped);
         for(const key of ['insertFormula','insertCalculator','showSheets','showLessons'])disable(key,!boardId||stopped);
         disable('insertDocument',!boardId||stopped||dirty());
         disable('exportPdf',!boardId||exporting||restoringGeneration===generation);
@@ -234,8 +236,12 @@
 
     function workspaceTop(){
         const bar=document.querySelector('.board-toolbar'),geometry=$("geometryToolbar");
-        return Math.max(bar.offsetTop+bar.offsetHeight,isTeacher&&!geometry.hidden?geometry.offsetTop+geometry.offsetHeight:0)+18;
+        return Math.max(bar.offsetTop+bar.offsetHeight,isTeacher&&!geometry.hidden&&!sideGeometry()?geometry.offsetTop+geometry.offsetHeight:0)+18;
     }
+
+    function sideGeometry(){return geometryDockMedia.matches&&$("workspace").dataset.geometryDock==='side';}
+
+    function workspaceLeft(){const panel=$("geometryToolbar");return sideGeometry()&&!panel.hidden?panel.offsetLeft+panel.offsetWidth+12:0;}
 
     function stopFollowing(){if(!isTeacher){followTeacher=false;$("followTeacher").setAttribute('aria-pressed','false');}}
 
@@ -305,12 +311,12 @@
             if(cursor.dataset.role!==frame.role)cursor.dataset.role=frame.role;
             if(cursor.dataset.drawing!==String(pointer.drawing))cursor.dataset.drawing=String(pointer.drawing);
             if(cursor.dataset.pointerTool!==pointer.tool)cursor.dataset.pointerTool=pointer.tool;
-            const icon=['erase','eraser'].includes(pointer.tool)?'eraser':pen?'pencil':'mouse-pointer-2';
+            const icon=['erase','eraser'].includes(pointer.tool)?'eraser':pen?'pencil-cursor':'mouse-pointer-2';
             if(cursor.dataset.icon!==icon){cursor.dataset.icon=icon;cursor.firstChild.src=`static/icons/board/${icon}.svg`;}
             const name=M.firstName(frame.name);
             if(cursor.lastChild.textContent!==name)cursor.lastChild.textContent=name;
             const position=onInk?drawing.paintedTip:{x:stage.x()+pointer.x*stage.scaleX(),y:stage.y()+pointer.y*stage.scaleY()};
-            cursor.style.transform=`translate(${position.x-(pointer.tool==='laser'?4:2)}px,${position.y-(pen?22:pointer.tool==='laser'?4:2)}px)`;
+            cursor.style.transform=`translate(${position.x-(pointer.tool==='laser'?5:2)}px,${position.y-(pen?22:pointer.tool==='laser'?5:2)}px)`;
         }
         for(const [key,cursor] of peerCursors)if(!present.has(key)){cursor.remove();peerCursors.delete(key);}
         return animating;
@@ -452,12 +458,12 @@
         if(isTeacher){teacherCursorPoint={x:M.clampX(pointer.x),y:Math.max(boardTop,pointer.y)};updateSummonButton();}
         const local=$("localBoardCursor"),eraser=tool==='erase'||tool==='eraser',pen=tool==='pen'||eraser;
         local.dataset.pointerTool=tool;
-        const icon=eraser?'eraser':'pencil';
+        const icon=eraser?'eraser':'pencil-cursor';
         if(local.dataset.icon!==icon){local.dataset.icon=icon;local.firstChild.src=`static/icons/board/${icon}.svg`;}
         local.hidden=(!pen&&tool!=='laser')||pointerType==='touch';
         const size=`${Math.max(8,stroke*4)*stage.scaleX()}px`;
         if(eraser&&local.style.getPropertyValue('--eraser-size')!==size)local.style.setProperty('--eraser-size',size);
-        local.style.transform=tool==='laser'?`translate(${x-4}px,${y-4}px)`:eraser?`translate(${x-12}px,${y-12}px)`:`translate(${x-2}px,${y-22}px)`;
+        local.style.transform=tool==='laser'?`translate(${x-5}px,${y-5}px)`:eraser?`translate(${x-12}px,${y-12}px)`:`translate(${x-2}px,${y-22}px)`;
     }
 
     function publishDraft(drawing,value,complete=false){
@@ -677,6 +683,13 @@
         finally{status();}
     }
 
+    function updateToolCursor(){
+        stage.container().style.cursor = !boardId ? 'default'
+            : ['pen','erase','eraser','laser'].includes(tool) ? 'none'
+            : tool === "hand" ? "grab" : tool === "select" ? "default" : "crosshair";
+        if(!boardId)$("localBoardCursor").hidden=true;
+    }
+
     function setTool(value,keepPlacement=false){
         if(!isTeacher&&value==='text')return;
         const placed=keepPlacement?placementSelection:null;placementSelection=null;
@@ -685,8 +698,7 @@
         deselect();
         document.querySelectorAll("[data-tool]").forEach(b => b.setAttribute("aria-pressed",String(b.dataset.tool===tool)));
         $("toggleGeometry").classList.toggle('is-active',['line','arrow','rect','circle','ellipse'].includes(tool)||tool.startsWith('diagram:'));
-        stage.container().style.cursor = ['pen','erase','eraser','laser'].includes(tool) ? 'none'
-            : tool === "hand" ? "grab" : tool === "select" ? "default" : "crosshair";
+        updateToolCursor();
         nodes.forEach(node => node.draggable(false));
         const hitTesting=tool==='select'||tool==='eraser';
         layer.listening(hitTesting);imageLayer.listening(hitTesting);
@@ -720,7 +732,7 @@
     }
 
     function graphPosition(width,height){
-        const center=worldPoint({x:stage.width()/2,y:(workspaceTop()+stage.height()-70)/2});
+        const center=worldPoint({x:(workspaceLeft()+stage.width())/2,y:(workspaceTop()+stage.height()-70)/2});
         const origin={x:Math.max(0,Math.min(M.boardWidth-width,M.snap(center.x-width/2))),y:Math.max(boardTop,M.snap(center.y-height/2))};
         const bounds=[...nodes.values()].map(node=>node.getAttr('worldBounds'));
         const columns=Math.max(1,Math.floor(stage.width()/stage.scaleX()/(width+56)));
@@ -734,9 +746,9 @@
     }
 
     function revealGraph(value){
-        const scale=stage.scaleX(),top=workspaceTop(),x=stage.x()+value.x*scale,y=stage.y()+value.y*scale;
-        if(x<16||x+value.width*scale>stage.width()-16||y<top||y+value.height*scale>stage.height()-70){
-            stage.position({x:(stage.width()-value.width*scale)/2-value.x*scale,y:top+12-value.y*scale});updateView();
+        const scale=stage.scaleX(),top=workspaceTop(),left=workspaceLeft(),x=stage.x()+value.x*scale,y=stage.y()+value.y*scale;
+        if(x<left+16||x+value.width*scale>stage.width()-16||y<top||y+value.height*scale>stage.height()-70){
+            stage.position({x:(left+stage.width()-value.width*scale)/2-value.x*scale,y:top+12-value.y*scale});updateView();
         }
     }
 
@@ -761,17 +773,21 @@
         });
     }
 
-    async function insertTrig(kind){
+    async function insertFunctionPreset(kind){
         if(!isTeacher||!boardId||stopped)return;
         if(!prepareInline())return;
+        const expression={sin:'sin(x)',cos:'cos(x)',tan:'tan(x)',homographic:'1/x',exponential:'2^x',logarithmic:'log(x,2)'}[kind];
+        if(!expression)return;
+        const trig=['sin','cos','tan'].includes(kind),height=trig?280:392;
         const roomGeneration=generation;
         uploads++;status();
         try{
             await window.DSWhiteboardFunctions.ensure();if(roomGeneration!==generation)return;
             const functionName='f';
-            const key=id(),value={type:'diagram',shape:'axes',...graphPosition(448,280),
-                width:448,height:280,color:'#202631',stroke:2,xStep:.25,yStep:.5,xUnit:'pi',functionName,functionRefs:{},expression:`${kind}(x)`};
+            const key=id(),value={type:'diagram',shape:'axes',...graphPosition(448,height),
+                width:448,height,color:'#202631',stroke:2,xStep:trig?0.25:1,yStep:trig?0.5:1,...(trig?{xUnit:'pi'}:{}),functionName,functionRefs:{},expression};
             commit(key,value);revealGraph(value);selectPlacement(key);toggleGeometry(false);
+            if(['exponential','logarithmic'].includes(kind))openGraph({id:key,before:clone(value),version:0});
         }catch(error){toast(error.message);}
         finally{uploads--;status();}
     }
@@ -791,17 +807,23 @@
     function graphModeChanged(keepExpression=false){
         const mode=$("graphMode").value;
         if(keepExpression&&mode==='custom'&&$("graphMode").dataset.previousMode!=='custom'){
-            try{$("graphExpression").value=M.polynomial($("graphMode").dataset.previousMode,['graphA','graphB','graphC'].map(key=>$(key).value));}catch(_error){}
+            try{$("graphExpression").value=M.graphExpression($("graphMode").dataset.previousMode,['graphA','graphB','graphC'].map(key=>$(key).value));}catch(_error){}
         }
         $("graphMode").dataset.previousMode=mode;
+        $("graphPreview").replaceChildren();
         $("graphCoefficients").hidden=mode==='custom';$("graphExpression").hidden=mode!=='custom';
+        const baseMode=['exponential','logarithmic'].includes(mode);
+        $("graphBLabel").hidden=baseMode;
+        $("graphA").setAttribute('aria-label',baseMode?'Podstawa a':'Współczynnik a');
+        $("graphAbsolute").hidden=mode!=='custom';
         $("graphPresetExpression").hidden=mode==='custom';
         $("graphPresetExpression").replaceChildren();
-        if(mode!=='custom')window.DSWhiteboardMath.render(mode==='quadratic'?'ax^{2}+bx+c':'ax+b',20).then(rendered=>{
+        const formulas={linear:'ax+b',quadratic:'ax^{2}+bx+c',exponential:'a^{x}',logarithmic:'\\log_{a}(x)'};
+        if(mode!=='custom')window.DSWhiteboardMath.render(formulas[mode],20).then(rendered=>{
             if($("graphMode").value===mode)$("graphPresetExpression").innerHTML=rendered.svg;
         }).catch(()=>{});
         $("graphCLabel").hidden=mode!=='quadratic';
-        for(const key of ['graphA','graphB','graphC'])$(key).required=mode!=='custom'&&(key!=='graphC'||mode==='quadratic');
+        for(const key of ['graphA','graphB','graphC'])$(key).required=mode!=='custom'&&(key==='graphA'||key==='graphB'&&!baseMode||key==='graphC'&&mode==='quadratic');
         previewGraph();
         positionInlineEditors();
     }
@@ -810,7 +832,7 @@
         const sequence=++graphPreviewSequence;clearTimeout(graphPreviewTimer);
         graphPreviewTimer=setTimeout(async()=>{
             try{
-                const expression=$("graphMode").value==='custom'?$("graphExpression").value.trim():M.polynomial($("graphMode").value,['graphA','graphB','graphC'].map(key=>$(key).value));
+                const expression=$("graphMode").value==='custom'?$("graphExpression").value.trim():M.graphExpression($("graphMode").value,['graphA','graphB','graphC'].map(key=>$(key).value));
                 if(!expression){$("graphPreview").replaceChildren();return;}
                 await window.DSWhiteboardFunctions.ensure();
                 const before=graphEditing?.before,definitions=before?functionDefinitions(graphEditing.id,before):{};
@@ -837,7 +859,7 @@
                 .then(rendered=>{if(label.isConnected)label.innerHTML=rendered.svg;}).catch(()=>{});
         });
         $("graphExpression").value=editing?.before.expression||'';
-        const preset=M.polynomialPreset(editing.before.expression);
+        const preset=M.graphPreset(editing.before.expression);
         $("graphMode").value=preset.mode;
         ['graphA','graphB','graphC'].forEach((key,i)=>{$(key).value=preset.coefficients[i]||'0';});
         graphModeChanged();
@@ -852,7 +874,7 @@
         const button=$("submitGraph"),roomGeneration=generation,editing=graphEditing;
         button.disabled=true;$("graphError").textContent='';uploads++;status();
         try{
-            let expression=$("graphMode").value==='custom'?$("graphExpression").value.trim():M.polynomial($("graphMode").value,['graphA','graphB','graphC'].map(key=>$(key).value));
+            let expression=$("graphMode").value==='custom'?$("graphExpression").value.trim():M.graphExpression($("graphMode").value,['graphA','graphB','graphC'].map(key=>$(key).value));
             const prefixed=/^([a-df-wyz])\s*\(\s*x\s*\)\s*=/.exec(expression.replace(/^\$|\$$/g,''));
             if(prefixed&&prefixed[1]!==$("graphName").value)throw new Error('Oznaczenie przed wzorem nie pasuje do wybranej funkcji.');
             if(expression){await window.DSWhiteboardFunctions.ensure();expression=window.DSWhiteboardFunctions.normalize(expression);}
@@ -968,7 +990,6 @@
     function calculatorNode(value){
         const group=new Konva.Group();
         group.add(new Konva.Rect({width:value.width,height:value.height,fill:'#ffffff',stroke:'#cbd3df',cornerRadius:6}));
-        group.add(new Konva.Text({x:14,y:13,text:'Kalkulator',fontFamily:'Arial',fontSize:14,fill:'#202631'}));
         if(value.mode&&value.mode!=='arithmetic'){
             const mode=calculatorModes()[value.mode];
             group.add(new Konva.Text({x:14,y:48,width:value.width-28,text:mode.name,fontSize:15,fill:'#202631',fontStyle:'bold'}));
@@ -977,17 +998,17 @@
             return group;
         }
         group.add(new Konva.Rect({x:12,y:44,width:224,height:65,fill:'#f3f6f9',cornerRadius:4}));
-        group.add(new Konva.Text({x:18,y:52,width:212,text:value.expression||'0',fontSize:16,fill:'#657084',align:'right'}));
-        group.add(new Konva.Text({x:18,y:80,width:212,text:value.result||'',fontSize:20,fill:'#202631',align:'right'}));
+        group.add(new Konva.Text({x:18,y:52,width:212,text:value.expression||'0',fontFamily:'Courier New',fontSize:16,fill:'#657084',align:'right'}));
+        group.add(new Konva.Text({x:18,y:80,width:212,text:value.result||'',fontFamily:'Courier New',fontStyle:'bold',fontSize:20,fill:'#202631',align:'right'}));
         calculatorKeys().forEach((key,i)=>{
-            const x=12+(i%4)*57,y=122+Math.floor(i/4)*38;
-            group.add(new Konva.Rect({x,y,width:53,height:33,fill:key==='='?'#dceffc':'#f3f6f9',cornerRadius:4}));
-            group.add(new Konva.Text({x,y:y+8,width:53,text:key,fontSize:16,fill:'#202631',align:'center'}));
+            const x=12+(i%4)*57,y=122+Math.floor(i/4)*38,width=key==='='?224:53;
+            group.add(new Konva.Rect({x,y,width,height:33,fill:key==='='?'#dceffc':'#f3f6f9',cornerRadius:4}));
+            group.add(new Konva.Text({x,y:y+8,width,text:key,fontFamily:'Courier New',fontStyle:'bold',fontSize:16,fill:'#202631',align:'center'}));
         });
         return group;
     }
 
-    function calculatorKeys(){return ['C','⌫','(',')','x²','^','√','÷','7','8','9','×','4','5','6','−','1','2','3','+','±','0',',','='];}
+    function calculatorKeys(){return ['C','⌫','%','√','7','8','9','÷','4','5','6','×','1','2','3','−','±','0',',','+','='];}
 
     function calculatorModes(){return {
         arithmetic:{name:'Podstawowy',fields:[]},binomial:{name:'Symbol Newtona',fields:[['n','n'],['k','k']]},
@@ -1033,7 +1054,7 @@
     function ensureArithmetic(){
         if(!arithmeticLoading)arithmeticLoading=new Promise((resolve,reject)=>{
             if(window.DeltaSigmaMath){resolve();return;}
-            const script=document.createElement('script');script.src='static/lib/mathjs/answers.min.js?v=15.2.0';
+            const script=document.createElement('script');script.src='static/lib/mathjs/answers.min.js?v=15.2.0-board-percent';
             script.onload=resolve;script.onerror=()=>{arithmeticLoading=null;reject(new Error('Nie udało się wczytać kalkulatora.'));};
             document.head.appendChild(script);
         });
@@ -1069,7 +1090,6 @@
         if(!widget){
             widget=document.createElement('section');widget.className='shared-calculator';widget.setAttribute('aria-label','Kalkulator współdzielony');
             const header=document.createElement('div');header.className='calculator-heading';
-            const title=document.createElement('strong');title.textContent='Kalkulator';
             const close=document.createElement('button');close.className='icon-button';close.setAttribute('aria-label','Usuń kalkulator');
             const icon=document.createElement('img');icon.src='static/icons/board/x.svg';icon.alt='';close.appendChild(icon);
             close.addEventListener('click',()=>{if(optimistic.has(key)||calculatorDrafts.has(key))return;const record=records.get(key);commit(key,null,record.object,record.version);});
@@ -1084,7 +1104,7 @@
                     queueCalculator(key,next,['mode','width','height','params','result','resultTex']);calculatorModeView(key,widget,next);menu.hidden=true;
                 });menu.appendChild(button);
             });
-            header.append(title,modeButton,close);
+            header.append(modeButton,close);
             const input=document.createElement('input');input.className='calculator-input';input.maxLength=180;input.setAttribute('aria-label','Wyrażenie kalkulatora');input.autocomplete='off';input.inputMode='decimal';
             const output=document.createElement('output');output.className='calculator-result';output.setAttribute('aria-label','Wynik kalkulatora');
             const keys=document.createElement('div');keys.className='calculator-keys';
@@ -1105,10 +1125,12 @@
             });
             const edit=expression=>{const value={...calculatorValue(key),expression:expression.slice(0,180),result:''};input.value=value.expression;output.textContent='';queueCalculator(key,value);};
             const calculate=async()=>{
+                const expression=input.value;
                 try {
                     await ensureArithmetic();
-                    const result=window.DeltaSigmaMath.evaluate(input.value);
-                    const value={...calculatorValue(key),expression:input.value,result:Number(result.toPrecision(12)).toString().replace('.',',')};
+                    if(!widget.isConnected||input.value!==expression)return;
+                    const result=window.DeltaSigmaMath.evaluate(expression);
+                    const value={...calculatorValue(key),expression,result:Number(result.toPrecision(12)).toString().replace('.',',')};
                     output.textContent=value.result;queueCalculator(key,value);
                 }catch(_error){output.textContent='Sprawdź zapis';queueCalculator(key,{...calculatorValue(key),expression:input.value,result:'Sprawdź zapis'});}
             };
@@ -1116,14 +1138,25 @@
             calculatorKeys().forEach(label=>{
                 const button=document.createElement('button');button.type='button';button.textContent=label;button.setAttribute('aria-label',label==='⌫'?'Usuń cyfrę':label);
                 button.className=label==='='?'equals':/^[0-9,]$/.test(label)?'number-key':'operation-key';
-                button.addEventListener('click',()=>{
+                button.addEventListener('click',async()=>{
                     if(label==='='){calculate();return;}
+                    if(label==='√'||label==='%'){
+                        const before=input.value,expression=output.textContent&&output.textContent!=='Sprawdź zapis'?output.textContent:before;
+                        try{
+                            await ensureArithmetic();if(!widget.isConnected||input.value!==before)return;
+                            edit(window.DeltaSigmaMath.calculatorUnary(expression||'0',label));calculate();
+                        }catch(_error){output.textContent='Sprawdź zapis';queueCalculator(key,{...calculatorValue(key),expression:input.value,result:'Sprawdź zapis'});}
+                        return;
+                    }
                     let expression=input.value;
-                    const start=input.selectionStart??expression.length,end=input.selectionEnd??start;
+                    let start=input.selectionStart??expression.length,end=input.selectionEnd??start;
+                    if(output.textContent&&output.textContent!=='Sprawdź zapis'&&!['C','⌫'].includes(label)){
+                        expression=/^[0-9,]$/.test(label)?'':output.textContent;start=end=expression.length;
+                    }
                     if(label==='C')expression='';else if(label==='⌫')expression=expression.slice(0,-1);
                     else if(label==='±')expression=expression.startsWith('-')?expression.slice(1):'-'+expression;
                     else {
-                        const insertion=({'√':'sqrt(','÷':'/','×':'*','−':'-','x²':'^2'}[label]||label);
+                        const insertion=({'÷':'/','×':'*','−':'-'}[label]||label);
                         expression=expression.slice(0,start)+insertion+expression.slice(end);edit(expression);
                         input.setSelectionRange(start+insertion.length,start+insertion.length);return;
                     }
@@ -1846,6 +1879,7 @@
             lessonStartedAt=result.board.lesson_started_at||null;
             updateHeaderTime();
             roomPicker?.rooms(rooms,boardId,ownerId);
+            homeworkPanel?.sync(result.board);
             emptyPolls = result.changes.length ? 0 : emptyPolls+1;
             renderParticipants(result.members||[]);
             online = true;
@@ -1872,6 +1906,7 @@
     async function loadBoard(next){
         if(dirty()||gesture||pinch){ toast("Poczekaj na zapisanie zmian."); return; }
         creatingBoard=false;
+        homeworkPanel?.reset();
         clearInterval(libraryTimer);libraryEpoch++;
         $("boardLibrary").hidden=true;$("workspace").hidden=false;$("boardApp").dataset.view='board';
         window.DSWhiteboardSiteNav.hide();
@@ -1889,6 +1924,7 @@
         clearTimeout(pollTimer);
         finishDrawing(false);
         boardId = next;
+        updateToolCursor();
         lessonStartedAt=rooms.find(room=>room.id===next)?.lesson_started_at||null;
         updateHeaderTime();
         laser?.clear();openBackup();
@@ -1917,6 +1953,7 @@
         stage.scale({x:1,y:1}); stage.position({x:60,y:130}); updateView();
         $("boardSelect").value = boardId;
         roomPicker?.rooms(rooms,boardId,ownerId);
+        homeworkPanel?.sync(rooms.find(room=>room.id===next));
         $("currentBoardTitle").textContent=rooms.find(room=>room.id===next)?.title||'Tablica';
         const url = new URL(location.href);
         url.searchParams.delete('new');
@@ -2191,6 +2228,15 @@
         if(stage)updateView();
     }
 
+    function setGeometryDock(side){
+        $("workspace").dataset.geometryDock=side?'side':'top';
+        const button=$("geometryDock"),label=side?'Panel u góry':'Panel pionowy';
+        button.setAttribute('aria-pressed',String(side));button.setAttribute('aria-label',label);button.dataset.tooltip=label;
+        button.firstChild.src=`static/icons/board/panel-${side?'top':'left'}.svg`;
+        try{localStorage.setItem('dsBoardGeometryDock',side?'side':'top');}catch(_error){}
+        if(stage)updateView();
+    }
+
     function buildMathTools(){
         const figures=[['diagram:triangle','Trójkąt'],['diagram:right-triangle','Trójkąt prostokątny'],
             ['diagram:square','Kwadrat'],['rect','Prostokąt'],['diagram:parallelogram','Równoległobok'],['diagram:diamond','Romb'],
@@ -2216,16 +2262,18 @@
         }
         const trig=document.createElement('div');trig.className='geometry-group trig-tools';trig.dataset.teacherTool='';
         const trigLabel=document.createElement('span');trigLabel.textContent='Wykresy';trig.appendChild(trigLabel);
+        const presets=document.createElement('div');presets.className='graph-presets';trig.appendChild(presets);
         for(const [mode,label] of [['linear','ax+b'],['quadratic','ax²+bx+c']]){
             const button=document.createElement('button');button.type='button';button.className='graph-preset';button.dataset.polynomial=mode;
             button.innerHTML=Geometry.graphPreview(mode);const caption=document.createElement('span');caption.textContent=label;button.appendChild(caption);button.setAttribute('aria-label',mode==='linear'?'Wykres funkcji liniowej':'Wykres funkcji kwadratowej');
-            button.addEventListener('click',()=>insertPolynomial(mode));trig.appendChild(button);
+            button.addEventListener('click',()=>insertPolynomial(mode));presets.appendChild(button);
         }
-        for(const [kind,label] of [['sin','sin'],['cos','cos'],['tan','tg']]){
+        for(const [kind,label,title] of [['sin','sin(x)','Wykres sin(x)'],['cos','cos(x)','Wykres cos(x)'],['tan','tg(x)','Wykres tg(x)'],
+            ['homographic','1/x','Funkcja homograficzna'],['exponential','aˣ','Funkcja wykładnicza'],['logarithmic','logₐ x','Funkcja logarytmiczna']]){
             const button=document.createElement('button');button.type='button';button.className='graph-preset';button.dataset.trig=kind;
-            button.dataset.tooltip=`${label}(x)`;button.setAttribute('aria-label',`Wykres ${label}(x)`);button.innerHTML=Geometry.graphPreview(kind);
-            const caption=document.createElement('span');caption.textContent=`${label}(x)`;button.appendChild(caption);
-            button.addEventListener('click',()=>insertTrig(kind));trig.appendChild(button);
+            button.dataset.tooltip=title;button.setAttribute('aria-label',title);button.innerHTML=Geometry.graphPreview(kind);
+            const caption=document.createElement('span');caption.textContent=label;button.appendChild(caption);
+            button.addEventListener('click',()=>insertFunctionPreset(kind));presets.appendChild(button);
         }
         $("geometryToolbar").appendChild(trig);
         const templates=[
@@ -2416,6 +2464,8 @@
             if(button.closest('#geometryToolbar') && window.matchMedia('(max-width:650px)').matches) toggleGeometry(false);
         }));
         $("toggleGeometry").addEventListener('click',()=>toggleGeometry($("geometryToolbar").hidden,true));
+        $("geometryDock").addEventListener('click',()=>setGeometryDock($("workspace").dataset.geometryDock!=='side'));
+        geometryDockMedia.addEventListener('change',()=>{if(stage)updateView();});
         $("graphForm").addEventListener('submit',submitGraph);
         $("graphMode").addEventListener('change',()=>{graphModeChanged(true);inlineDraft=true;status();});
         $("graphAbsolute").addEventListener('click',()=>{
@@ -2496,7 +2546,7 @@
             palette.style.left=`${Math.max(8,Math.min(innerWidth-248,rect.left))}px`;
             palette.style.top=`${Math.min(innerHeight-180,rect.bottom+8)}px`;
         });
-        document.querySelectorAll("[data-color]").forEach(button=>button.addEventListener("click",()=>{chooseColor(button.dataset.color);palette.hidePopover();}));
+        document.querySelectorAll("[data-color]").forEach(button=>button.addEventListener("click",()=>{chooseColor(button.dataset.color);if(palette.matches(':popover-open'))palette.hidePopover();}));
         $("customColor").addEventListener("input",event=>chooseColor(event.target.value));
         $("strokeWidth").addEventListener('input',()=>{
             stroke=[1,2,3,4,6,8,12][Number($("strokeWidth").value)];
@@ -2520,6 +2570,10 @@
             $("studentWorkFrame").src=`admin.html?board_student=${ownerId}`;
             $("studentWorkDialog").showModal();
         });
+        homeworkPanel=window.DSWhiteboardHomework.bind({request,board:()=>boardId,teacher:isTeacher,onSaved:room=>{
+            const cached=rooms.find(value=>value.id===room.id);if(cached)Object.assign(cached,room);
+            if(boardId===room.id){homeworkPanel.sync(room);roomPicker?.rooms(rooms,boardId,ownerId);}
+        }});
         $("studentWorkDialog").addEventListener('close',()=>{$("studentWorkFrame").src='about:blank';});
         $("fitBoard").addEventListener("click",fit);
         $("toggleGrid").addEventListener("click",()=>{
@@ -2641,6 +2695,7 @@
                 initialMonth:isTeacher?window.DSWhiteboardCalendar.dayKey(new Date()).slice(0,7):'',
                 onMonthChange:()=>{if(isTeacher&&!$("boardLibrary").hidden){libraryEpoch++;void refreshLibrary();}}});
             initializeCanvas(); bindControls();startClock();
+            let dock='top';try{dock=localStorage.getItem('dsBoardGeometryDock')||'top';}catch(_error){}setGeometryDock(dock==='side');
             if(isTeacher){let open=true;try{open=localStorage.getItem('dsBoardGeometryOpen')!=='false';}catch(_error){}toggleGeometry(open,true);}
             setTool(isTeacher?'pen':'hand');
             $("followTeacher").hidden=isTeacher;

@@ -157,12 +157,13 @@
         return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="miter" stroke-linecap="butt" aria-hidden="true">${markup}</svg>`;
     }
     function graphPreview(kind){
-        const functions={linear:x=>.5*x,quadratic:x=>.45*x*x-1,sin:Math.sin,cos:Math.cos,tan:Math.tan};
+        const functions={linear:x=>.5*x,quadratic:x=>.45*x*x-1,sin:Math.sin,cos:Math.cos,tan:Math.tan,
+            homographic:x=>1/x,exponential:x=>2**x,logarithmic:Math.log2};
         const f=functions[kind];if(!f)return '';
         const paths=[];let path='';
         for(let i=0;i<=160;i++){
             const x=-Math.PI+i*Math.PI/80,y=f(x),px=80+x*22,py=36-y*15;
-            if(Math.abs(y)>1.95){if(path)paths.push(path);path='';continue;}
+            if(!Number.isFinite(y)||Math.abs(y)>1.95){if(path)paths.push(path);path='';continue;}
             path+=(path?' L':'M')+px.toFixed(2)+' '+py.toFixed(2);
         }
         if(path)paths.push(path);

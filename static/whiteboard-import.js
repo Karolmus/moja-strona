@@ -18,6 +18,15 @@
         }
         return [...selected].sort((a,b)=>a-b);
     }
+    function selectionText(values){
+        const sorted=[...new Set(values)].sort((a,b)=>a-b),parts=[];
+        for(let i=0;i<sorted.length;i++){
+            const first=sorted[i];let last=first;
+            while(sorted[i+1]===last+1)last=sorted[++i];
+            parts.push(first===last?String(first):`${first}-${last}`);
+        }
+        return parts.join(', ');
+    }
     const encode=(canvas,type,quality)=>new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('Nie udało się przygotować obrazu.')),type,quality));
     async function compressedCanvas(source,original=null){
         const canvas=document.createElement('canvas');
@@ -44,11 +53,87 @@
     }
     function bind(options){
         const $=id=>document.getElementById(id),dialog=$('importPdfDialog');
-        let loading=null,doc=null,renderTask=null,token=null,busy=false,running=false,cancelled=false;
+        let loading=null,doc=null,renderTask=null,token=null,busy=false,running=false,cancelled=false,session=0;
+        let observer=null,thumbnailQueue=[],thumbnailWorker=0,previewSequence=0,previewTask=null;
+        let selected=new Set();const cards=new Map(),thumbnailTasks=new Set(),thumbnailUrls=new Set();
         const message=text=>{$('importPdfMessage').textContent=text;};
-        const valid=()=>!cancelled&&options.token()===token;
+        const valid=(current=session)=>!cancelled&&current===session&&options.token()===token;
+        function stopPreviews(){
+            observer?.disconnect();observer=null;thumbnailQueue=[];thumbnailWorker=0;
+            thumbnailTasks.forEach(task=>task.cancel());thumbnailTasks.clear();
+            previewSequence++;previewTask?.cancel();previewTask=null;
+        }
+        function clearGallery(){
+            stopPreviews();cards.clear();selected.clear();$('importPdfThumbnails').replaceChildren();
+            thumbnailUrls.forEach(url=>URL.revokeObjectURL(url));thumbnailUrls.clear();
+            $('importPdfPreview').hidden=true;$('importPdfLayout').dataset.preview='false';
+            $('importPdfPreviewCanvas').width=$('importPdfPreviewCanvas').height=1;
+        }
+        function syncSelection(){
+            for(const [number,card] of cards){card.input.checked=selected.has(number);card.root.dataset.selected=String(card.input.checked);card.input.disabled=running;}
+            $('insertPdfPages').textContent=`Wstaw strony (${selected.size})`;
+            $('insertPdfPages').disabled=running||!selected.size;$('importPdfAll').disabled=running||!doc||doc.numPages>30;$('importPdfNone').disabled=running||!selected.size;
+        }
+        function readSelection(){
+            if(!doc||running)return;
+            try{selected=new Set(pages($('importPdfPages').value,doc.numPages));$('importPdfPages').removeAttribute('aria-invalid');message('');syncSelection();}
+            catch(_error){$('importPdfPages').setAttribute('aria-invalid','true');$('insertPdfPages').disabled=true;}
+        }
+        function selectPages(values){
+            selected=new Set(values);$('importPdfPages').value=selectionText(selected);$('importPdfPages').removeAttribute('aria-invalid');message('');syncSelection();
+        }
+        async function renderThumbnail(number,current){
+            const card=cards.get(number),document=doc,canvas=$('importPdfThumbnails').ownerDocument.createElement('canvas');let page,task;
+            try{
+                page=await document.getPage(number);if(!valid(current))return;
+                const base=page.getViewport({scale:1}),viewport=page.getViewport({scale:Math.min(170/base.width,220/base.height)});
+                canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
+                task=page.render({canvasContext:canvas.getContext('2d'),viewport,background:'white'});thumbnailTasks.add(task);await task.promise;
+                const blob=await encode(canvas,'image/webp',.85);if(!valid(current))return;
+                const url=URL.createObjectURL(blob);thumbnailUrls.add(url);card.image.src=url;card.root.dataset.ready='true';
+            }catch(error){if(valid(current)&&error.name!=='RenderingCancelledException')card.root.dataset.error='true';}
+            finally{if(task)thumbnailTasks.delete(task);canvas.width=canvas.height=1;page?.cleanup();}
+        }
+        async function renderThumbnails(){
+            const current=session;if(thumbnailWorker===current)return;thumbnailWorker=current;
+            try{while(valid(current)&&!running&&thumbnailQueue.length)await renderThumbnail(thumbnailQueue.shift(),current);}
+            finally{if(thumbnailWorker===current)thumbnailWorker=0;}
+        }
+        async function previewPage(number){
+            if(!doc||running||!valid())return;
+            const current=session,sequence=++previewSequence,previous=previewTask;previewTask=null;previous?.cancel();
+            $('importPdfPreview').hidden=false;$('importPdfLayout').dataset.preview='true';$('importPdfPreviewNumber').textContent=`Strona ${number}`;
+            $('importPdfPreviewMessage').textContent='Wczytywanie...';
+            try{
+                await previous?.promise.catch(()=>{});if(!valid(current)||sequence!==previewSequence)return;
+                const page=await doc.getPage(number);if(!valid(current)||sequence!==previewSequence)return;
+                const base=page.getViewport({scale:1}),viewport=page.getViewport({scale:Math.min(1400/base.width,1800/base.height)}),canvas=$('importPdfPreviewCanvas');
+                canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
+                const task=page.render({canvasContext:canvas.getContext('2d'),viewport,background:'white'});previewTask=task;await task.promise;
+                if(valid(current)&&sequence===previewSequence)$('importPdfPreviewMessage').textContent='';
+            }catch(error){if(valid(current)&&sequence===previewSequence&&error.name!=='RenderingCancelledException')$('importPdfPreviewMessage').textContent='Nie udało się wyświetlić strony.';}
+        }
+        function buildGallery(){
+            const root=$('importPdfThumbnails');
+            observer=new IntersectionObserver(entries=>{
+                for(const entry of entries)if(entry.isIntersecting){observer?.unobserve(entry.target);thumbnailQueue.push(Number(entry.target.dataset.page));}
+                void renderThumbnails();
+            },{root,rootMargin:'180px'});
+            for(let number=1;number<=doc.numPages;number++){
+                const card=document.createElement('div'),label=document.createElement('label'),input=document.createElement('input'),image=document.createElement('img'),caption=document.createElement('span'),preview=document.createElement('button'),icon=document.createElement('img');
+                card.className='pdf-page-card';card.dataset.page=number;input.type='checkbox';input.setAttribute('aria-label',`Wstaw stronę ${number}`);
+                image.className='pdf-page-thumbnail';image.alt=`Strona ${number}`;image.decoding='async';image.loading='lazy';caption.textContent=String(number);
+                input.addEventListener('change',()=>{
+                    const next=new Set(selected);if(input.checked)next.add(number);else next.delete(number);
+                    if(next.size>30){input.checked=false;message('Jednorazowo wstaw maksymalnie 30 stron.');return;}selectPages(next);
+                });
+                preview.type='button';preview.className='icon-button pdf-page-preview';preview.setAttribute('aria-label',`Podgląd strony ${number}`);preview.dataset.tooltip=`Podgląd strony ${number}`;
+                icon.src='static/icons/board/zoom-in.svg';icon.alt='';preview.appendChild(icon);preview.addEventListener('click',()=>void previewPage(number));
+                label.append(input,image,caption);card.append(label,preview);root.appendChild(card);cards.set(number,{root:card,input,image});observer.observe(card);
+            }
+        }
         async function close(){
-            cancelled=true;renderTask?.cancel();const previous=loading;loading=doc=renderTask=null;
+            cancelled=true;session++;clearGallery();renderTask?.cancel();const previous=loading;loading=doc=renderTask=null;
             dialog.close();$('importPdfPages').value='';message('');
             try{await previous?.destroy();}catch(_error){}
             finally{if(busy){busy=false;options.busy(false);}}
@@ -56,45 +141,51 @@
         async function open(file){
             if(busy||!options.ready())return;
             if(file.size>50*1024*1024)throw new Error('PDF może mieć maksymalnie 50 MB.');
+            const current=++session;clearGallery();
             token=options.token();cancelled=false;busy=true;options.busy(true);$('insertPdfPages').disabled=true;
+            $('importPdfAll').disabled=$('importPdfNone').disabled=true;
             $('importPdfTitle').textContent=file.name||'PDF';$('importPdfCount').textContent='';$('importPdfPages').disabled=true;$('importPdfPages').value='';message('Wczytywanie...');dialog.showModal();
             try{
                 const pdfjs=await import('./lib/pdfjs/pdf.mjs?v=6.5.438');
-                if(!valid())return;
+                if(!valid(current))return;
                 pdfjs.GlobalWorkerOptions.workerSrc=new URL('static/lib/pdfjs/pdf.worker.mjs?v=6.5.438',document.baseURI).href;
-                const data=new Uint8Array(await file.arrayBuffer());if(!valid())return;
+                const data=new Uint8Array(await file.arrayBuffer());if(!valid(current))return;
                 loading=pdfjs.getDocument({data,isEvalSupported:false,useWasm:false,disableFontFace:true,
                     standardFontDataUrl:new URL('static/lib/pdfjs/standard_fonts/',document.baseURI).href});
-                const next=await loading.promise;if(!valid())return;doc=next;
+                const next=await loading.promise;if(!valid(current))return;doc=next;
                 $('importPdfCount').textContent=`Liczba stron: ${doc.numPages}`;$('importPdfPages').disabled=false;
-                $('importPdfPages').value=doc.numPages<=30?`1${doc.numPages>1?'-'+doc.numPages:''}`:'1';
-                $('insertPdfPages').disabled=false;message('');$('importPdfPages').focus();
-            }catch(error){if(valid())message(error.name==='PasswordException'?'PDF jest chroniony hasłem. Wybierz kopię bez hasła.':'Nie udało się wczytać PDF.');}
+                buildGallery();selectPages(doc.numPages<=30?Array.from({length:doc.numPages},(_,i)=>i+1):[1]);
+                message('');$('importPdfPages').focus();
+            }catch(error){if(valid(current))message(error.name==='PasswordException'?'PDF jest chroniony hasłem. Wybierz kopię bez hasła.':'Nie udało się wczytać PDF.');}
         }
+        $('importPdfPages').addEventListener('input',readSelection);
+        $('importPdfAll').addEventListener('click',()=>{if(doc&&doc.numPages<=30)selectPages(Array.from({length:doc.numPages},(_,i)=>i+1));});
+        $('importPdfNone').addEventListener('click',()=>selectPages([]));
+        $('closePdfPreview').addEventListener('click',()=>{previewSequence++;previewTask?.cancel();$('importPdfPreview').hidden=true;$('importPdfLayout').dataset.preview='false';});
         $('importPdfForm').addEventListener('submit',async event=>{
             event.preventDefault();if(!doc||running||!valid())return;
             let selected;try{selected=pages($('importPdfPages').value,doc.numPages);}catch(error){message(error.message);return;}
-            running=true;$('insertPdfPages').disabled=true;$('importPdfPages').disabled=true;
+            const current=session;running=true;stopPreviews();syncSelection();$('importPdfPages').disabled=true;
             let inserted=0,at=options.position(),first=null;
             try{
                 for(const number of selected){
-                    if(!valid())break;message(`Wstawianie: ${inserted+1} / ${selected.length}`);
-                    const page=await doc.getPage(number);if(!valid())break;
+                    if(!valid(current))break;message(`Wstawianie: ${inserted+1} / ${selected.length}`);
+                    const page=await doc.getPage(number);if(!valid(current))break;
                     const base=page.getViewport({scale:1}),scale=Math.min(2400/base.width,4096/Math.max(base.width,base.height),Math.sqrt(12000000/(base.width*base.height)));
                     const viewport=page.getViewport({scale}),canvas=document.createElement('canvas');
                     canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
                     try{
                         renderTask=page.render({canvasContext:canvas.getContext('2d'),viewport,background:'white'});await renderTask.promise;
-                        const blob=await compressedCanvas(canvas);if(!valid())break;
-                        const value=await options.insert(blob,at,true,valid);if(!value||!valid())break;
+                        const blob=await compressedCanvas(canvas);if(!valid(current))break;
+                        const value=await options.insert(blob,at,true,()=>valid(current));if(!value||!valid(current))break;
                         first=first||value;at={x:at.x,y:value.y+value.height+84};inserted++;
-                        $('importPdfPages').value=selected.slice(inserted).join(', ');
+                        $('importPdfPages').value=selectionText(selected.slice(inserted));
                     }finally{canvas.width=canvas.height=1;page.cleanup();renderTask=null;}
                 }
-                if(first&&valid())options.focus(first);
-                await close();if(inserted)options.toast(`Wstawiono stron: ${inserted}`);
+                if(first&&valid(current))options.focus(first);
+                if(valid(current))await close();if(inserted)options.toast(`Wstawiono stron: ${inserted}`);
             }catch(error){
-                if(valid()){message(`${inserted?`Wstawiono ${inserted} stron. `:''}${error.message}`);$('insertPdfPages').disabled=false;$('importPdfPages').disabled=false;}
+                if(valid(current)){running=false;selectPages(selected.slice(inserted));message(`${inserted?`Wstawiono ${inserted} stron. `:''}${error.message}`);$('importPdfPages').disabled=false;}
             }finally{running=false;}
         });
         dialog.addEventListener('cancel',event=>{event.preventDefault();void close();});
@@ -115,5 +206,5 @@
         $('boardCanvas').addEventListener('drop',event=>{event.preventDefault();void insert(event.dataTransfer.files[0]);});
         return {close};
     }
-    return {pages,compress,compressedCanvas,bind};
+    return {pages,selectionText,compress,compressedCanvas,bind};
 });

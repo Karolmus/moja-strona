@@ -26,7 +26,7 @@ test('PDF page boundaries do not separate a task heading from its picture',()=>{
 });
 test('tools show a pen cursor, accessible tooltips above panels and the requested compact selection',()=>{
     const js=fs.readFileSync('static/whiteboard.js','utf8'),html=fs.readFileSync('tablica.html','utf8'),css=fs.readFileSync('static/whiteboard.css','utf8');
-    assert.match(html,/id="localBoardCursor"[\s\S]*?static\/icons\/board\/pencil.svg/);assert.match(js,/addEventListener\('pointermove',trackPointer\)/);assert.match(js,/'board-tool-tooltip'/);
+    assert.match(html,/id="localBoardCursor"[\s\S]*?static\/icons\/board\/pencil-cursor.svg/);assert.match(js,/addEventListener\('pointermove',trackPointer\)/);assert.match(js,/'board-tool-tooltip'/);
     assert.match(css,/\.board-tool-tooltip[^}]*z-index: 10000/);
     assert.match(html,/Gumka punktowa/);assert.match(html,/Gumka obiektowa/);assert.doesNotMatch(html,/id="insertImage"/);
     assert.match(js,/Geometry\.icon/);assert.doesNotMatch(js,/\['ellipse','Elipsa'/);assert.doesNotMatch(js,/\['diagram:prism','Graniastosłup'/);

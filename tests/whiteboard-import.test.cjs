@@ -1,9 +1,21 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const {pages}=require('../static/whiteboard-import.js');
+const {pages,selectionText}=require('../static/whiteboard-import.js');
 test('PDF selection accepts individual pages and ranges, deduplicates and keeps document order',()=>{
     assert.deepEqual(pages('5, 1, 3-5, 2',8),[1,2,3,4,5]);assert.deepEqual(pages('2–3',3),[2,3]);
     for(const invalid of ['', '0','2-1','4','1.5','1,','1;2','-1'])assert.throws(()=>pages(invalid,3));
     assert.throws(()=>pages('1-31',500));assert.throws(()=>pages('1-20, 30-50',100));
+});
+test('graphic PDF selection is serialized as readable ranges without changing the input',()=>{
+    const selected=[7,3,2,1,7,10,9],before=selected.slice();assert.equal(selectionText(selected),'1-3, 7, 9-10');assert.deepEqual(selected,before);
+    assert.equal(selectionText(new Set([4,1,2])),'1-2, 4');assert.equal(selectionText([]),'');
+    assert.deepEqual(pages(selectionText(selected),10),[1,2,3,7,9,10]);
+});
+test('PDF previews are lazy, bounded and released when the document is closed',()=>{
+    const source=fs.readFileSync('static/whiteboard-import.js','utf8'),html=fs.readFileSync('tablica.html','utf8');
+    assert.match(source,/new IntersectionObserver/);assert.match(source,/170\/base.width,220\/base.height/);
+    assert.match(source,/observer\?\.disconnect\(\)/);assert.match(source,/thumbnailUrls.forEach\(url=>URL.revokeObjectURL\(url\)\)/);
+    assert.match(source,/current===session/);assert.match(source,/if\(!doc\|\|running\|\|!valid\(\)\)return/);
+    assert.match(html,/id="importPdfThumbnails"/);assert.match(html,/id="importPdfPreviewCanvas"/);assert.match(html,/id="closePdfPreview"/);
 });
 test('new images are bounded and compressed before upload while a smaller original is retained',async()=>{
     let sizes=[],freed=false,closed=false;

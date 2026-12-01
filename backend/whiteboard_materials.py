@@ -11,6 +11,9 @@ from whiteboard_storage import BoardError, MAX_OBJECTS, BOARD_WIDTH, board_by_id
 
 ROOT = Path(__file__).resolve().parents[1] / "zadania" / "kurs"
 SECTIONS = {"zadania", "praca_domowa", "zadania_powtorkowe"}
+GRID_SIZE = 28
+TASK_WIDTH = 40 * GRID_SIZE
+TASK_GAP = 18 * GRID_SIZE
 
 
 def asset_file(source):
@@ -154,11 +157,11 @@ def append_tasks(board_id,tasks,at=None,update_title=False):
             ys=value.get("points",[])[1::2]
             height=value.get('fontSize',24)*1.25*len(value.get('text','').split('\n')) if value['type']=='text' else value.get('height',max(ys,default=0))+value.get('stroke',0)/2
             bottom=max(bottom,value.get("y",0)+height)
-    x=(BOARD_WIDTH-840)/2;y=math.ceil((bottom+112)/28)*28 if occupied else 0
+    x=(BOARD_WIDTH-TASK_WIDTH)/2;y=math.ceil((bottom+TASK_GAP)/GRID_SIZE)*GRID_SIZE if occupied else 0
     if at is not None:
         if not isinstance(at,dict):raise BoardError("Nieprawidłowy punkt wstawienia.")
         x=checked_number(at.get("x"));y=checked_number(at.get("y"))
-        if x<0 or x+840>BOARD_WIDTH or y<0:raise BoardError('Punkt wstawienia musi mieścić się w granicach tablicy.')
+        if x<0 or x+TASK_WIDTH>BOARD_WIDTH or y<0:raise BoardError('Punkt wstawienia musi mieścić się w granicach tablicy.')
     planned=[]
     for course,number,section,task in tasks:
         title_id=hashlib.sha256(f"{section}:{course}:{number}:{task.get('file')}:title".encode()).hexdigest()[:32]
@@ -179,17 +182,17 @@ def append_tasks(board_id,tasks,at=None,update_title=False):
         if not entries:
             continue
         if title_id not in existing:
-            planned.append((title_id,{"type":"header","x":x,"y":y,"width":840,"height":56,
+            planned.append((title_id,{"type":"header","x":x,"y":y,"width":TASK_WIDTH,"height":56,
                 "title":str(task.get("title") or f"Zadanie {task.get('taskNumber','')}")[:200],"topic":str(task.get("topic") or "")[:200],
                 "maxPoints":task.get("maxPoints",0),"section":section,"course":course,"color":"#263747","stroke":1},None))
             planned[-1][1]['groupId']=title_id
             y+=70
         for object_id,image_id,source,width,height in entries:
-            display_width=min(width,840)
+            display_width=TASK_WIDTH
             display_height=round(height*display_width/width,2)
-            planned.append((object_id,{"type":"image","imageId":image_id,"groupId":title_id,"x":x+(840-display_width)/2,"y":y,"width":display_width,"height":display_height},source))
-            y+=display_height+28
-        y=round((y+336)/28)*28
+            planned.append((object_id,{"type":"image","imageId":image_id,"groupId":title_id,"x":x,"y":y,"width":display_width,"height":display_height},source))
+            y+=display_height+GRID_SIZE
+        y=round(y+TASK_GAP-GRID_SIZE,2)
     if len(current)+len(planned)>MAX_OBJECTS or board["revision"]+len(planned)>200000 or y>99000:
         raise BoardError("Brak miejsca na całą lekcję. Utwórz nową tablicę.",409)
     # Preflight all files before writing; asset references preserve the original bytes.

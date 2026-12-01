@@ -8,6 +8,24 @@ test('laser frames keep a short bounded tail and do not mutate input samples',()
     assert.deepEqual(result.points.slice(-2),[299,598]);
     assert.deepEqual(laser.payload(points,'stroke',8,3000).points,[]);
 });
+test('laser segments use continuous quadratic curves and end precisely at the pointer',()=>{
+    const a={x:10,y:20},b={x:30,y:40},previous={x:0,y:10};
+    assert.equal(laser.segment(null,a,b,false),'M10 20Q10 20 20 30');
+    assert.equal(laser.segment(previous,a,b,true),'M5 15Q10 20 20 30L30 40');
+    assert.doesNotMatch(laser.segment(previous,a,a,true),/NaN|Infinity/);
+});
+test('laser maintains a visible head while held, fades after release and publishes within 40 ms',()=>{
+    const vm=require('node:vm');let now=0,nextFrame;
+    const element={children:[],ownerDocument:{createElementNS:()=>node()},appendChild(child){this.children.push(child);},replaceChildren(){this.children=[];}};
+    function node(){return {attrs:{},children:[],setAttribute(key,value){this.attrs[key]=value;},appendChild(child){this.children.push(child);},remove(){element.children=element.children.filter(child=>child!==this);}};}
+    const sent=[],ctx={module:{exports:{}},performance:{now:()=>now},crypto:{randomUUID:()=> 'stroke'},requestAnimationFrame:callback=>{nextFrame=callback;return 1;},cancelAnimationFrame(){},setTimeout:()=>1,clearTimeout(){}};
+    vm.runInNewContext(fs.readFileSync('static/whiteboard-laser.js','utf8'),ctx);
+    const pointer=ctx.module.exports.create({element,view:()=>({x:0,y:0,scale:2}),onChange:value=>sent.push(value)});
+    pointer.start({x:10,y:20});now=40;pointer.move({x:30,y:40});assert.equal(sent.at(-1).points.at(-1),40);
+    now=2000;nextFrame();assert.equal(element.children.length,1);
+    const core=element.children[0].children.find(part=>part.attrs['data-laser-core']);assert.equal(core.attrs.opacity,'1');assert.equal(Number(core.attrs.r),.75);
+    pointer.finish();now=3100;nextFrame();assert.equal(element.children.length,0);pointer.clear();assert.equal(element.children.length,0);
+});
 test('backup is isolated by account and board, uses separate writer locks, and only cleans acknowledged operations',()=>{
     const source=fs.readFileSync('static/whiteboard-backup.js','utf8');
     assert.match(source,/JSON\.stringify\(\[String\(userId\),boardId\]\)/);

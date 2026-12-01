@@ -123,15 +123,15 @@
         for(const key of keys)for(const linked of groups.get(membership.get(key))||[])selected.add(linked);
         return selected;
     }
+    function coefficient(value){
+        const text=String(value).replace(/\s/g,'').replace(/,/g,'.').replace(/−/g,'-');
+        const number='[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)';
+        if(!new RegExp(`^${number}(?:/${number})?$`).test(text))throw new Error('Wpisz liczbę lub ułamek.');
+        const [a,b='1']=text.split('/').map(Number);
+        if(!Number.isFinite(a/b)||Math.abs(a/b)>1000000)throw new Error('Sprawdź współczynniki.');
+        return text;
+    }
     function polynomial(mode,coefficients){
-        const coefficient=value=>{
-            const text=String(value).replace(/\s/g,'').replace(/,/g,'.').replace(/−/g,'-');
-            const number='[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)';
-            if(!new RegExp(`^${number}(?:/${number})?$`).test(text))throw new Error('Wpisz liczbę lub ułamek.');
-            const [a,b='1']=text.split('/').map(Number);
-            if(!Number.isFinite(a/b)||Math.abs(a/b)>1000000)throw new Error('Sprawdź współczynniki.');
-            return text;
-        };
         const values=coefficients.slice(0,mode==='quadratic'?3:2).map(coefficient);
         if(values.length!==(mode==='quadratic'?3:2))throw new Error('Uzupełnij współczynniki.');
         if(mode==='quadratic'&&Number(values[0].split('/')[0])===0)throw new Error('W funkcji kwadratowej a musi być różne od zera.');
@@ -142,6 +142,23 @@
         const linear=/^\(([^()]+)\)\*x\+\(([^()]+)\)$/.exec(expression||'');
         const match=quadratic||linear;
         return match?{mode:quadratic?'quadratic':'linear',coefficients:match.slice(1)}:{mode:'custom',coefficients:['1','0','0']};
+    }
+    function graphExpression(mode,coefficients){
+        if(!['exponential','logarithmic'].includes(mode))return polynomial(mode,coefficients);
+        const base=coefficient(coefficients[0]),[a,b='1']=base.split('/').map(Number),value=a/b;
+        if(value<=0||value===1)throw new Error('Podstawa a musi być dodatnia i różna od 1.');
+        return mode==='exponential'?`(${base})^x`:`log(x,${base})`;
+    }
+    function graphPreset(expression){
+        const text=String(expression||'').replace(/\s/g,'');
+        const exponential=/^(?:\(([^()]+)\)|([+]?\d+(?:\.\d*)?|[+]?\.\d+))\^x$/.exec(text);
+        const logarithmic=/^log\(x,([^()]+)\)$/.exec(text);
+        const base=exponential?.[1]||exponential?.[2]||logarithmic?.[1];
+        if(base){
+            const mode=exponential?'exponential':'logarithmic';
+            try{graphExpression(mode,[base]);return {mode,coefficients:[base,'0','0']};}catch(_error){}
+        }
+        return polynomialPreset(expression);
     }
     function bindFunctionRefs(graphs,ownId,before,expression,name){
         const text=expression.replace(/^\s*[a-df-wyz]\s*\(\s*x\s*\)\s*=/,'');
@@ -228,5 +245,5 @@
         return {x:Math.round(left/display.width*source.width),y:Math.round(top/display.height*source.height),
             width:Math.round((right-left)/display.width*source.width),height:Math.round((bottom-top)/display.height*source.height)};
     }
-    return {applyChange,sameDrawing,simplifyPoints,shape,zoomAround,displayPixelRatio,formatBytes,firstName,snap,snapDiagram,boardWidth,clampX,viewX,viewY,bounds,rotation,fitTransform,selectionRect,linkedSelection,polynomial,polynomialPreset,bindFunctionRefs,graphDefinitions,topBoundary,graphShape,numberLineShape,pdfPages,pdfFilename,cropPixels};
+    return {applyChange,sameDrawing,simplifyPoints,shape,zoomAround,displayPixelRatio,formatBytes,firstName,snap,snapDiagram,boardWidth,clampX,viewX,viewY,bounds,rotation,fitTransform,selectionRect,linkedSelection,polynomial,polynomialPreset,graphExpression,graphPreset,bindFunctionRefs,graphDefinitions,topBoundary,graphShape,numberLineShape,pdfPages,pdfFilename,cropPixels};
 });

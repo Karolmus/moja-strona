@@ -78,6 +78,61 @@ class WhiteboardTests(TestCase):
         response=self.client.get('/api/admin/boards?owner_id='+str(self.board_owner_id),headers=self.admin).get_json()
         self.assertEqual([board['id'] for board in response['boards']],[second['id'],self.board['id']])
 
+    def test_homework_is_saved_with_the_lesson_and_visible_only_to_its_student(self):
+        own=self.own_board();original=self.client.get(own+'/info',headers=self.student).get_json()['board']
+        self.assertEqual((original['homework'],original['homework_version']),('',0))
+        text='Lekcja 9: zadania 4.1, 4.2 i 7.\nPrześlij rozwiązania na Discordzie.'
+        saved=self.client.patch(own+'/homework',headers=self.admin,json={'homework':text,'expected_version':0})
+        self.assertEqual(saved.status_code,200,saved.get_json());board=saved.get_json()['board']
+        self.assertEqual((board['homework'],board['homework_version']),(text,1))
+        self.assertEqual((board['created_at'],board['revision']),(original['created_at'],original['revision']))
+        student_boards=self.client.get('/api/boards',headers=self.student).get_json()['boards']
+        self.assertEqual(next(row['homework'] for row in student_boards if row['id']==board['id']),text)
+        self.assertEqual(self.client.get(self.path+'/info',headers=self.student).status_code,403)
+        month=board['created_at'][:7]
+        staff_boards=self.client.get('/api/boards/calendar?month='+month,headers=self.admin).get_json()['boards']
+        self.assertEqual(next(row['homework'] for row in staff_boards if row['id']==board['id']),text)
+        self.client.patch(own+'/info',headers=self.admin,json={'title':'Nowy temat'})
+        with app.app_context():init_auth_db()
+        retained=self.client.get(own+'/info',headers=self.student).get_json()['board']
+        self.assertEqual((retained['title'],retained['homework'],retained['homework_version']),('Nowy temat',text,1))
+
+    def test_homework_validates_plain_text_and_versions_and_prevents_overwriting_another_teacher(self):
+        own=self.own_board();route=own+'/homework'
+        response=self.client.patch(route,headers=self.admin,json={'homework':'  Zadania 1-3.\r\nZeszyt.  ','expected_version':0})
+        self.assertEqual(response.get_json()['board']['homework'],'Zadania 1-3.\nZeszyt.')
+        conflict=self.client.patch(route,headers=self.admin,json={'homework':'Nie nadpisuj.','expected_version':0})
+        self.assertEqual(conflict.status_code,409);self.assertEqual(conflict.get_json()['current'],{'homework':'Zadania 1-3.\nZeszyt.','homework_version':1})
+        invalid=[None,[],{'homework':None,'expected_version':1},{'homework':[],'expected_version':1},{'homework':'x'*2001,'expected_version':1},
+                 {'homework':'x\x00y','expected_version':1},{'homework':'x','expected_version':True},{'homework':'x','expected_version':-1},
+                 {'homework':'x','expected_version':'1'},{'homework':'x'},{'expected_version':1}]
+        for data in invalid:
+            response=self.client.patch(route,headers=self.admin,json=data)
+            self.assertEqual(response.status_code,400,(data,response.get_json()))
+        boundary=self.client.patch(route,headers=self.admin,json={'homework':'ą'*2000,'expected_version':1})
+        self.assertEqual(boundary.status_code,200)
+        cleared=self.client.patch(route,headers=self.admin,json={'homework':' \n ','expected_version':2})
+        self.assertEqual((cleared.get_json()['board']['homework'],cleared.get_json()['board']['homework_version']),('',3))
+
+    def test_only_assigned_staff_can_edit_homework_including_when_students_use_a_permanent_link(self):
+        own=self.own_board();route=own+'/homework';data={'homework':'Zadania 1 i 2.','expected_version':0}
+        with app.app_context():
+            from teaching import assign_student_teachers
+            tutors=[create_user('homework-tutor-'+secrets.token_hex(5),'Nauczyciel','test-password',role='teacher') for _ in range(2)]
+            assign_student_teachers(self.student_id,[tutors[0]['id']])
+            headers=[{'Authorization':'Bearer '+app_module.create_auth_token(tutor)} for tutor in tutors]
+        self.assertEqual(self.client.patch(route,json=data).status_code,401)
+        self.assertEqual(self.client.patch(route,headers=self.student,json=data).status_code,403)
+        self.assertEqual(self.client.patch(route,headers=headers[1],json=data).status_code,403)
+        saved=self.client.patch(route,headers=headers[0],json=data)
+        self.assertEqual(saved.status_code,200,saved.get_json())
+        link=self.client.post(f'/api/boards/students/{self.student_id}/access-link',headers=self.admin,json={}).get_json()['token']
+        guest={'X-Board-Access':link}
+        self.assertEqual(self.client.get(own+'/info',headers=guest).get_json()['board']['homework'],data['homework'])
+        self.assertEqual(self.client.patch(route,headers=guest,json={**data,'expected_version':1}).status_code,401)
+        self.assertEqual(self.client.get('/api/boards/'+self.board['id']+'/info',headers=guest).status_code,403)
+        self.assertEqual(self.client.get(own+'/info',headers=headers[1]).status_code,403)
+
     def test_staff_calendar_collects_all_assigned_students_without_leaking_other_teachers_or_duplicate_shared_students(self):
         with app.app_context():
             from teaching import assign_student_teachers
@@ -296,16 +351,16 @@ class WhiteboardTests(TestCase):
         for row in result['changes']:self.assertIn('groupId',row['object'])
         bottom=max(c['object']['y']+c['object'].get('height',0) for c in result['changes'])
         more=self.client.post(own+'/lessons',json={**args,'from_file':data[3]['file'],'to_file':data[3]['file']},headers=self.admin).get_json()
-        self.assertGreaterEqual(more['changes'][0]['object']['y'],bottom+112)
-        self.assertEqual(more['changes'][0]['object']['x'],3080)
+        self.assertGreaterEqual(more['changes'][0]['object']['y'],bottom+504)
+        self.assertEqual(more['changes'][0]['object']['x'],2940)
         custom=self.client.post(own+'/lessons',json={**args,'from_file':data[4]['file'],'to_file':data[4]['file'],'at':{'x':280,'y':560}},headers=self.admin).get_json()
         self.assertEqual(custom['changes'][0]['object']['x'],280)
         self.assertEqual(custom['changes'][0]['object']['y'],560)
         self.assertEqual(self.client.post(own+'/lessons',json={**args,'from_file':data[3]['file'],'to_file':data[0]['file']},headers=self.admin).status_code,400)
-        edge=self.client.post(own+'/lessons',json={**args,'from_file':data[5]['file'],'to_file':data[5]['file'],'at':{'x':6160,'y':840}},headers=self.admin)
+        edge=self.client.post(own+'/lessons',json={**args,'from_file':data[5]['file'],'to_file':data[5]['file'],'at':{'x':5880,'y':840}},headers=self.admin)
         self.assertEqual(edge.status_code,200,edge.get_json())
-        self.assertEqual(edge.get_json()['changes'][0]['object']['x'],6160)
-        self.assertEqual(self.client.post(own+'/lessons',json={**args,'at':{'x':6161,'y':0}},headers=self.admin).status_code,400)
+        self.assertEqual(edge.get_json()['changes'][0]['object']['x'],5880)
+        self.assertEqual(self.client.post(own+'/lessons',json={**args,'at':{'x':5881,'y':0}},headers=self.admin).status_code,400)
 
     def test_rotation_roundtrips_normalizes_and_rejects_invalid_angles(self):
         value={**self.value(),'x':200,'y':200,'rotation':-270}
@@ -958,6 +1013,13 @@ class WhiteboardTests(TestCase):
         self.assertEqual(response.status_code,200,response.get_json())
         result=response.get_json();self.assertGreater(result['count'],0)
         pictures=[change['object'] for change in result['changes'] if change['object']['type']=='image']
+        self.assertTrue(all(change['object']['width']==40*28 for change in result['changes']))
+        previous_bottom=None
+        for change in result['changes']:
+            value=change['object']
+            if value['type']=='header' and previous_bottom is not None:
+                self.assertAlmostEqual(value['y']-previous_bottom,18*28,places=2)
+            previous_bottom=value['y']+value['height']
         for a,b in zip(pictures,pictures[1:]):self.assertGreaterEqual(b['y']-a['y']-a['height'],28)
         downloaded=self.client.get(own+'/images/'+pictures[0]['imageId'],headers=self.student)
         self.assertEqual(downloaded.data,(ROOT/'mp/lekcja_10/zd1.webp').read_bytes())
