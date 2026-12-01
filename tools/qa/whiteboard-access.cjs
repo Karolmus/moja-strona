@@ -29,7 +29,9 @@ async function main(){
         assert.equal(await guest.locator('#boardLibraryStudentName').innerText(),pupil.display_name);
         assert.equal(await guest.locator('#copyStudentLink').isVisible(),false);
         assert.equal(await guest.locator('#boardLibraryList a').count(),0);
-        await t.locator('#newLibraryBoard').click();await t.locator('#boardOwner').selectOption(String(pupil.id));await t.locator('#boardTitle').fill('Funkcja kwadratowa');await t.locator('#saveBoardTitle').click();await t.waitForFunction(()=>!!new URL(location.href).searchParams.get('board'));await idle(t);
+        await t.locator('[data-today="true"] .board-calendar-create').click();await t.locator('#chooseBoardStudent').waitFor();
+        assert.equal(await t.locator('#newBoardDialog').isVisible(),false);await t.locator(`[data-student="${pupil.id}"]`).click();await t.waitForFunction(()=>!!new URL(location.href).searchParams.get('board'));await idle(t);
+        await t.locator('#boardSelect').click();await t.locator('#pickerRenameBoard').click();await t.locator('#boardTitle').fill('Funkcja kwadratowa');await t.locator('#saveBoardTitle').click();await t.locator('#newBoardDialog').waitFor({state:'hidden'});
         assert.equal(await copy(),url);assert.equal(await copy(),url);
         assert.equal(await t.locator('#geometryToolbar').isVisible(),true);
         for(const key of ['w','d','z']){await t.locator('#boardCanvas').focus();await t.keyboard.press(key);assert.equal(await t.locator('#geometryToolbar').isVisible(),true);}

@@ -1462,7 +1462,7 @@ def create_user(email, display_name, password, role="student", level="matura_pod
             raise ValueError('Nie można wygenerować loginu z tego imienia i nazwiska. Wpisz login ręcznie.')
         normalized_email = ('_'.join(parts) if role == 'teacher' else f'{parts[0]}.{parts[-1][0]}')[:230].rstrip('_')
     created_at = now_iso()
-    password_ciphertext = encrypt_credential(password) if role == "student" else None
+    password_ciphertext = encrypt_credential(password) if role in {"student", "teacher"} else None
     password_hash = generate_password_hash(password)
     db = get_db()
 
@@ -1567,7 +1567,7 @@ def touch_last_login(user_id):
     db.commit()
 
 
-def list_students(teacher_id=None):
+def list_students(teacher_id=None, student_id=None):
     rows = execute(
         """
         SELECT
@@ -1607,10 +1607,11 @@ def list_students(teacher_id=None):
         ) r ON r.user_id = u.id
         WHERE u.role = 'student' AND (CAST(? AS INTEGER) IS NULL OR EXISTS (
             SELECT 1 FROM student_teachers st WHERE st.student_id=u.id AND st.teacher_id=?))
+            AND (CAST(? AS INTEGER) IS NULL OR u.id=?)
         GROUP BY u.id, u.email, u.display_name, u.role, u.level, u.is_active, u.created_at, u.last_login_at, u.full_course_access, u.learning_mode, u.password_ciphertext, u.teacher_id, r.review_count
         ORDER BY u.created_at DESC
         """,
-        (db_bool(True), now_iso(), db_bool(False), teacher_id, teacher_id),
+        (db_bool(True), now_iso(), db_bool(False), teacher_id, teacher_id, student_id, student_id),
     ).fetchall()
 
     students = []

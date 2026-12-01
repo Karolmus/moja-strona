@@ -25,7 +25,7 @@ test('diagram origins snap to the visible background grid at every zoom level',(
             for(const coord of [edge.x+224,edge.y+196])assert.ok(Math.abs(coord/28-Math.round(coord/28))<1e-8);
         }
     }
-    const js=fs.readFileSync('static/whiteboard.js','utf8');assert.match(js,/backgroundSize = `\$\{28\*scale\}px \$\{28\*scale\}px`/);
+    const js=fs.readFileSync('static/whiteboard.js','utf8');assert.match(js,/const step=28\*scale/);assert.match(js,/stage\.x\(\)\+i\*step/);
     assert.match(js,/snapped=M.snapDiagram\(\{\.\.\.anchor.before/);assert.match(js,/\['pen','erase','line'\]\.includes\(value.type\)/);
 });
 test('PDF pages preserve a single coordinate column and complete text blocks',()=>{

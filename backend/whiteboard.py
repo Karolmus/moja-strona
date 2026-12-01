@@ -95,7 +95,9 @@ def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
             raw=request.args.get('page','1')
             if not raw.isascii() or not raw.isdigit() or len(raw)>6 or int(raw)<1:
                 raise BoardError('Nieprawidłowa strona.')
-            return jsonify(storage_usage(int(raw)))
+            summary=request.args.get('summary','0')
+            if summary not in {'0','1'}:raise BoardError('Nieprawidłowy zakres raportu.')
+            return jsonify(storage_usage(int(raw),overview_only=summary=='1'))
 
         @board.get("/lessons")
         @require_staff

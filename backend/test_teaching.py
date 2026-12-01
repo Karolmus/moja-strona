@@ -183,6 +183,69 @@ class TeachingTests(TestCase):
             self.assertEqual(result.get_json()['student']['teacher_ids'],sorted([self.teacher['id'],self.other_teacher['id']]))
         self.assertEqual(self.client.post(route,headers=self.headers(self.admin),json={'student_id':True}).status_code,400)
 
+    def test_bulk_assignment_is_additive_atomic_and_rejects_teacher_accounts(self):
+        headers=self.headers(self.admin);route=f"/api/admin/teachers/{self.other_teacher['id']}/students"
+        with app.app_context():free=self.account('student')
+        for invalid in [[],[True],[free['id'],self.teacher['id']],[free['id'],-1],None]:
+            self.assertEqual(self.client.post(route,headers=headers,json={'student_ids':invalid}).status_code,400)
+            with app.app_context():self.assertEqual(student_teacher_ids(free['id']),[])
+        data={'student_ids':[free['id'],self.student['id'],free['id']]}
+        self.assertEqual(self.client.post(route,headers=self.headers(self.teacher),json=data).status_code,403)
+        response=self.client.post(route,headers=headers,json=data)
+        self.assertEqual(response.status_code,200,response.get_json());self.assertEqual(len(response.get_json()['students']),2)
+        with app.app_context():
+            self.assertEqual(student_teacher_ids(free['id']),[self.other_teacher['id']])
+            self.assertEqual(student_teacher_ids(self.student['id']),sorted([self.teacher['id'],self.other_teacher['id']]))
+        for data in [{'teacher_id':self.admin['id']},{'teacher_ids':[self.admin['id']]}]:
+            self.assertEqual(self.client.post('/api/admin/teachers',headers=headers,json={'display_name':'Błędne konto',**data}).status_code,400)
+            self.assertEqual(self.client.patch(f"/api/admin/teachers/{self.teacher['id']}",headers=headers,json=data).status_code,400)
+
+    def test_scoped_unassignment_preserves_other_teachers_boards_and_primary(self):
+        with app.app_context():assign_student_teachers(self.student['id'],[self.teacher['id'],self.other_teacher['id']])
+        headers=self.headers(self.admin);route=f"/api/admin/teachers/{self.teacher['id']}/students/{self.student['id']}"
+        board=self.client.post('/api/boards',headers=headers,json={'title':'Zachowana tablica','owner_id':self.student['id']}).get_json()['board']
+        self.assertEqual(self.client.delete(route,headers=self.headers(self.teacher)).status_code,403)
+        result=self.client.delete(route,headers=headers);self.assertEqual(result.status_code,200,result.get_json())
+        self.assertEqual(result.get_json()['student']['teacher_ids'],[self.other_teacher['id']])
+        self.assertEqual(result.get_json()['student']['teacher_id'],self.other_teacher['id'])
+        self.assertEqual(self.client.get('/api/boards/'+board['id'],headers=self.headers(self.other_teacher)).status_code,200)
+        self.assertEqual(self.client.delete(route,headers=headers).status_code,200)
+        last=f"/api/admin/teachers/{self.other_teacher['id']}/students/{self.student['id']}"
+        self.assertIsNone(self.client.delete(last,headers=headers).get_json()['student']['teacher_id'])
+
+    def test_teacher_credentials_are_encrypted_admin_only_and_copy_does_not_reset_sessions(self):
+        route=f"/api/admin/teachers/{self.teacher['id']}/credentials";headers=self.headers(self.admin)
+        for actor in [self.teacher,self.other_teacher,self.student]:
+            self.assertEqual(self.client.get(route,headers=self.headers(actor)).status_code,403)
+        self.assertEqual(self.client.get(route).status_code,401)
+        result=self.client.get(route,headers=headers)
+        self.assertEqual(result.status_code,200);self.assertEqual(result.get_json()['password'],'test-password')
+        self.assertIn('no-store',result.headers['Cache-Control'])
+        with app.app_context():
+            saved=get_user_by_id(self.teacher['id'])
+            self.assertNotEqual(saved['password_ciphertext'],'test-password');self.assertTrue(saved['password_ciphertext'])
+        self.assertEqual(self.client.get('/api/admin/students',headers=self.headers(self.teacher)).status_code,200)
+        listing=self.client.get('/api/admin/teachers',headers=headers).get_json()['teachers']
+        for teacher in listing:
+            for key in ['teacher_id','password','password_ciphertext','password_hash']:self.assertNotIn(key,teacher)
+        reset=self.client.post(route.replace('/credentials','/password'),headers=headers,json={}).get_json()
+        self.assertEqual(self.client.get(route,headers=headers).get_json()['password'],reset['temporary_password'])
+        self.client.patch(f"/api/admin/teachers/{self.teacher['id']}",headers=headers,json={'password':'changed-password'})
+        self.assertEqual(self.client.get(route,headers=headers).get_json()['password'],'changed-password')
+        with app.app_context():
+            from auth_storage import execute,get_db
+            execute('UPDATE users SET password_ciphertext=NULL WHERE id=?',(self.teacher['id'],));get_db().commit()
+        self.assertIsNone(self.client.get(route,headers=headers).get_json()['password'])
+        self.assertEqual(self.client.get(f"/api/admin/teachers/{self.admin['id']}/credentials",headers=headers).status_code,404)
+
+    def test_single_student_work_preview_is_scoped_to_the_current_teachers_student(self):
+        for actor,student,status in [(self.teacher,self.student,200),(self.teacher,self.other,403),(self.admin,self.other,200),(self.student,self.student,403)]:
+            response=self.client.get(f"/api/admin/students/{student['id']}",headers=self.headers(actor))
+            self.assertEqual(response.status_code,status)
+            if status==200:
+                self.assertEqual(response.get_json()['student']['id'],student['id'])
+                self.assertNotIn('password_hash',response.get_json()['student'])
+
     def test_two_teachers_cannot_claim_the_same_unassigned_student(self):
         with app.app_context():free=self.account('student')
         route=f"/api/teacher/students/{free['id']}/assign"

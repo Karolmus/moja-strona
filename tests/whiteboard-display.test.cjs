@@ -45,7 +45,7 @@ test('active ink redraw is isolated from saved objects without reducing input sa
     const js=fs.readFileSync('static/whiteboard.js','utf8');
     assert.match(js,/new Konva\.Layer\(\{listening:false,name:'active-ink'\}\)/);
     assert.match(js,/\(tool==='erase'\?layer:inkLayer\)\.add\(draft\)/);
-    assert.match(js,/draft\.getLayer\(\)\.batchDraw\(\)/);
+    assert.match(js,/\},\[draft\.getLayer\(\)\]\)/);
     assert.match(js,/if\(!pointerFrame\)pointerFrame=requestAnimationFrame/);
     assert.match(js,/getCoalescedEvents/);
     assert.match(js,/const rect=drawing\.rect/);

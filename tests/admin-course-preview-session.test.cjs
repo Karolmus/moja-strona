@@ -19,6 +19,7 @@ async function runBoot(apiFetch, catalogLoader) {
   const statusMessages = [];
   const context = vm.createContext({
     adminSessionVerified: false,
+    boardStudentPreviewId: null,
     settleAdminSession(value) { sessionResult = value; },
     apiFetch,
     adminEmail: {innerText: ''},

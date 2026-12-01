@@ -67,7 +67,30 @@ def import_lesson(board_id,data):
         start,end=files.index(data['from_file']),files.index(data['to_file'])
         if start>end:raise BoardError('Koniec zakresu nie może poprzedzać początku.')
         tasks=tasks[start:end+1]
-    return append_tasks(board_id,[(course,number,section,task) for task in tasks],data.get("at"))
+    return append_tasks(board_id,[(course,number,section,task) for task in tasks],data.get("at"),update_title=True)
+
+
+def lesson_board_title(board_id):
+    records=[row['object'] for row in board_records(board_id) if row['object']]
+    sources={row['id']:row['source_path'] for row in execute('SELECT id,source_path FROM wb_assets WHERE board_id=?',(board_id,))}
+    lessons=set()
+    for value in records:
+        match=re.match(r'(mp|eo)/lekcja_(\d+)/',sources.get(value.get('imageId'),'') or '')
+        if match:lessons.add((match[1],int(match[2])))
+    headers={value.get('groupId') for value in records if value['type']=='header'}
+    titles=[]
+    for course,number in sorted(lessons):
+        tasks=[task for task in lesson_tasks(course,number) if isinstance(task,dict)]
+        sections={task.get('coursePart') or task.get('section') or 'zadania' for task in tasks}
+        full=False
+        for section in sections:
+            expected={hashlib.sha256(f"{section}:{course}:{number}:{task.get('file')}:title".encode()).hexdigest()[:32]
+                      for task in tasks if (task.get('coursePart') or task.get('section') or 'zadania')==section}
+            if expected and expected<=headers:full=True
+        topic=str(tasks[0].get('topic') or f'Lekcja {number}').capitalize()
+        prefix=f'{course.upper()} · ' if len({key[0] for key in lessons})>1 else ''
+        titles.append(f'{prefix}{topic}'+('' if full else ' - kontynuacja'))
+    return '; '.join(titles)[:500]
 
 
 def lesson_selection(course,lesson,section):
@@ -119,7 +142,7 @@ def import_student_tasks(board_id,data):
     return append_tasks(board_id,[(entry["course"],entry["lesson"],entry["section"],entry["task"]) for entry in chosen],data.get("at"))
 
 
-def append_tasks(board_id,tasks,at=None):
+def append_tasks(board_id,tasks,at=None,update_title=False):
     board=board_by_id(board_id)
     current=board_records(board_id)
     existing={row["id"] for row in current}
@@ -177,8 +200,13 @@ def append_tasks(board_id,tasks,at=None):
                 execute("INSERT INTO wb_assets(board_id,id,source_path) VALUES(?,?,?) ON CONFLICT(board_id,id) DO NOTHING",
                         (board_id,value["imageId"],source))
             changes.append(save_object(board_id,{"id":object_id,"op_id":object_id,"expected_version":0,"object":value},commit=False))
+        if update_title and changes:
+            title=lesson_board_title(board_id)
+            if title:execute('UPDATE wb_boards SET title=? WHERE id=?',(title,board_id))
         get_db().commit()
     except Exception:
         get_db().rollback()
         raise
-    return {"changes":changes,"count":sum(value["type"]=="image" for _,value,_ in planned)}
+    result={"changes":changes,"count":sum(value["type"]=="image" for _,value,_ in planned)}
+    if update_title and changes:result['board']=board_by_id(board_id)
+    return result

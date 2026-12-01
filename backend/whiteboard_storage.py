@@ -44,6 +44,11 @@ def init_whiteboard_db(db):
             deleted INTEGER NOT NULL DEFAULT 0, last_op TEXT NOT NULL, created_version INTEGER NOT NULL,
             PRIMARY KEY (board_id, id))""",
         "CREATE INDEX IF NOT EXISTS idx_wb_changes ON wb_objects(board_id, version)",
+        """CREATE TABLE IF NOT EXISTS wb_image_refs (
+            board_id TEXT NOT NULL REFERENCES wb_boards(id) ON DELETE CASCADE,
+            object_id TEXT NOT NULL, image_id TEXT NOT NULL,
+            PRIMARY KEY(board_id,object_id))""",
+        "CREATE INDEX IF NOT EXISTS idx_wb_image_refs ON wb_image_refs(board_id,image_id)",
         f"""CREATE TABLE IF NOT EXISTS wb_chunks (
             board_id TEXT NOT NULL REFERENCES wb_boards(id) ON DELETE CASCADE,
             bucket INTEGER NOT NULL, payload {binary} NOT NULL,
@@ -85,6 +90,11 @@ def init_whiteboard_db(db):
     elif "blob_id" not in {row["name"] for row in db.execute("PRAGMA table_info(wb_images)").fetchall()}:
         db.execute("ALTER TABLE wb_images ADD COLUMN blob_id TEXT REFERENCES wb_image_blobs(id)")
     db.execute("CREATE INDEX IF NOT EXISTS idx_wb_image_blob ON wb_images(blob_id)")
+    if database_engine() == 'postgres':
+        db.execute('ALTER TABLE wb_images ADD COLUMN IF NOT EXISTS is_deleted INTEGER NOT NULL DEFAULT 0')
+    elif 'is_deleted' not in {row['name'] for row in db.execute('PRAGMA table_info(wb_images)')}:
+        db.execute('ALTER TABLE wb_images ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0')
+    db.execute('CREATE INDEX IF NOT EXISTS idx_wb_images_active ON wb_images(board_id,is_deleted)')
     if database_engine() == "postgres":
         db.execute("""CREATE OR REPLACE FUNCTION wb_cleanup_image_blob() RETURNS trigger AS $$
             BEGIN
@@ -115,13 +125,26 @@ def init_whiteboard_db(db):
                    (digest,row["mime"],raw,len(raw)))
         db.execute(prepare_sql("UPDATE wb_images SET data=?,blob_id=? WHERE board_id=? AND id=?"),
                    (b"",digest,row["board_id"],row["id"]))
-    for column in ["storage_format", "object_count", "storage_bytes"]:
+    for column in ["storage_format", "object_count", "storage_bytes", "image_refs_ready"]:
         if database_engine() == "postgres":
             db.execute(f"ALTER TABLE wb_boards ADD COLUMN IF NOT EXISTS {column} INTEGER NOT NULL DEFAULT 0")
         elif column not in {row["name"] for row in db.execute("PRAGMA table_info(wb_boards)").fetchall()}:
             db.execute(f"ALTER TABLE wb_boards ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
     for board in db.execute("SELECT id FROM wb_boards WHERE storage_format=0").fetchall():
         _migrate_board(db, board["id"])
+    for board in db.execute('SELECT id FROM wb_boards WHERE image_refs_ready=0').fetchall():
+        key=board['id']
+        # Inspect one compressed block at a time; large boards do not need to be restored in memory.
+        for chunk in execute('SELECT payload FROM wb_chunks WHERE board_id=?',(key,)):
+            for object_id,record in decode_block(chunk['payload']).items():
+                value=record['object']
+                if value and value['type']=='image':
+                    execute('INSERT INTO wb_image_refs(board_id,object_id,image_id) VALUES(?,?,?) ON CONFLICT(board_id,object_id) DO UPDATE SET image_id=excluded.image_id',
+                            (key,object_id,value['imageId']))
+        execute('''UPDATE wb_images SET is_deleted=CASE WHEN EXISTS(
+            SELECT 1 FROM wb_image_refs r WHERE r.board_id=wb_images.board_id AND r.image_id=wb_images.id) THEN 0 ELSE 1 END
+            WHERE board_id=?''',(key,))
+        execute('UPDATE wb_boards SET image_refs_ready=1 WHERE id=?',(key,))
 
 
 def object_bucket(object_id):
@@ -144,7 +167,7 @@ def _migrate_board(db, board_id):
         execute("INSERT INTO wb_chunks(board_id,bucket,payload,version,size) VALUES(?,?,?,?,?)",
                 (board_id, bucket, packed, max(record["version"] for record in records.values()), len(packed)))
         total += len(packed)
-    execute("UPDATE wb_boards SET object_count=?,storage_bytes=? WHERE id=?", (len(rows), total, board_id))
+    execute("UPDATE wb_boards SET object_count=?,storage_bytes=?,image_refs_ready=0 WHERE id=?", (len(rows), total, board_id))
     execute("DELETE FROM wb_objects WHERE board_id=?", (board_id,))
 
 
@@ -154,12 +177,20 @@ def checked_key(value):
     return value
 
 
+def board_sizes(row,drawing_key='storage_bytes'):
+    item=dict(row);item.pop('image_refs_ready',None)
+    item['total_bytes']=item[drawing_key]+item['image_bytes']
+    item['stored_total_bytes']=item['total_bytes']+item.get('retained_image_bytes',0)
+    return item
+
+
 def board_by_id(board_id):
-    row = execute('''SELECT b.*,COALESCE((SELECT SUM(i.size) FROM wb_images i WHERE i.board_id=b.id),0) AS image_bytes
+    row = execute('''SELECT b.*,COALESCE((SELECT SUM(i.size) FROM wb_images i WHERE i.board_id=b.id AND i.is_deleted=0),0) AS image_bytes,
+        COALESCE((SELECT SUM(i.size) FROM wb_images i WHERE i.board_id=b.id AND i.is_deleted=1),0) AS retained_image_bytes
         FROM wb_boards b WHERE b.id=?''', (checked_key(board_id),)).fetchone()
     if row is None:
         raise BoardError("Nie znaleziono tablicy.", 404)
-    item=dict(row);item['total_bytes']=item['storage_bytes']+item['image_bytes'];return item
+    return board_sizes(row)
 
 
 def authorize_board(user, board_id):
@@ -186,9 +217,10 @@ def checked_owner(value):
 
 def list_boards(owner_id=None):
     where, args = ("owner_id=?", (owner_id,)) if owner_id is not None else ("owner_id IS NULL", ())
-    rows=execute(f'''SELECT b.*,COALESCE((SELECT SUM(i.size) FROM wb_images i WHERE i.board_id=b.id),0) AS image_bytes
+    rows=execute(f'''SELECT b.*,COALESCE((SELECT SUM(i.size) FROM wb_images i WHERE i.board_id=b.id AND i.is_deleted=0),0) AS image_bytes,
+        COALESCE((SELECT SUM(i.size) FROM wb_images i WHERE i.board_id=b.id AND i.is_deleted=1),0) AS retained_image_bytes
         FROM wb_boards b WHERE {where} ORDER BY b.created_at DESC,b.id DESC LIMIT 100''',args).fetchall()
-    return [{**dict(row),'total_bytes':row['storage_bytes']+row['image_bytes']} for row in rows]
+    return [board_sizes(row) for row in rows]
 
 
 def calendar_boards(user, month):
@@ -210,10 +242,11 @@ def calendar_boards(user, month):
         where+=' AND EXISTS(SELECT 1 FROM student_teachers st WHERE st.student_id=b.owner_id AND st.teacher_id=?)'
         values.append(user['id'])
     rows=execute(f'''SELECT b.id,b.title,b.owner_id,b.created_at,b.storage_bytes,u.display_name AS student_name,
-        COALESCE((SELECT SUM(i.size) FROM wb_images i WHERE i.board_id=b.id),0) AS image_bytes
+        COALESCE((SELECT SUM(i.size) FROM wb_images i WHERE i.board_id=b.id AND i.is_deleted=0),0) AS image_bytes,
+        COALESCE((SELECT SUM(i.size) FROM wb_images i WHERE i.board_id=b.id AND i.is_deleted=1),0) AS retained_image_bytes
         FROM wb_boards b JOIN users u ON u.id=b.owner_id WHERE {where}
         ORDER BY b.created_at DESC,b.id DESC''',tuple(values)).fetchall()
-    return [{**dict(row),'total_bytes':row['storage_bytes']+row['image_bytes']} for row in rows]
+    return [board_sizes(row) for row in rows]
 
 
 def delete_board(board_id):
@@ -222,34 +255,39 @@ def delete_board(board_id):
         result=execute('DELETE FROM wb_boards WHERE id=?',(checked_key(board_id),))
         if not result.rowcount:raise BoardError('Nie znaleziono tablicy.',404)
         # Explicit cleanup also supports SQLite connections without foreign-key enforcement.
-        for table in ['wb_objects','wb_chunks','wb_images','wb_assets','wb_presence']:
+        for table in ['wb_objects','wb_chunks','wb_image_refs','wb_images','wb_assets','wb_presence']:
             execute(f'DELETE FROM {table} WHERE board_id=?',(board_id,))
         db.commit()
     except Exception:
         db.rollback();raise
 
 
-def storage_usage(page=1):
+def storage_usage(page=1,overview_only=False):
     page_size=50
     overview=dict(execute('''SELECT COUNT(*) AS board_count, COALESCE(SUM(storage_bytes),0) AS drawing_bytes,
+        (SELECT COALESCE(SUM(b.size),0) FROM wb_image_blobs b WHERE EXISTS(
+            SELECT 1 FROM wb_images i WHERE i.blob_id=b.id AND i.is_deleted=0)) +
+        (SELECT COALESCE(SUM(LENGTH(data)),0) FROM wb_images WHERE is_deleted=0) AS image_bytes,
         (SELECT COALESCE(SUM(size),0) FROM wb_image_blobs) +
-        (SELECT COALESCE(SUM(LENGTH(data)),0) FROM wb_images) AS image_bytes FROM wb_boards''').fetchone())
+        (SELECT COALESCE(SUM(LENGTH(data)),0) FROM wb_images) AS stored_image_bytes FROM wb_boards''').fetchone())
     overview['total_bytes']=overview['drawing_bytes']+overview['image_bytes']
+    overview['stored_total_bytes']=overview['drawing_bytes']+overview.pop('stored_image_bytes')
+    overview['retained_image_bytes']=overview['stored_total_bytes']-overview['total_bytes']
+    if overview_only:return {'overview':overview}
     page_count=max(1,math.ceil(overview['board_count']/page_size));page=min(page,page_count)
     rows=execute('''SELECT b.id,b.title,b.created_at,b.owner_id,u.display_name AS student_name,
         b.storage_bytes AS drawing_bytes,
-        COALESCE((SELECT SUM(i.size) FROM wb_images i WHERE i.board_id=b.id),0) AS image_bytes
+        COALESCE((SELECT SUM(i.size) FROM wb_images i WHERE i.board_id=b.id AND i.is_deleted=0),0) AS image_bytes,
+        COALESCE((SELECT SUM(i.size) FROM wb_images i WHERE i.board_id=b.id AND i.is_deleted=1),0) AS retained_image_bytes
         FROM wb_boards b LEFT JOIN users u ON u.id=b.owner_id
         ORDER BY b.created_at DESC,b.id DESC LIMIT ? OFFSET ?''',(page_size,(page-1)*page_size)).fetchall()
-    boards=[]
-    for row in rows:
-        item=dict(row);item['total_bytes']=item['drawing_bytes']+item['image_bytes'];boards.append(item)
+    boards=[board_sizes(row,'drawing_bytes') for row in rows]
     return {'overview':overview,'boards':boards,'page':page,'page_count':page_count,'page_size':page_size}
 
 
 def checked_title(title):
-    if not isinstance(title, str) or not title.strip() or len(title.strip()) > 100:
-        raise BoardError("Podaj temat zajęć (do 100 znaków).")
+    if not isinstance(title, str) or not title.strip() or len(title.strip()) > 500:
+        raise BoardError("Podaj temat zajęć (do 500 znaków).")
     return title.strip()
 
 
@@ -261,7 +299,7 @@ def create_board(title, owner_id=None):
     if execute(f"SELECT COUNT(*) AS n FROM wb_boards WHERE {where}", args).fetchone()["n"] >= 100:
         raise BoardError("Osiągnięto limit 100 tablic w tym zbiorze.", 409)
     board_id, stamp = secrets.token_hex(16), now_iso()
-    execute("INSERT INTO wb_boards (id,title,created_at,updated_at,owner_id,storage_format) VALUES (?,?,?,?,?,1)",
+    execute("INSERT INTO wb_boards (id,title,created_at,updated_at,owner_id,storage_format,image_refs_ready) VALUES (?,?,?,?,?,1,1)",
             (board_id, title, stamp, stamp, owner_id))
     get_db().commit()
     return board_by_id(board_id)
@@ -558,6 +596,16 @@ def save_object(board_id, data, commit=True):
                 (board_id, bucket, packed, room["revision"], len(packed)))
         execute("UPDATE wb_boards SET object_count=?,storage_bytes=? WHERE id=?",
                 (room["object_count"] + int(previous is None), size, board_id))
+        previous_image=(previous.get('object') or {}).get('imageId') if previous else None
+        next_image=value.get('imageId') if value and value['type']=='image' else None
+        if previous_image!=next_image:
+            execute('DELETE FROM wb_image_refs WHERE board_id=? AND object_id=?',(board_id,object_id))
+            if next_image:
+                execute('INSERT INTO wb_image_refs(board_id,object_id,image_id) VALUES(?,?,?)',(board_id,object_id,next_image))
+                execute('UPDATE wb_images SET is_deleted=0 WHERE board_id=? AND id=?',(board_id,next_image))
+            if previous_image:
+                execute('''UPDATE wb_images SET is_deleted=1 WHERE board_id=? AND id=? AND NOT EXISTS(
+                    SELECT 1 FROM wb_image_refs WHERE board_id=? AND image_id=?)''',(board_id,previous_image,board_id,previous_image))
         if commit:
             db.commit()
         return {"id": object_id, "version": room["revision"], "order": order, "deleted": value is None, "object": value}

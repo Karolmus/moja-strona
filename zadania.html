@@ -447,6 +447,9 @@ body.school-preparation .category-toggle { grid-template-columns:repeat(2,minmax
 .source-selection-notice[hidden] {
     display: none;
 }
+.course-package-note { margin:8px 0 0; padding-left:9px; border-left:2px solid #9db5ca; color:var(--muted); font-size:12px; line-height:1.5; }
+.course-package-note a { color:var(--blue-text,#24527a); font-weight:600; text-underline-offset:2px; }
+.course-package-note[hidden] { display:none; }
 
 .source-btn[aria-disabled="true"] {
     border-style: dashed;
@@ -4301,6 +4304,7 @@ footer {
                         </select>
                     </label>
                     <div class="source-list" id="sourceList"></div>
+                    <p class="course-package-note" id="courseUnlockNotice" hidden></p>
                     <p class="source-selection-notice" id="sourceSelectionNotice" role="status" hidden></p>
                 </div>
             </div>
@@ -6955,6 +6959,8 @@ function renderSourceSelector(){
     const selectionNotice = document.getElementById("sourceSelectionNotice");
 
     if(!list) return;
+    const unlockNotice=document.getElementById("courseUnlockNotice");
+    if(unlockNotice)renderCourseUnlockNotice(unlockNotice);
     globalThis.DSMobileExam?.sync({
         category: selectedCategory,
         level: selectedLevel,
@@ -7062,6 +7068,26 @@ function renderSourceSelector(){
 
     list.scrollTop = scrollTop;
     updateSourceSummary();
+}
+
+function pendingCourseCheckpoint(){
+    if(selectedCategory!=="kurs"||!isLoggedInStudent||loggedUser?.role!=="student"||loggedUser?.learning_mode==="school")return null;
+    const sources=getCourseSourceSequence(selectedLevel);
+    for(const source of sources){
+        if(source.kind==="test"||isCourseSourceVisible(source))continue;
+        const checkpoint=getPreviousCourseCheckpoint(source,sources);
+        if(checkpoint&&isCourseSourceVisible(checkpoint)&&!isCheckpointStageComplete(checkpoint))return checkpoint;
+    }
+    return null;
+}
+
+function renderCourseUnlockNotice(notice){
+    const checkpoint=pendingCourseCheckpoint();notice.replaceChildren();notice.hidden=!checkpoint;
+    if(!checkpoint)return;
+    const link=document.createElement("a");
+    link.href=`zadania.html?category=testy&test=${encodeURIComponent(checkpoint.id)}`;
+    link.textContent=courseTestVariant(checkpoint);
+    notice.append(document.createTextNode("Kolejne lekcje odblokują się po wykonaniu testu ćwiartkowego "),link,document.createTextNode("."));
 }
 
 function courseTestRange(source){

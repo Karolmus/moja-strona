@@ -71,7 +71,8 @@
                 const active=Number(item.dataset.student)===owner,changed=item.getAttribute('aria-selected')!==String(active);
                 if(changed)item.setAttribute('aria-selected',String(active));
                 if(item.parentElement.dataset.selected!==String(active))item.parentElement.dataset.selected=String(active);
-                if(item.tabIndex!==(active?0:-1))item.tabIndex=active?0:-1;
+                const tabIndex=active||!owner&&Number(item.dataset.student)===values[0]?.id?0:-1;
+                if(item.tabIndex!==tabIndex)item.tabIndex=tabIndex;
                 if(active&&changed)item.scrollIntoView({block:'nearest',inline:'nearest'});
             }
         }

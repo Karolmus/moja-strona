@@ -5,11 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' http://127.0.0.1:5000 http://localhost:5000 https://deltasigma-calculators.onrender.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' blob: data:; connect-src 'self' http://127.0.0.1:5000 http://localhost:5000 https://deltasigma-calculators.onrender.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'self'">
 <title>Tablica | Delta Sigma</title>
 <link rel="icon" href="img/logo3.png">
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="nav.css?v=20261129-teacher-session">
-<link rel="stylesheet" href="static/whiteboard.css?v=20261130-calendar-navbar">
+<link rel="stylesheet" href="static/whiteboard.css?v=20261201-new-board-student">
 <script src="static/security.js?v=20260914-remember" defer></script>
 <script src="static/auth.js?v=20261129-teacher-session" defer></script>
 <script src="static/whiteboard-access.js?v=20261129-student-links" defer></script>
@@ -27,10 +28,10 @@
 <script src="static/whiteboard-math.js?v=20261128-math" defer></script>
 <script src="static/whiteboard-materials.js?v=20261128-selection" defer></script>
 <script src="static/whiteboard-import.js?v=20261129-images-pdf" defer></script>
-<script src="static/whiteboard-room-picker.js?v=20261130-student-tabs" defer></script>
-<script src="static/whiteboard-calendar.js?v=20261130-calendar-all" defer></script>
+<script src="static/whiteboard-room-picker.js?v=20261201-new-board-student" defer></script>
+<script src="static/whiteboard-calendar.js?v=20261201-calendar-create" defer></script>
 <script src="static/whiteboard-pdf.js?v=20261128-async" defer></script>
-<script src="static/whiteboard.js?v=20261130-calendar-navbar" defer></script>
+<script src="static/whiteboard.js?v=20261201-new-board-student" defer></script>
 </head>
 <body>
 <div id="accessGate" class="access-gate" role="status">Sprawdzanie dostępu...</div>
@@ -57,6 +58,7 @@
         </div>
         <div class="board-header-times"><time id="boardClock" class="board-clock" aria-label="Zegar, czas w Polsce" hidden></time><div id="boardStopwatch" class="board-stopwatch" hidden><span>Czas zajęć</span><time id="boardStopwatchValue">00:00:00</time><time id="teacherClock" class="board-teacher-clock" aria-label="Aktualna godzina, czas w Polsce"></time></div></div>
         <div class="board-header-right">
+        <button class="icon-button" id="showStudentWork" aria-label="Praca ucznia" data-tooltip="Praca ucznia" hidden><img src="static/icons/board/book-open.svg" alt=""></button>
         <div id="participants" class="participants" aria-label="Uczestnicy"><span class="presence"><img src="static/icons/board/users.svg" alt=""><span id="participantCount">0</span></span></div>
         <button class="icon-button" id="shareBoard" aria-label="Opcje linku ucznia" data-tooltip="Opcje linku ucznia" aria-expanded="false" aria-controls="studentLinkMenu"><img src="static/icons/board/chevron-down.svg" alt=""></button>
         <button class="icon-button" id="exportPdf" aria-label="Pobierz PDF" data-tooltip="Pobierz PDF"><img src="static/icons/board/file-down.svg" alt=""></button>
@@ -68,7 +70,6 @@
     <section id="boardLibrary" class="board-library" aria-label="Moje tablice" hidden>
         <div class="board-library-heading">
         <h1 id="boardLibraryStudentName"></h1>
-        <button id="newLibraryBoard" class="board-library-create" type="button" hidden><img src="static/icons/board/plus.svg" alt="">Dodaj tablicę</button>
         <a id="libraryAddStudent" class="board-library-create" href="admin.html" hidden><img src="static/icons/board/plus.svg" alt="">Dodaj ucznia</a>
         </div>
         <p id="boardLibraryStatus" role="status">Wczytywanie...</p>
@@ -82,7 +83,9 @@
     </section>
     <div class="board-workspace" id="workspace">
         <a id="addFirstStudent" class="panel-primary board-empty-action" href="admin.html" hidden>Dodaj ucznia</a>
+        <p id="chooseBoardStudent" class="board-empty-action board-choose-student" role="status" hidden>Wybierz ucznia</p>
         <div id="boardPaper" class="board-paper" aria-hidden="true"></div>
+        <canvas id="boardGrid" class="board-grid" aria-hidden="true"></canvas>
         <div id="boardImages" class="photo-layer"></div>
         <div id="boardCalculators" class="calculator-layer"></div>
         <div id="boardCanvas" role="application" aria-label="Tablica do rysowania" tabindex="0"></div>
@@ -112,7 +115,10 @@
                 <button class="icon-button" id="insertCalculator" aria-label="Kalkulator" data-tooltip="Kalkulator"><img src="static/icons/board/calculator.svg" alt=""></button>
                 <button class="icon-button" id="insertDocument" aria-label="Wstaw PDF" data-tooltip="Wstaw PDF"><img src="static/icons/board/file-down.svg" alt="" style="transform:rotate(180deg)"></button>
             </div>
-            <div class="tool-group palette" aria-label="Kolor">
+            <div class="tool-group color-picker">
+                <button class="icon-button color-toggle" id="colorToggle" popovertarget="colorPalette" aria-label="Kolor pisaka" data-tooltip="Kolor pisaka"><span id="currentColor" style="background:#202631"></span></button>
+            </div>
+            <div class="palette" id="colorPalette" popover="auto" aria-label="Kolor pisaka">
                 <button class="swatch black" data-color="#202631" aria-label="Czarny" aria-pressed="true" data-tooltip="Czarny"></button>
                 <button class="swatch blue" data-color="#2563eb" aria-label="Niebieski" aria-pressed="false" data-tooltip="Niebieski"></button>
                 <button class="swatch red" data-color="#dc2626" aria-label="Czerwony" aria-pressed="false" data-tooltip="Czerwony"></button>
@@ -235,7 +241,7 @@
         <h2 id="boardTitleDialogHeading">Nowe zajęcia</h2>
         <div id="boardOwnerField" hidden><label for="boardOwner">Uczeń</label><select id="boardOwner"></select></div>
         <label for="boardTitle">Temat zajęć</label>
-        <input id="boardTitle" maxlength="100" value="" required autocomplete="off">
+        <input id="boardTitle" maxlength="500" value="" required autocomplete="off">
         <div class="dialog-actions"><button type="button" class="secondary" data-close="newBoardDialog">Anuluj</button><button id="saveBoardTitle" type="submit">Utwórz</button></div>
     </form>
 </dialog>
@@ -249,6 +255,10 @@
     </div>
     <div id="sheetViewport" class="sheet-viewport"><div id="sheetPage" class="sheet-page"><canvas id="sheetCanvas" aria-label="Strona karty wzorów"></canvas><div id="sheetSelection" class="sheet-selection" hidden></div></div></div>
     <div class="sheet-footer"><span id="sheetMessage" role="status"></span><button id="cutFormula" class="panel-primary" disabled>Wytnij na tablicę</button></div>
+</dialog>
+<dialog id="studentWorkDialog" class="student-work-dialog" aria-labelledby="studentWorkTitle">
+    <form method="dialog" class="student-work-heading"><h2 id="studentWorkTitle">Praca ucznia</h2><button class="icon-button" aria-label="Zamknij podgląd"><img src="static/icons/board/x.svg" alt=""></button></form>
+    <iframe id="studentWorkFrame" title="Postępy i zadania ucznia" src="about:blank"></iframe>
 </dialog>
 </body>
 </html>

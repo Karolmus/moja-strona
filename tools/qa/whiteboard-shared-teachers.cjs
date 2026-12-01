@@ -29,13 +29,14 @@ async function main(){
     try{
         const a=await open(admin);await a.goto(base+'/admin.html');await a.locator('#student-toggle-'+pupil.id).waitFor();
         await a.locator('[data-admin-tab="teachers"]').click();
-        const field=a.locator(`.teacher-students > div[data-student-id="${pupil.id}"] .teacher-assignment`).first();
-        assert.equal(await field.locator(`input[value="${first.user.id}"]`).isChecked(),true);
-        const assigned=a.waitForResponse(r=>new URL(r.url()).pathname===`/api/admin/students/${pupil.id}`&&r.request().method()==='PATCH');
-        await field.locator(`input[value="${second.user.id}"]`).check();
-        assert.deepEqual((await (await assigned).json()).student.teacher_ids.sort((a,b)=>a-b),[first.user.id,second.user.id].sort((a,b)=>a-b));
+        const entry=id=>a.locator(`.teacher-entry[data-teacher-id="${id}"]`);
+        await entry(second.user.id).locator('.teacher-assignment-panel > summary').click();
+        const assigned=a.waitForResponse(r=>new URL(r.url()).pathname===`/api/admin/teachers/${second.user.id}/students`&&r.request().method()==='POST');
+        await entry(second.user.id).locator(`input[value="${pupil.id}"]`).check();
+        await entry(second.user.id).getByRole('button',{name:'Przypisz zaznaczonych (1)',exact:true}).click();
+        assert.deepEqual((await (await assigned).json()).students[0].teacher_ids.sort((a,b)=>a-b),[first.user.id,second.user.id].sort((a,b)=>a-b));
         await a.waitForFunction(async id=>{const data=await window.apiFetch('/api/admin/students');return data.students.find(s=>s.id===id)?.teacher_ids.length===2;},pupil.id);
-        await a.locator(`.teacher-students > div[data-student-id="${pupil.id}"] input[value="${second.user.id}"]:checked`).first().waitFor();
+        await entry(second.user.id).locator(`.teacher-student-row[data-student-id="${pupil.id}"]`).waitFor();
         const t=await open(first),u=await open(second),adminBoard=await open(admin),s=await open(student),guest=await open(null);
         for(const page of [t,u,adminBoard,s]){await page.goto(base+'/tablica.html?board='+board.id);await idle(page);}
         await guest.goto(base+'/tablica.html?board='+board.id+'#access='+link);await idle(guest);
@@ -59,17 +60,18 @@ async function main(){
             assert.deepEqual(layout,{overflow:false,outside:false,clockFits:true},JSON.stringify({width,layout}));
             if(width===390||width===1440)await u.screenshot({path:path.join(out,`whiteboard-staff-clock-${width}-20261129.png`),scale:'css'});
             await a.setViewportSize({width,height:900});assert.equal(await a.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-            if(width===390)await field.screenshot({path:path.join(out,'admin-shared-teachers-mobile-20261129.png'),scale:'css'});
+            if(width===390)await entry(second.user.id).screenshot({path:path.join(out,'admin-shared-teachers-mobile-20261129.png'),scale:'css'});
         }
-        const removed=a.waitForResponse(r=>new URL(r.url()).pathname===`/api/admin/students/${pupil.id}`&&r.request().method()==='PATCH');
-        await field.locator(`input[value="${first.user.id}"]`).uncheck();assert.deepEqual((await (await removed).json()).student.teacher_ids,[second.user.id]);
+        const removed=a.waitForResponse(r=>new URL(r.url()).pathname===`/api/admin/teachers/${first.user.id}/students/${pupil.id}`&&r.request().method()==='DELETE');
+        a.once('dialog',dialog=>dialog.accept());
+        await entry(first.user.id).locator(`[data-student-id="${pupil.id}"] [data-action="unassign"]`).click();assert.deepEqual((await (await removed).json()).student.teacher_ids,[second.user.id]);
         await api(first,route,null,'GET',403);assert.equal((await api(second,route)).changes.find(row=>row.id===stroke.change.id).object.color,'#2563eb');
         const publicBoard=await fetch(base+route,{headers:{'X-Board-Access':link}});assert.equal(publicBoard.status,200);
         await t.locator('#accessGate').waitFor({state:'visible'});assert.equal(await u.locator('#accessGate').isVisible(),false);
         await a.locator('[data-admin-tab="teachers"]').click();
-        await a.waitForFunction(({teacher,student})=>!!document.querySelector(`.teacher-entry [data-student-id="${student}"] input[value="${teacher}"]:checked`),{teacher:second.user.id,student:pupil.id});
+        await entry(second.user.id).locator(`.teacher-student-row[data-student-id="${pupil.id}"]`).waitFor();
         assert.deepEqual(errors,[]);
-        console.log(JSON.stringify({staffStopwatch:true,clockUpdates:true,studentClock:true,permanentLinkClock:true,multiTeacherCheckboxes:true,bothTeachersHaveAccess:true,sharedBoardSync:true,independentRemoval:true,permanentLinkPreserved:true,responsive:true,errors},null,2));
+        console.log(JSON.stringify({staffStopwatch:true,clockUpdates:true,studentClock:true,permanentLinkClock:true,additiveTeacherAssignment:true,bothTeachersHaveAccess:true,sharedBoardSync:true,independentRemoval:true,permanentLinkPreserved:true,responsive:true,errors},null,2));
     }finally{for(const context of contexts)await context.close();await browser.close();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

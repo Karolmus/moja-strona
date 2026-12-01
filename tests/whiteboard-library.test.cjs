@@ -81,7 +81,7 @@ test('teacher calendar is aggregated by month and opening a board still selects 
     assert.match(source,/\/api\/boards\/calendar\?month=\$\{encodeURIComponent\(month\)\}/);assert.match(source,/epoch!==libraryEpoch/);
     assert.match(source,/calendar.render\(boards,isTeacher\?'staff-calendar':ownerId\)/);
     assert.match(source,/ownerId=board.owner_id;await refreshRooms\(\);await loadBoard\(key\)/);
-    assert.match(html,/<h1 id="boardLibraryStudentName"><\/h1>/);assert.match(html,/id="boardCalendarPrevious"/);assert.match(html,/id="newLibraryBoard"/);
+    assert.match(html,/<h1 id="boardLibraryStudentName"><\/h1>/);assert.match(html,/id="boardCalendarPrevious"/);assert.doesNotMatch(html,/id="newLibraryBoard"/);
     assert.match(source,/setInterval\(refreshLibrary,1000\)/);assert.match(source,/\$\("boardLibraryButton"\)\.hidden=false/);
     const picker=fs.readFileSync('static/whiteboard-room-picker.js','utf8');assert.match(picker,/topic.textContent=room.title/);assert.match(picker,/item.append\(topic,details\)/);
 });
@@ -99,4 +99,15 @@ test('today highlights the whole calendar day and remains visible on mobile even
     assert.match(css,/\.board-calendar-day\[data-today="true"\] \{ background:#e2f3e9; box-shadow:inset 0 0 0 2px #16865c/);
     assert.match(css,/\.board-calendar-date::before \{ content:'Dzisiaj'/);
     assert.match(css,/\[data-empty="true"\]:not\(\[data-today="true"\]\)/);
+});
+test('only staff can create a board from a plus tile directly under today, including empty calendars',()=>{
+    let created=0,enabled=true;
+    const app=calendar(true,{initialMonth:'2026-11',onCreate:()=>{created++;},canCreate:()=>enabled});
+    app.view.render([],'staff');const entries=app.day('2026-11-30').children[1],tile=entries.children[0];
+    assert.equal(tile.className,'board-calendar-create');assert.equal(tile.attributes['aria-label'],'Dodaj dzisiejszą tablicę');tile.listeners.click();assert.equal(created,1);
+    app.view.render([{id:'one',title:'Zajęcia',created_at:'2026-11-30T09:00:00Z'}],'staff');assert.equal(entries.children[0],tile);assert.equal(entries.children[1].dataset.board,'one');
+    enabled=false;app.view.render([],'staff');assert.equal(tile.disabled,true);
+    app.elements.boardCalendarPrevious.listeners.click();assert.equal(app.rows().length,0);
+    const student=calendar(false,{onCreate:()=>{created++;}});student.view.render([],12);
+    assert.equal(student.day('2026-11-30').children[1].children.length,0);
 });

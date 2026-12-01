@@ -30,7 +30,7 @@ test('smooth strokes produce closed curves for taps, curves and pressure samples
     for(const samples of shapes){
         const value=inkObject(samples,{x:0,y:0},'#202631',4,true);
         const path=inkPath(value);
-        assert.match(path,/^M .* Q .* Z$/);
+        assert.match(path,/^M .* (?:Q|a) .* Z$/);
         assert.doesNotMatch(path,/NaN|Infinity/);
         assert.equal(value.points.length/2,value.pressures.length);
         assert.equal(value.smooth,true);

@@ -61,7 +61,7 @@ test('an unchanged acknowledgement updates metadata without touching canvas attr
 test('pen and remote previews avoid saved-layer hit testing and redraws',()=>{
     assert.match(source,/const hitTesting=tool==='select'\|\|tool==='eraser'/);
     assert.match(source,/draft\.object\.type==='erase'\?layer:inkLayer/);
-    assert.match(source,/if\(move\.parents\.size\)inkLayer\.batchDraw\(\)/);
+    assert.match(code('renderSelectionMove'),/move\.parents\.size\?\[inkLayer\]:\[imageLayer,layer\]/);
     assert.match(source,/if\(!eraseObjects\(\)\.length\)/);
     assert.match(source,/M\.sameDrawing\(previous,value\)/);
     assert.match(source,/renderObject\(key,true\)/);

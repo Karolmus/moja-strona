@@ -130,12 +130,53 @@ def add_student_teacher(student_id, teacher_id, only_unassigned=False):
         db.rollback();raise
 
 
+def add_teacher_students(teacher_id, student_ids):
+    if not isinstance(student_ids, list) or not 1 <= len(student_ids) <= 500 or any(type(key) is not int for key in student_ids):
+        raise ValueError('Wybierz uczniów.')
+    checked_teacher_ids([teacher_id])
+    student_ids = sorted(set(student_ids))
+    db = get_db()
+    try:
+        # Lock in ID order and commit the whole selection together, without replacing other teachers.
+        for student_id in student_ids:
+            student = execute("UPDATE users SET teacher_id=COALESCE(teacher_id,?) WHERE id=? AND role='student' RETURNING id",
+                              (teacher_id, student_id)).fetchone()
+            if not student:
+                raise ValueError('Nie znaleziono ucznia.')
+            execute('INSERT INTO student_teachers(student_id,teacher_id) VALUES(?,?) ON CONFLICT(student_id,teacher_id) DO NOTHING',
+                    (student_id, teacher_id))
+        db.commit()
+        return [get_user_by_id(key) for key in student_ids]
+    except Exception:
+        db.rollback()
+        raise
+
+
+def remove_student_teacher(student_id, teacher_id):
+    db = get_db()
+    try:
+        student = execute("UPDATE users SET teacher_id=teacher_id WHERE id=? AND role='student' RETURNING id",
+                          (student_id,)).fetchone()
+        if not student:
+            raise ValueError('Nie znaleziono ucznia.')
+        execute('DELETE FROM student_teachers WHERE student_id=? AND teacher_id=?', (student_id, teacher_id))
+        execute('''UPDATE users SET teacher_id=(SELECT MIN(teacher_id) FROM student_teachers WHERE student_id=?)
+            WHERE id=? AND teacher_id=?''', (student_id, student_id, teacher_id))
+        db.commit()
+        return get_user_by_id(student_id)
+    except Exception:
+        db.rollback()
+        raise
+
+
 def list_teachers():
     teachers = [public_user(row) for row in execute("SELECT * FROM users WHERE role IN ('teacher','admin') ORDER BY CASE WHEN role='admin' THEN 0 ELSE 1 END,display_name,id")]
     by_id = {teacher["id"]: teacher for teacher in teachers}
     for teacher in teachers:
         teacher["students"] = []
-    rows=execute('''SELECT u.id,u.display_name,u.level,u.teacher_id,st.teacher_id AS assigned_teacher_id
+        teacher.pop('teacher_id', None)
+    rows=execute('''SELECT u.id,u.display_name,u.email,u.level,u.is_active,u.learning_mode,u.teacher_id,
+        st.teacher_id AS assigned_teacher_id
         FROM users u JOIN student_teachers st ON st.student_id=u.id WHERE u.role='student' ORDER BY u.display_name,u.id,st.teacher_id''').fetchall()
     assignments={}
     for row in rows:assignments.setdefault(row['id'],[]).append(row['assigned_teacher_id'])

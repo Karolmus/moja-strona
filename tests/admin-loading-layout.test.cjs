@@ -15,6 +15,7 @@ test('student list needs one request and no task catalog or per-student progress
   const students = Array.from({length:50}, (_, id) => ({id, last_activity_at:'2026-10-14T10:00:00Z'}));
   const c = vm.createContext({apiFetch:async path => {requests.push(path); return {students};},
     renderStudents:() => rendered.push(c.students), studentProgressCache:new Map([[1,['cached']]])});
+  c.boardStudentPreviewId=null;
   vm.runInContext(source('loadStudents'), c);
   await c.loadStudents();
   assert.deepEqual(requests, ['/api/admin/students']);

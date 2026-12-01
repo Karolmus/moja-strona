@@ -39,11 +39,16 @@
         return boards.filter(board=>dayKey(board.created_at).slice(0,7)===month)
             .sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)||String(b.id).localeCompare(String(a.id)));
     }
-    function bind({fragment='',formatBytes,showDetails=false,initialMonth='',onMonthChange=()=>{},now=()=>new Date()}){
+    function bind({fragment='',formatBytes,showDetails=false,initialMonth='',onMonthChange=()=>{},onCreate=null,canCreate=()=>true,now=()=>new Date()}){
         const $=id=>document.getElementById(id),list=$('boardLibraryList');
         const element=(tag,className)=>{const node=document.createElement(tag);if(className)node.className=className;return node;};
         let boards=[],owner=null,month='',renderedMonth='',signature='',days=new Map(),links=new Map(),weeks=new Map();
         const expansion=new Map();
+        const create=showDetails&&onCreate?element('button','board-calendar-create'):null;
+        if(create){
+            create.type='button';create.setAttribute('aria-label','Dodaj dzisiejszą tablicę');create.title='Dodaj tablicę';
+            const icon=element('img');icon.src='static/icons/board/plus.svg';icon.alt='';create.append(icon);create.addEventListener('click',onCreate);
+        }
         list.dataset.weekly=String(showDetails);
         function expand(key,value,focusDay){
             expansion.set(key,value);signature='';render();
@@ -54,7 +59,7 @@
             const visible=showDetails?boards.filter(board=>{
                 const key=dayKey(board.created_at);return key>=cells[0].key&&key<=cells.at(-1).key;
             }).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)||String(b.id).localeCompare(String(a.id))):monthBoards(boards,month);
-            const next=JSON.stringify([owner,month,today,visible.map(({id,title,created_at,total_bytes,storage_bytes,student_name})=>[id,title,created_at,showDetails?total_bytes:null,showDetails?storage_bytes:null,showDetails?student_name:null])]);
+            const next=JSON.stringify([owner,month,today,create?canCreate():null,visible.map(({id,title,created_at,total_bytes,storage_bytes,student_name})=>[id,title,created_at,showDetails?total_bytes:null,showDetails?storage_bytes:null,showDetails?student_name:null])]);
             if(next===signature)return;signature=next;
             const title=monthLabel.format(monthDate(month));$('boardCalendarTitle').textContent=title.charAt(0).toUpperCase()+title.slice(1);
             $('boardCalendarCount').textContent=countLabel(visible.length);
@@ -133,6 +138,7 @@
                     row.setAttribute('aria-label',label);
                     return row;
                 });
+                if(isToday&&create){create.disabled=!canCreate();rows.unshift(create);}
                 if(rows.length!==entries.children.length||rows.some((row,index)=>entries.children[index]!==row))entries.replaceChildren(...rows);
             }
             for(const key of links.keys())if(!keep.has(key))links.delete(key);

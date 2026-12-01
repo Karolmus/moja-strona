@@ -20,7 +20,7 @@ class WhiteboardTests(TestCase):
         with whiteboard_live._lock:
             whiteboard_live._rooms.clear()
         with sqlite3.connect(TEST_DB) as db:
-            for table in ["wb_presence", "wb_images", "wb_image_blobs", "wb_assets", "wb_chunks", "wb_objects", "wb_boards"]:
+            for table in ["wb_presence", "wb_image_refs", "wb_images", "wb_image_blobs", "wb_assets", "wb_chunks", "wb_objects", "wb_boards"]:
                 db.execute(f"DELETE FROM {table}")
         with app.app_context():
             admin = create_user("wb-admin-"+secrets.token_hex(4), "Admin", "test-password", role="admin")
@@ -193,7 +193,11 @@ class WhiteboardTests(TestCase):
         data=response.get_json();overview=data['overview'];boards={row['id']:row for row in data['boards']}
         with sqlite3.connect(TEST_DB) as db:
             drawing_bytes=db.execute('SELECT SUM(size) FROM wb_chunks').fetchone()[0]
-        self.assertEqual(overview,{'board_count':2,'drawing_bytes':drawing_bytes,'image_bytes':len(shared)+len(unique),'total_bytes':drawing_bytes+len(shared)+len(unique)})
+        self.assertEqual(overview,{'board_count':2,'drawing_bytes':drawing_bytes,'image_bytes':len(shared)+len(unique),'total_bytes':drawing_bytes+len(shared)+len(unique),
+                                  'stored_total_bytes':drawing_bytes+len(shared)+len(unique),'retained_image_bytes':0})
+        summary=self.client.get(route+'?summary=1',headers=self.admin).get_json()
+        self.assertEqual(summary,{'overview':overview})
+        self.assertEqual(self.client.get(route+'?summary=invalid',headers=self.admin).status_code,400)
         self.assertEqual(boards[self.board['id']]['image_bytes'],len(shared))
         self.assertEqual(boards[second['id']]['image_bytes'],len(shared)+len(unique))
         self.assertEqual(boards[second['id']]['student_name'],'Właściciel tablicy')
@@ -207,7 +211,7 @@ class WhiteboardTests(TestCase):
         with sqlite3.connect(TEST_DB) as db:db.execute('DELETE FROM wb_boards')
         route='/api/admin/boards/storage'
         empty=self.client.get(route,headers=self.admin).get_json()
-        self.assertEqual(empty['overview'],{'board_count':0,'drawing_bytes':0,'image_bytes':0,'total_bytes':0})
+        self.assertEqual(empty['overview'],{'board_count':0,'drawing_bytes':0,'image_bytes':0,'total_bytes':0,'stored_total_bytes':0,'retained_image_bytes':0})
         self.assertEqual(empty['boards'],[]);self.assertEqual(empty['page_count'],1)
         with sqlite3.connect(TEST_DB) as db:
             for i in range(51):
@@ -240,7 +244,7 @@ class WhiteboardTests(TestCase):
         self.assertEqual(after['board']['title'],'Funkcja liniowa')
         for key in ['owner_id','created_at','revision','storage_bytes','object_count']:self.assertEqual(after['board'][key],before['board'][key])
         self.assertEqual(after['changes'],before['changes'])
-        for value in [None,True,[],'','   ','x'*101]:
+        for value in [None,True,[],'','   ','x'*501]:
             with self.subTest(title=value):self.assertEqual(self.client.patch(own+'/info',json={'title':value},headers=self.admin).status_code,400)
         self.assertEqual(self.client.get(own+'/info',headers=self.student).get_json()['board']['title'],'Funkcja liniowa')
 
@@ -499,6 +503,68 @@ class WhiteboardTests(TestCase):
         with patch("whiteboard_storage.MAX_BOARD_IMAGE_BYTES",1):
             self.assertEqual(self.client.post(self.path+"/images",data=self.image(),headers=self.admin).status_code,413)
 
+    def test_removing_an_image_reduces_active_board_size_without_erasing_the_original_or_breaking_undo(self):
+        raw=self.image(large=True)
+        image_id=self.client.post(self.path+'/images',data=raw,headers=self.admin).get_json()['image_id']
+        value={'type':'image','imageId':image_id,'x':0,'y':0,'width':256,'height':256,'stroke':2,'color':'#202631'}
+        saved=self.post(self.change(value)).get_json()['change']
+        before=self.client.get(self.path,headers=self.admin).get_json()['board']
+        deleted=self.post({'id':saved['id'],'op_id':secrets.token_hex(16),'expected_version':saved['version'],'object':None})
+        self.assertEqual(deleted.status_code,200,deleted.get_json())
+        after=self.client.get(self.path,headers=self.admin).get_json()['board']
+        self.assertEqual(after['image_bytes'],0);self.assertEqual(after['retained_image_bytes'],len(raw));self.assertLess(after['total_bytes'],before['total_bytes'])
+        self.assertEqual(after['stored_total_bytes'],after['total_bytes']+len(raw))
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        month=datetime.fromisoformat(after['created_at']).astimezone(ZoneInfo('Europe/Warsaw')).strftime('%Y-%m')
+        listed=self.client.get('/api/boards/calendar?month='+month,headers=self.admin).get_json()['boards']
+        calendar_board=next(board for board in listed if board['id']==after['id'])
+        self.assertEqual(calendar_board['total_bytes'],after['total_bytes'])
+        self.assertEqual(calendar_board['stored_total_bytes'],after['stored_total_bytes'])
+        self.assertEqual(self.client.get(self.path+'/images/'+image_id,headers=self.admin).data,raw)
+        summary=self.client.get('/api/admin/boards/storage?summary=1',headers=self.admin).get_json()['overview']
+        self.assertEqual(summary['image_bytes'],0);self.assertEqual(summary['retained_image_bytes'],len(raw))
+        restored=self.post({'id':saved['id'],'op_id':secrets.token_hex(16),'expected_version':deleted.get_json()['change']['version'],'object':value})
+        self.assertEqual(restored.status_code,200,restored.get_json())
+        current=self.client.get(self.path,headers=self.admin).get_json()['board']
+        self.assertEqual(current['image_bytes'],len(raw));self.assertEqual(current['retained_image_bytes'],0)
+        with app.app_context():init_auth_db();init_auth_db()
+        self.assertEqual(self.client.get(self.path+'/images/'+image_id,headers=self.admin).data,raw)
+
+    def test_one_of_two_objects_using_the_same_image_does_not_reduce_size_until_the_last_is_removed(self):
+        raw=self.image();image_id=self.client.post(self.path+'/images',data=raw,headers=self.admin).get_json()['image_id']
+        value={'type':'image','imageId':image_id,'x':0,'y':0,'width':8,'height':6,'stroke':2,'color':'#202631'}
+        first=self.post(self.change(value)).get_json()['change'];second=self.post(self.change(value)).get_json()['change']
+        for saved,expected in [(first,len(raw)),(second,0)]:
+            self.assertEqual(self.post({'id':saved['id'],'op_id':secrets.token_hex(16),'expected_version':saved['version'],'object':None}).status_code,200)
+            self.assertEqual(self.client.get(self.path,headers=self.admin).get_json()['board']['image_bytes'],expected)
+
+    def test_reference_migration_updates_old_board_sizes_without_changing_or_deleting_data(self):
+        raw=self.image();image_id=self.client.post(self.path+'/images',data=raw,headers=self.admin).get_json()['image_id']
+        value={'type':'image','imageId':image_id,'x':0,'y':0,'width':8,'height':6,'stroke':2,'color':'#202631'}
+        saved=self.post(self.change(value)).get_json()['change']
+        self.post({'id':saved['id'],'op_id':secrets.token_hex(16),'expected_version':saved['version'],'object':None})
+        with sqlite3.connect(TEST_DB) as db:
+            db.execute('UPDATE wb_boards SET image_refs_ready=0 WHERE id=?',(self.board['id'],))
+            db.execute('UPDATE wb_images SET is_deleted=0 WHERE board_id=?',(self.board['id'],))
+        with app.app_context():init_auth_db();init_auth_db()
+        self.assertEqual(self.client.get(self.path,headers=self.admin).get_json()['board']['image_bytes'],0)
+        self.assertEqual(self.client.get(self.path+'/images/'+image_id,headers=self.admin).data,raw)
+
+    def test_active_shared_images_are_counted_once_and_retained_storage_is_not_reported_as_freed(self):
+        raw=self.image();own=self.own_board();changes=[]
+        for route in [self.path,own]:
+            image_id=self.client.post(route+'/images',data=raw,headers=self.admin).get_json()['image_id']
+            value={'type':'image','imageId':image_id,'x':0,'y':0,'width':8,'height':6,'stroke':2,'color':'#202631'}
+            changes.append(self.client.post(route+'/objects',json=self.change(value),headers=self.admin).get_json()['change'])
+        for index,route in enumerate([self.path,own]):
+            change=changes[index]
+            self.client.post(route+'/objects',json={'id':change['id'],'op_id':secrets.token_hex(16),'expected_version':change['version'],'object':None},headers=self.admin)
+            overview=self.client.get('/api/admin/boards/storage?summary=1',headers=self.admin).get_json()['overview']
+            self.assertEqual(overview['image_bytes'],len(raw) if index==0 else 0)
+            self.assertEqual(overview['retained_image_bytes'],0 if index==0 else len(raw))
+            self.assertEqual(overview['stored_total_bytes'],overview['drawing_bytes']+len(raw))
+
     def test_identical_images_across_boards_share_bytes_but_not_access_or_quotas(self):
         raw=self.image(large=True)
         first=self.client.post(self.path+'/images',data=raw,content_type='image/png',headers=self.admin).get_json()
@@ -572,7 +638,7 @@ class WhiteboardTests(TestCase):
             self.assertEqual(self.post(self.change({**base,**update})).status_code,400)
 
     def test_limits_and_titles(self):
-        for title in ["", "   ", "x"*101, None, 12]:
+        for title in ["", "   ", "x"*501, None, 12]:
             self.assertEqual(self.client.post("/api/admin/boards",json={"title":title,'owner_id':self.board_owner_id},headers=self.admin).status_code,400)
         with patch("whiteboard_storage.MAX_OBJECTS",1):
             self.assertEqual(self.post(self.change()).status_code,200)
@@ -944,6 +1010,23 @@ class WhiteboardTests(TestCase):
         image_id=hashlib.sha256(f'mp/lekcja_9/{common}'.encode()).hexdigest()[:32]
         self.assertEqual(sum(v.get('imageId')==image_id for v in values),sum(t.get('contextFile')==common for t in main))
         self.assertTrue(all(v['x']==168 for v in values))
+
+    def test_imported_lessons_set_topics_for_full_partial_and_multiple_lessons(self):
+        from whiteboard_materials import lesson_tasks
+        own=self.own_board();tasks=lesson_tasks('mp',7)
+        main=[task for task in tasks if (task.get('coursePart') or task.get('section') or 'zadania')=='zadania']
+        body={'course':'mp','lesson':7,'section':'zadania','from_file':main[1]['file'],'to_file':main[-1]['file']}
+        partial=self.client.post(own+'/lessons',headers=self.admin,json=body)
+        self.assertEqual(partial.status_code,200,partial.get_json())
+        topic=str(tasks[0]['topic']).capitalize()
+        self.assertEqual(partial.get_json()['board']['title'],topic+' - kontynuacja')
+        full=self.client.post(own+'/lessons',headers=self.admin,json={'course':'mp','lesson':7,'section':'zadania'})
+        self.assertEqual(full.status_code,200,full.get_json());self.assertEqual(full.get_json()['board']['title'],topic)
+        second_tasks=lesson_tasks('mp',6)
+        second=self.client.post(own+'/lessons',headers=self.admin,json={'course':'mp','lesson':6,'section':'praca_domowa'})
+        self.assertEqual(second.status_code,200,second.get_json())
+        self.assertEqual(second.get_json()['board']['title'],str(second_tasks[0]['topic']).capitalize()+'; '+topic)
+        self.assertEqual(self.client.get(own+'/info',headers=self.student).get_json()['board']['title'],second.get_json()['board']['title'])
 
     def test_student_material_lists_are_private_current_and_import_only_selected_homework(self):
         from auth_storage import record_progress,mark_task_for_review

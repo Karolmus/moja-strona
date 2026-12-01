@@ -16,7 +16,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="nav.css?v=20261129-teacher-session">
 <link rel="stylesheet" href="static/admin-training.css?v=20261115">
-<link rel="stylesheet" href="static/admin-board-storage.css?v=20261129-open-board">
+<link rel="stylesheet" href="static/admin-board-storage.css?v=20261201-storage-summary">
 
 <style>
 :root {
@@ -2399,30 +2399,60 @@ footer {
 }
 </style>
 <style>
-.teacher-entry { padding:16px 0; border-bottom:1px solid #d6deea; }
+.teacher-entry { min-width:0; padding:20px 0; border-bottom:2px solid #d6deea; }
+.board-student-preview #nav, .board-student-preview .admin-toolbar, .board-student-preview #studentForm,
+.board-student-preview #boardStorageSummary,
+.board-student-preview #teacherAssignPanel, .board-student-preview .site-footer,
+.board-student-preview .students-panel > .panel-heading, .board-student-preview .student-level-heading { display:none !important; }
+.board-student-preview .container { max-width:none; padding:8px; margin:0; }
+.board-student-preview .students-panel { padding:8px; box-shadow:none; }
 [hidden] { display:none !important; }
-.teacher-heading { display:flex; gap:12px; align-items:baseline; flex-wrap:wrap; }
-.teacher-heading span { font-size:12px; color:#657084; }
+.teacher-heading { display:flex; justify-content:space-between; gap:8px 16px; align-items:center; flex-wrap:wrap; }
+.teacher-identity { min-width:0; }
+.teacher-identity h3 { margin:0 0 3px; font-size:17px; overflow-wrap:anywhere; }
+.teacher-login, .teacher-role { font-size:12px; color:var(--muted); overflow-wrap:anywhere; }
+.teacher-role { padding:3px 7px; background:#edf2f7; border-radius:3.4px; }
 .teacher-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
-.teacher-students { margin-top:12px; font-size:13px; }
-.teacher-students > div { display:flex; justify-content:space-between; gap:12px; align-items:center; padding:6px 0; }
-.teacher-assignment { min-width:0; max-width:100%; border:0; padding:0; margin:8px 0 0; font-size:12px; }
-.teacher-assignment legend { padding:0; margin-bottom:6px; color:var(--muted); }
-.teacher-assignment-options { display:flex; flex-wrap:wrap; gap:6px 14px; }
-.teacher-assignment-options label { display:inline-flex; align-items:center; gap:6px; min-width:0; overflow-wrap:anywhere; }
-.teacher-assignment-options input { flex:none; width:16px; height:16px; min-height:16px; padding:0; margin:0; accent-color:#255376; }
-.teacher-assignment-status { display:block; margin-top:5px; color:var(--red-text); font-size:11px; }
-.teacher-assignment-status:empty { display:none; }
+.teacher-actions:empty { display:none; }
+.teacher-entry .btn { min-height:34px; padding:6px 10px; font-size:12px; line-height:1.4; }
+.teacher-students { margin-top:16px; font-size:13px; }
+.teacher-students > summary, .teacher-assignment-panel > summary { cursor:pointer; font-size:13px; font-weight:600; padding:8px 0; }
+.teacher-student-group h4 { display:flex; justify-content:space-between; gap:12px; margin:8px 0 0; padding:6px 10px; font-size:12px; background:#e8eff5; }
+.teacher-student-group[data-level="egzamin_osmoklasisty"] h4 { background:#edf4e8; }
+.teacher-student-group[data-level="matura_podstawowa"] h4, .teacher-student-group[data-level="matura_rozszerzona"] h4 { background:#f0eaf5; }
+.teacher-student-group h4 span { font-weight:400; }
+.teacher-student-group ul { list-style:none; padding:0; margin:0; }
+.teacher-student-row { display:flex; justify-content:space-between; gap:12px; align-items:center; padding:8px 10px; border-bottom:1px solid var(--line); }
+.teacher-student-info { min-width:0; display:grid; gap:2px; overflow-wrap:anywhere; }
+.teacher-student-meta { color:var(--muted); font-size:11px; }
+.teacher-student-row .btn { flex:none; }
+.teacher-empty { margin:8px 0; font-size:12px; color:var(--muted); }
+.teacher-feedback { margin:8px 0; font-size:12px; color:var(--muted); overflow-wrap:anywhere; }
+.teacher-feedback:empty { display:none; }
+.teacher-assignment-panel { margin-top:8px; }
+.teacher-assignment-panel > summary { color:#255376; }
+.teacher-add-student fieldset { border:0; padding:0; margin:8px 0 0; min-width:0; }
+.teacher-student-search { display:block; width:100%; max-width:480px; min-width:0; min-height:38px; padding:8px 10px; border:1px solid var(--line); border-radius:3.4px; background:white; font:inherit; font-size:13px; }
+.teacher-assignment-choices { max-height:300px; overflow-y:auto; overscroll-behavior:contain; margin-top:8px; border-block:1px solid var(--line); }
+.teacher-choice-group h4 { margin:0; padding:7px 10px; font-size:12px; background:#f3f6f9; }
+.teacher-choice { display:flex; gap:10px; align-items:center; padding:8px 10px; border-bottom:1px solid var(--line); cursor:pointer; }
+.teacher-choice:hover { background:#f4f8fc; }
+.teacher-choice input { flex:none; width:17px; height:17px; min-height:17px; padding:0; margin:0; accent-color:#255376; }
+.teacher-choice-info { display:grid; gap:2px; min-width:0; overflow-wrap:anywhere; font-size:13px; }
+.teacher-choice-info small { color:var(--muted); font-size:11px; }
+.teacher-assignment-footer { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; margin-top:10px; }
 .teacher-form { display:flex; gap:12px; flex-wrap:wrap; align-items:end; margin-top:24px; }
 .teacher-form h3 { flex-basis:100%; margin:0; }
 .teacher-form label { display:grid; gap:6px; flex:1 1 180px; font-size:12px; }
 .teacher-form input { width:100%; min-width:0; padding:9px; border:1px solid #d6deea; border-radius:3.4px; }
-.teacher-add-student { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:12px; }
-.teacher-add-student select { flex:1 1 220px; min-width:0; max-width:420px; height:36px; padding:5px 8px; border:1px solid var(--line); border-radius:3.4px; background:white; }
-.teacher-add-student [role="status"] { flex-basis:100%; color:var(--red-text); font-size:12px; }
 .teacher-claim-panel { margin:16px 0; padding:12px 0; border-block:1px solid var(--line); }
 .teacher-claim-panel summary { cursor:pointer; font-size:14px; font-weight:600; }
-@media(max-width:600px) { .teacher-students > div { align-items:start; flex-direction:column; } }
+@media(max-width:600px) {
+    .teacher-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .teacher-actions .btn { min-height:40px; white-space:normal; }
+    .teacher-student-row { padding-inline:4px; gap:8px; }
+    .teacher-entry .teacher-student-row .btn { min-height:40px; }
+}
 </style>
 </head>
 
@@ -2431,6 +2461,11 @@ footer {
 <div id="nav"></div>
 
 <main class="container">
+    <button id="boardStorageSummary" class="admin-storage-summary" type="button" hidden aria-label="Miejsce zajmowane przez wszystkie tablice">
+        <span>Tablice: <strong id="boardStorageSummaryActive">...</strong></span>
+        <span>Zdjęcia zachowane do cofania: <strong id="boardStorageSummaryRetained">...</strong></span>
+        <span>Łącznie w bazie: <strong id="boardStorageSummaryStored">...</strong></span>
+    </button>
     <div class="admin-toolbar">
         <div class="admin-tabs" role="tablist" aria-label="Sekcje panelu admina">
             <button class="admin-tab-btn active" type="button" data-admin-tab="students">Uczniowie</button>
@@ -2581,7 +2616,8 @@ footer {
             <div><span>Zdjęcia</span><strong id="boardStorageImages">-</strong></div>
             <div><span>Łącznie</span><strong id="boardStorageTotal">-</strong></div>
         </div>
-        <p class="board-storage-note">Rozmiar danych bez narzutu bazy. Współdzielone zdjęcia są liczone raz w sumie.</p>
+        <p class="board-storage-note">Rozmiar aktualnej zawartości tablic, bez zdjęć usuniętych i zachowanych do cofania. Współdzielone zdjęcia są liczone raz w sumie.</p>
+        <p id="boardStorageRetained" class="board-storage-note"></p>
         <p id="boardStorageStatus" class="board-storage-status" role="status"></p>
         <table class="board-storage-table" aria-label="Miejsce zajmowane przez tablice">
             <thead><tr><th>Uczeń</th><th>Temat zajęć</th><th>Zapis</th><th>Zdjęcia</th><th>Razem</th></tr></thead>
@@ -2759,9 +2795,9 @@ footer {
 <script src="static/auth.js?v=20261129-teacher-session"></script>
 <script src="static/course-videos.js?v=20261014-mp6-eq"></script>
 <script src="static/admin-training.js?v=20261125-active-topics"></script>
-<script src="static/admin-teachers.js?v=20261129-assignment-panels"></script>
+<script src="static/admin-teachers.js?v=20261201-teacher-roster"></script>
 <script src="static/teacher-student-assignment.js?v=20261129-unassigned"></script>
-<script src="static/admin-board-storage.js?v=20261129-open-board"></script>
+<script src="static/admin-board-storage.js?v=20261201-storage-summary"></script>
 <script>
 const levelLabels = {
     matura_podstawowa: "Matura podstawowa",
@@ -2919,6 +2955,8 @@ const adminCatalogRequests = new Map();
 const studentWorkRequests = new Map();
 let studentProgressCache = new Map();
 let activeProgressStudentId = null;
+const boardStudentPreviewId = Number(new URLSearchParams(location.search).get('board_student')) || null;
+if(boardStudentPreviewId)document.body.classList.add('board-student-preview');
 let progressRequestId = 0;
 let activeSourceDetailKey = "";
 let activeReviewItems = [];
@@ -3899,9 +3937,9 @@ function renderStudents(){
 }
 
 async function loadStudents(){
-    const data = await apiFetch("/api/admin/students");
+    const data = await apiFetch(boardStudentPreviewId?`/api/admin/students/${boardStudentPreviewId}`:"/api/admin/students");
 
-    students = data.students;
+    students = boardStudentPreviewId ? [data.student] : data.students;
     renderStudents();
 }
 
@@ -6878,19 +6916,23 @@ async function boot(){
     isPanelAdmin = session.user.role === "admin";
     document.body.classList.toggle("teacher-panel", !isPanelAdmin);
     document.querySelectorAll('.admin-tab-btn:not([data-admin-tab="students"])').forEach(button => {button.hidden = !isPanelAdmin;});
-    if(isPanelAdmin) teacherPanel = window.DSTeachers.create({reloadStudents:loadStudents,getStudents:()=>students});
-    else window.DSTeacherAssignment.bind({reloadStudents:loadStudents});
-    if(isPanelAdmin) boardStoragePanel = window.DSBoardStorage.create();
+    if(!boardStudentPreviewId){
+        if(isPanelAdmin) teacherPanel = window.DSTeachers.create({reloadStudents:loadStudents,getStudents:()=>students});
+        else window.DSTeacherAssignment.bind({reloadStudents:loadStudents});
+        if(isPanelAdmin) boardStoragePanel = window.DSBoardStorage.create();
+    }
     settleAdminSession(true);
-    if(isPanelAdmin) void loadAnalyticsBadge();
+    if(isPanelAdmin&&!boardStudentPreviewId) void loadAnalyticsBadge();
+    if(isPanelAdmin&&!boardStudentPreviewId)void boardStoragePanel?.loadSummary?.();
 
     try {
-        if(isPanelAdmin){
+        if(isPanelAdmin&&!boardStudentPreviewId){
             try { await teacherPanel.refresh(); }
             catch(error){ showStatus(error.message || "Nie udało się wczytać nauczycieli."); }
         }
         await loadStudents();
-        if(isPanelAdmin) await Promise.all([loadSitePrices(), loadMessages()]);
+        if(boardStudentPreviewId&&students[0])await showProgress(students[0]);
+        if(isPanelAdmin&&!boardStudentPreviewId) await Promise.all([loadSitePrices(), loadMessages()]);
     } catch(error) {
         if(error?.name !== "AbortError"){
             showStatus(error.message || "Nie udało się wczytać części danych panelu.");

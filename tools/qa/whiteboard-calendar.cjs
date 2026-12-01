@@ -75,7 +75,8 @@ async function main(){
         await t.locator(`#boardLibraryList [data-board="${jan.id}"]`).click();await t.locator('#workspace').waitFor();await idle(t);
         assert.equal(await t.locator(`[data-student="${pupils[1].student.id}"]`).getAttribute('aria-selected'),'true');assert.equal(await t.locator('#boardSelect').evaluate(node=>node.value),jan.id);
         await t.goto(base+'/tablica.html');await t.locator(`#boardLibraryList [data-board="${jan.id}"]`).waitFor();
-        await t.locator('#newLibraryBoard').click();await t.locator('#boardOwner').selectOption(String(pupils[2].student.id));await t.locator('#boardTitle').fill('Dzisiejsze zajęcia');await t.locator('#saveBoardTitle').click();await t.locator('#workspace').waitFor();await idle(t);
+        await t.locator('[data-today="true"] .board-calendar-create').click();await t.locator('#chooseBoardStudent').waitFor();
+        assert.equal(await t.locator('#newBoardDialog').isVisible(),false);await t.locator(`[data-student="${pupils[2].student.id}"]`).click();await t.waitForFunction(()=>new URL(location.href).searchParams.has('board'));await idle(t);
         const createdBoard=(await api(teacher,'/api/boards/'+new URL(t.url()).searchParams.get('board')+'/info')).board;assert.equal(createdBoard.owner_id,pupils[2].student.id);
         assert.equal(await t.locator('#studentList').isVisible(),true);assert.equal(await t.locator('#boardSelect').isVisible(),true);
         const href=t.url();await t.reload();await t.locator('#workspace').waitFor();assert.equal(t.url(),href);

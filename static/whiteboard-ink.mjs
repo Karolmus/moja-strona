@@ -24,6 +24,10 @@ export function inkPath(value, finished = true){
 export function inkGeometry(value, finished = true){
     const samples = [];
     for(let i=0;i<value.points.length;i+=2) samples.push([value.points[i],value.points[i+1],value.pressures?.[i/2]??.5]);
+    if(samples.length&&samples.every(point=>Math.hypot(point[0]-samples[0][0],point[1]-samples[0][1])<=Math.max(.5,value.stroke*.35))){
+        const [x,y]=samples[0],r=Math.max(.5,value.stroke/2),n=value=>Math.round(value*100)/100;
+        return {path:`M ${n(x-r)} ${n(y)} a ${n(r)} ${n(r)} 0 1 0 ${n(2*r)} 0 a ${n(r)} ${n(r)} 0 1 0 ${n(-2*r)} 0 Z`,tip:[x,y]};
+    }
     // Keep pressure on the intermediate points that the library adds to very short strokes.
     if(value.pressure&&samples.length===2){
         const [a,b]=samples;
