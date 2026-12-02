@@ -10,7 +10,7 @@ from auth_storage import execute
 from teaching import can_manage_student
 from whiteboard_storage import (
     BoardError, MAX_IMAGE_BYTES, authorize_board, changes_since, checked_key, checked_owner,
-    create_board, rename_board, save_homework, delete_board, heartbeat, list_boards, calendar_boards, save_object, store_image, participants, move_objects, storage_usage,
+    create_board, rename_board, save_homework, delete_board, heartbeat, list_boards, calendar_boards, save_object, store_image, participants, move_objects, style_objects, storage_usage,
 )
 from whiteboard_materials import course_catalog, import_lesson, asset_file, student_tasks, import_student_tasks, lesson_selection
 from whiteboard_calculator import calculate
@@ -158,6 +158,13 @@ def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
             authorize_board(user,board_id)
             request.max_content_length=2*1024*1024
             return jsonify(move_objects(board_id,request.get_json(silent=True)))
+
+        @board.post('/<board_id>/style')
+        @guard
+        def style_selection(user,board_id):
+            authorize_board(user,board_id)
+            request.max_content_length=2*1024*1024
+            return jsonify(style_objects(board_id,request.get_json(silent=True)))
 
         @board.post("/<board_id>/calculate")
         @guard

@@ -423,6 +423,10 @@ def validate_object(value, board_id):
             if value["shape"]=="axes":
                 result["stroke"]=2
                 result.pop("lineStyle",None)
+                if 'curveColor' in value:
+                    if not isinstance(value['curveColor'],str) or not COLOR.fullmatch(value['curveColor']):
+                        raise BoardError('Nieprawidłowy kolor wykresu.')
+                    result['curveColor']=value['curveColor'].lower()
                 if 'functionRefs' in value:
                     refs=value['functionRefs']
                     if not isinstance(refs,dict) or len(refs)>24 or any(not isinstance(key,str) or not re.fullmatch(r'[a-df-wyz]',key) for key in refs):
@@ -653,20 +657,33 @@ def object_bounds(value):
 
 
 def move_objects(board_id,data):
+    return update_selection(board_id,data)
+
+
+def style_objects(board_id,data):
+    return update_selection(board_id,data,color_only=True)
+
+
+def update_selection(board_id,data,color_only=False):
     if not isinstance(data,dict) or not isinstance(data.get('items'),list) or not 1<=len(data['items'])<=MAX_OBJECTS:
         raise BoardError('Nieprawidłowe zaznaczenie.')
-    transform=data.get('transform',False)
+    transform=False if color_only else data.get('transform',False)
     if type(transform) is not bool:raise BoardError('Nieprawidłowe zaznaczenie.')
-    op_id=checked_key(data.get('op_id'));dx=0 if transform else number(data.get('dx'));dy=0 if transform else number(data.get('dy'))
-    poses={}
+    op_id=checked_key(data.get('op_id'));dx=0 if transform or color_only else number(data.get('dx'));dy=0 if transform or color_only else number(data.get('dy'))
+    poses={};styles={}
     items=[];seen=set()
     for item in data['items']:
         if not isinstance(item,dict):raise BoardError('Nieprawidłowe zaznaczenie.')
         key=checked_key(item.get('id'));version=item.get('expected_version')
         if key in seen or type(version) is not int or not 1<=version<=200000:raise BoardError('Nieprawidłowe zaznaczenie.')
-        if transform:
+        if color_only:
+            color=item.get('color');curve=item.get('curveColor',color)
+            if not isinstance(color,str) or not COLOR.fullmatch(color):raise BoardError('Nieprawidłowy kolor.')
+            if curve is not None and (not isinstance(curve,str) or not COLOR.fullmatch(curve)):raise BoardError('Nieprawidłowy kolor wykresu.')
+            styles[key]={'color':color.lower(),'curveColor':curve.lower() if curve is not None else None}
+        elif transform:
             poses[key]={'x':number(item.get('x')),'y':number(item.get('y')),'rotation':round(number(item.get('rotation',0),-360000,360000)%360,2)%360}
-        seen.add(key);items.append((key,version,hashlib.sha256(f'{op_id}:{key}'.encode()).hexdigest()[:32]))
+        seen.add(key);items.append((key,version,hashlib.sha256(f'{op_id}:{key}{":style" if color_only else ""}'.encode()).hexdigest()[:32]))
     db=get_db()
     try:
         room=execute('UPDATE wb_boards SET updated_at=updated_at WHERE id=? RETURNING revision,storage_bytes',(board_id,)).fetchone()
@@ -687,14 +704,22 @@ def move_objects(board_id,data):
         for index,(key,version,operation,record) in enumerate(previous,1):
             if record['version']!=version:raise BoardError('Zaznaczenie zmieniła inna osoba. Zaznacz je ponownie.',409)
             value={**record['object']}
-            previous_top=object_bounds(value)[1]
-            if transform:
-                value.update(poses[key])
-                if not value['rotation']:value.pop('rotation')
-            else:value.update(x=round(value['x']+dx,2),y=round(value['y']+dy,2))
-            left,top,right,_bottom=object_bounds(value)
-            if left<-.01 or right>BOARD_WIDTH+.01 or top<min(0,previous_top)-.01:
-                raise BoardError('Zaznaczenie wykracza poza granice tablicy.')
+            if color_only:
+                if value['type'] not in {'pen','line','arrow','rect','ellipse','text','formula','diagram'}:
+                    raise BoardError('Ten element nie obsługuje zmiany koloru.')
+                value['color']=styles[key]['color']
+                if value['type']=='diagram' and value['shape']=='axes':
+                    if styles[key]['curveColor'] is None:value.pop('curveColor',None)
+                    else:value['curveColor']=styles[key]['curveColor']
+            else:
+                previous_top=object_bounds(value)[1]
+                if transform:
+                    value.update(poses[key])
+                    if not value['rotation']:value.pop('rotation')
+                else:value.update(x=round(value['x']+dx,2),y=round(value['y']+dy,2))
+                left,top,right,_bottom=object_bounds(value)
+                if left<-.01 or right>BOARD_WIDTH+.01 or top<min(0,previous_top)-.01:
+                    raise BoardError('Zaznaczenie wykracza poza granice tablicy.')
             updated={**record,'object':value,'version':room['revision']+index,'last_op':operation}
             chunks[object_bucket(key)]['records'][key]=updated
             changes.append(change_from_record(key,updated))

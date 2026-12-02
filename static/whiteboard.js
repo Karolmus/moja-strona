@@ -699,6 +699,18 @@
     function commitMove(items,dx,dy,mode='normal',history=null){
         if(!dx&&!dy)return;
         const action={batch:true,op_id:id(),dx,dy,mode,history,items:items.map(item=>({...item,after:{...item.before,x:round(item.before.x+dx),y:round(item.before.y+dy)}}))};
+        commitBatch(action);
+    }
+
+    function commitTransform(items,mode='normal',history=null){
+        const fitted=M.fitTransform(items);
+        if(fitted.every(item=>JSON.stringify(item.before)===JSON.stringify(item.after))){fitted.forEach(item=>renderObject(item.id));updateSelection();return;}
+        const action={batch:true,transform:true,op_id:id(),mode,history,items:fitted};
+        commitBatch(action);
+    }
+
+    function commitBatch(action){
+        if(!action.items.length)return;
         action.items.forEach(item=>optimistic.set(item.id,clone(item.after)));
         batchRendering=true;
         try{action.items.forEach(item=>renderObject(item.id));}
@@ -706,15 +718,20 @@
         queue.push(action);backupAction(action);updateSelection();status();drain();
     }
 
-    function commitTransform(items,mode='normal',history=null){
-        const fitted=M.fitTransform(items);
-        if(fitted.every(item=>JSON.stringify(item.before)===JSON.stringify(item.after))){fitted.forEach(item=>renderObject(item.id));updateSelection();return;}
-        const action={batch:true,transform:true,op_id:id(),mode,history,items:fitted};
-        fitted.forEach(item=>optimistic.set(item.id,clone(item.after)));
-        batchRendering=true;
-        try{fitted.forEach(item=>renderObject(item.id));}
-        finally{batchRendering=false;sortNodes(imageLayer);sortNodes(layer);}
-        queue.push(action);backupAction(action);updateSelection();status();drain();
+    function recolorSelection(next){
+        if(!boardId||stopped||exporting||switchingStudent||gesture||uploads||inlineDraft||!/^#[0-9a-f]{6}$/i.test(next))return;
+        const items=[];
+        for(const key of selectionIds){
+            const before=optimistic.has(key)?optimistic.get(key):records.get(key)?.object;
+            if(!before||!['pen','line','arrow','rect','ellipse','text','formula','diagram'].includes(before.type))continue;
+            const axes=before.type==='diagram'&&before.shape==='axes';
+            if(before.color===next&&(!axes||before.curveColor===next))continue;
+            const pending=optimistic.has(key)?[...queue].reverse().find(action=>actionTouches(action,key)):null;
+            if(optimistic.has(key)&&!pending){toast('Poczekaj na zapisanie zaznaczenia.');return;}
+            items.push({id:key,before:clone(before),after:{...clone(before),color:next,...(axes?{curveColor:next}:{})},
+                version:pending?0:records.get(key).version,...(pending?{dependsOn:pending.op_id}:{})});
+        }
+        commitBatch({batch:true,style:true,op_id:id(),mode:'normal',history:null,items});
     }
 
     function beginRotation(){
@@ -1303,10 +1320,11 @@
                 if(!group.getParent())return;
                 const curve=new Konva.Group({clipX:0,clipY:0,clipWidth:value.width,clipHeight:value.height,name:'function-curve'});
                 const definitions=functionDefinitions(group.getParent().id(),value);
-                window.DSWhiteboardFunctions.asymptotes(value,definitions).forEach(x=>curve.add(new Konva.Line({points:[x,0,x,value.height],stroke:'#7b8491',strokeWidth:1,dash:[5,5],listening:false,name:'vertical-asymptote'})));
-                window.DSWhiteboardFunctions.curve(value,definitions).forEach(points=>curve.add(new Konva.Line({points,stroke:'#702fa0',strokeWidth:2,lineCap:'round',lineJoin:'round',hitStrokeWidth:12})));
+                const curveColor=value.curveColor||'#702fa0';
+                window.DSWhiteboardFunctions.asymptotes(value,definitions).forEach(x=>curve.add(new Konva.Line({points:[x,0,x,value.height],stroke:value.curveColor||'#7b8491',strokeWidth:1,dash:[5,5],listening:false,name:'vertical-asymptote'})));
+                window.DSWhiteboardFunctions.curve(value,definitions).forEach(points=>curve.add(new Konva.Line({points,stroke:curveColor,strokeWidth:2,lineCap:'round',lineJoin:'round',hitStrokeWidth:12})));
                 const formula=window.DSWhiteboardFunctions.compile(value.expression,definitions,value.functionName||'f');
-                return formulaFor({tex:`${value.functionName||'f'}(x)=${formula.tex}`,fontSize:18,color:'#702fa0'}).then(image=>{
+                return formulaFor({tex:`${value.functionName||'f'}(x)=${formula.tex}`,fontSize:18,color:curveColor}).then(image=>{
                     if(!group.getParent())return;
                     const fit=Math.min(1,(value.width-20)/image.width);
                     curve.add(new Konva.Image({image,x:Math.max(10,value.width-image.width*fit-10),y:6,width:image.width*fit,height:image.height*fit,listening:false,name:'graph-formula'}));
@@ -1581,11 +1599,14 @@
         try {
             await (backupWrites.get(action)||backupAction(action));if(stopped)return;
             if(action.batch){
-                const result=await request(`${endpoint()}/move`,{method:'POST',body:JSON.stringify({op_id:action.op_id,dx:action.dx,dy:action.dy,...(action.transform?{transform:true}:{}),
-                    items:action.items.map(item=>({id:item.id,expected_version:item.version,...(action.transform?{x:item.after.x,y:item.after.y,rotation:item.after.rotation||0}:{})}))})});
+                const result=await request(`${endpoint()}/${action.style?'style':'move'}`,{method:'POST',body:JSON.stringify({op_id:action.op_id,
+                    ...(action.style?{}:{dx:action.dx,dy:action.dy,...(action.transform?{transform:true}:{})}),
+                    items:action.items.map(item=>({id:item.id,expected_version:item.version,...(action.style
+                        ?{color:item.after.color,...(item.after.type==='diagram'&&item.after.shape==='axes'?{curveColor:item.after.curveColor??null}:{})}
+                        :action.transform?{x:item.after.x,y:item.after.y,rotation:item.after.rotation||0}:{})}))})});
                 queue.shift();const updated=settlePending(action,result.changes);applyChanges(result.changes);
                 const versions=new Map(result.changes.map(change=>[change.id,change.version]));
-                const entry={batch:true,transform:!!action.transform,dx:action.dx,dy:action.dy,items:action.items.map(item=>({...item,version:versions.get(item.id)}))};
+                const entry={batch:true,transform:!!action.transform,style:!!action.style,dx:action.dx,dy:action.dy,items:action.items.map(item=>({...item,version:versions.get(item.id)}))};
                 if(action.mode==='normal'){undo.push(entry);if(undo.length>150)undo.shift();redo.length=0;}
                 else if(action.mode==='undo')redo.push({...action.history,items:action.history.items.map(item=>({...item,version:versions.get(item.id)}))});
                 else undo.push({...action.history,items:action.history.items.map(item=>({...item,version:versions.get(item.id)}))});
@@ -1648,6 +1669,8 @@
             if(entry.items.some(item=>records.get(item.id)?.version!==item.version)){
                 toast('Obiekty zmieniła inna osoba. Zaznacz je ponownie.');status();return;
             }
+            if(entry.style){commitBatch({batch:true,style:true,op_id:id(),mode:isRedo?'redo':'undo',history:entry,
+                items:entry.items.map(item=>({id:item.id,before:clone(records.get(item.id).object),after:clone(isRedo?item.after:item.before),version:item.version}))});return;}
             if(entry.transform){commitTransform(entry.items.map(item=>({id:item.id,before:clone(records.get(item.id).object),after:clone(isRedo?item.after:item.before),version:item.version})),isRedo?'redo':'undo',entry);return;}
             commitMove(entry.items.map(item=>({id:item.id,before:clone(records.get(item.id).object),version:item.version})),
                 entry.dx*(isRedo?1:-1),entry.dy*(isRedo?1:-1),isRedo?'redo':'undo',entry);return;
@@ -2699,12 +2722,13 @@
                 else if(!$("submitMath").disabled)void submitFormula({preventDefault(){}});
             }
         },true);
-        const chooseColor = next => {
-            color=next;
+        const chooseColor = (next,apply=true) => {
+            color=next.toLowerCase();
             document.querySelectorAll("[data-color]").forEach(button=>button.setAttribute("aria-pressed",String(button.dataset.color===color)));
             $("customColor").value=color;
             $("currentColor").style.background=color;
             positionLocalPointer();
+            if(apply)recolorSelection(color);
         };
         const palette=$("colorPalette");
         palette.addEventListener('beforetoggle',event=>{
@@ -2714,7 +2738,8 @@
             palette.style.top=`${Math.min(innerHeight-180,rect.bottom+8)}px`;
         });
         document.querySelectorAll("[data-color]").forEach(button=>button.addEventListener("click",()=>{chooseColor(button.dataset.color);if(palette.matches(':popover-open'))palette.hidePopover();}));
-        $("customColor").addEventListener("input",event=>chooseColor(event.target.value));
+        $("customColor").addEventListener("input",event=>chooseColor(event.target.value,false));
+        $("customColor").addEventListener("change",event=>recolorSelection(event.target.value.toLowerCase()));
         $("strokeWidth").addEventListener('input',()=>{
             stroke=[1,2,3,4,6,8,12][Number($("strokeWidth").value)];
             $("strokeValue").textContent=String(stroke);$("strokeWidth").setAttribute('aria-valuetext',String(stroke));

@@ -48,7 +48,7 @@ class WhiteboardTests(TestCase):
 
     def test_all_routes_are_admin_only_including_images_and_presence(self):
         routes = [("get", "/api/admin/boards"), ("post", "/api/admin/boards"),
-                  ("get", self.path), ("post", self.path+"/objects"),
+                  ("get", self.path), ("post", self.path+"/objects"), ("post", self.path+"/style"),
                   ("post", self.path+"/presence"), ("post", self.path+"/images"),
                   ("get", self.path+"/images/"+"a"*32)]
         for method, path in routes:
@@ -389,7 +389,7 @@ class WhiteboardTests(TestCase):
         move={'op_id':secrets.token_hex(16),'dx':-350,'dy':0,'items':[{'id':r['id'],'expected_version':r['version']} for r in rotated]}
         self.assertEqual(self.client.post(self.path+'/move',json=move,headers=self.admin).status_code,400)
 
-    def test_large_selection_exceeds_default_form_limit_but_moves_as_one_request(self):
+    def test_large_selection_exceeds_default_form_limit_but_moves_and_recolors_in_batches(self):
         from whiteboard_storage import save_object
         from auth_storage import get_db
         items=[]
@@ -403,6 +403,74 @@ class WhiteboardTests(TestCase):
         result=self.client.post(self.path+'/move',headers=self.admin,json=data)
         self.assertEqual(result.status_code,200,result.get_json())
         self.assertEqual(len(result.get_json()['changes']),700)
+        colored=self.client.post(self.path+'/style',headers=self.admin,json={'op_id':secrets.token_hex(16),'items':[
+            {'id':row['id'],'expected_version':row['version'],'color':'#DC2626'} for row in result.get_json()['changes']]})
+        self.assertEqual(colored.status_code,200,colored.get_json())
+        self.assertEqual(len(colored.get_json()['changes']),700)
+        self.assertTrue(all(row['object']['color']=='#dc2626' for row in colored.get_json()['changes']))
+
+    def test_selection_color_is_atomic_retry_safe_persistent_and_does_not_change_geometry(self):
+        values=[self.value(),{**self.value(),'type':'line'},
+            {'type':'text','x':100,'y':200,'color':'#202631','fontSize':24,'text':'Notatka'},
+            {'type':'formula','x':100,'y':300,'width':200,'height':40,'color':'#202631','tex':'x^2','fontSize':24},
+            {'type':'diagram','shape':'axes','x':100,'y':400,'width':448,'height':392,'color':'#202631','stroke':2,'expression':'x^2','functionName':'f'},
+            {'type':'diagram','shape':'number-line','x':100,'y':900,'width':448,'height':56,'color':'#202631','stroke':2}]
+        rows=[self.post(self.change(value)).get_json()['change'] for value in values]
+        data={'op_id':secrets.token_hex(16),'items':[{'id':row['id'],'expected_version':row['version'],'color':'#DC2626'} for row in rows]}
+        response=self.client.post(self.path+'/style',headers=self.admin,json=data)
+        self.assertEqual(response.status_code,200,response.get_json());colored=response.get_json()['changes']
+        for old,new in zip(rows,colored):
+            expected={**old['object'],'color':'#dc2626'}
+            if expected.get('shape')=='axes':expected['curveColor']='#dc2626'
+            self.assertEqual(new['object'],expected);self.assertEqual(new['order'],old['order'])
+        self.assertEqual(self.client.post(self.path+'/style',headers=self.admin,json=data).get_json()['changes'],colored)
+        with app.app_context():init_auth_db()
+        self.assertEqual(self.client.get(self.path,headers=self.admin).get_json()['changes'],colored)
+        restored=self.client.post(self.path+'/style',headers=self.admin,json={'op_id':secrets.token_hex(16),'items':[
+            {'id':new['id'],'expected_version':new['version'],'color':old['object']['color'],**({'curveColor':None} if old['object'].get('shape')=='axes' else {})}
+            for old,new in zip(rows,colored)]})
+        self.assertEqual(restored.status_code,200,restored.get_json())
+        self.assertEqual([row['object'] for row in restored.get_json()['changes']],[row['object'] for row in rows])
+
+    def test_selection_color_rejects_stale_versions_bad_colors_and_protected_objects_without_partial_changes(self):
+        first=self.post(self.change()).get_json()['change'];second=self.post(self.change()).get_json()['change']
+        data={'op_id':secrets.token_hex(16),'items':[{'id':row['id'],'expected_version':row['version'],'color':'#dc2626'} for row in [first,second]]}
+        newer=self.post(self.change({**second['object'],'color':'#2563eb'},second['id'],second['version'])).get_json()['change']
+        snapshot=self.client.get(self.path,headers=self.admin).get_json()
+        self.assertEqual(self.client.post(self.path+'/style',headers=self.admin,json=data).status_code,409)
+        for bad in [None,True,[],{},'#fff','red','#ffffff00','url(x)']:
+            invalid={**data,'items':[{**data['items'][0],'color':bad}]}
+            self.assertEqual(self.client.post(self.path+'/style',headers=self.admin,json=invalid).status_code,400)
+        self.assertEqual(self.client.get(self.path,headers=self.admin).get_json()['changes'],snapshot['changes'])
+        image_id=self.client.post(self.path+'/images',headers=self.admin,data=self.image()).get_json()['image_id']
+        protected=[{'type':'image','imageId':image_id,'x':0,'y':0,'width':200,'height':100},
+            {'type':'header','x':0,'y':0,'width':840,'height':56,'color':'#202631','title':'Lekcja 1'},
+            {**self.value(),'type':'erase'},
+            {'type':'calculator','x':0,'y':0,'width':248,'height':362,'color':'#202631'}]
+        for value in protected:
+            row=self.post(self.change(value)).get_json()['change'];before=self.client.get(self.path,headers=self.admin).get_json()
+            request={**data,'op_id':secrets.token_hex(16),'items':[data['items'][0],{'id':row['id'],'expected_version':row['version'],'color':'#dc2626'}]}
+            self.assertEqual(self.client.post(self.path+'/style',headers=self.admin,json=request).status_code,400)
+            after=self.client.get(self.path,headers=self.admin).get_json();self.assertEqual(after['changes'],before['changes']);self.assertEqual(after['board']['revision'],before['board']['revision'])
+
+    def test_selection_color_respects_student_and_permanent_link_access(self):
+        own=self.own_board();row=self.client.post(own+'/objects',headers=self.student,json=self.change()).get_json()['change']
+        data={'op_id':secrets.token_hex(16),'items':[{'id':row['id'],'expected_version':row['version'],'color':'#dc2626'}]}
+        changed=self.client.post(own+'/style',headers=self.student,json=data);self.assertEqual(changed.status_code,200,changed.get_json())
+        self.assertEqual(self.client.post(self.path+'/style',headers=self.student,json=data).status_code,403)
+        token=self.client.post(f'/api/boards/students/{self.student_id}/access-link',headers=self.admin,json={}).get_json()['token']
+        changed=changed.get_json()['changes'][0]
+        data={'op_id':secrets.token_hex(16),'items':[{'id':changed['id'],'expected_version':changed['version'],'color':'#15803d'}]}
+        self.assertEqual(self.client.post(own+'/style',headers={'X-Board-Access':token},json=data).status_code,200)
+        self.assertEqual(self.client.post(self.path.replace('/api/admin/','/api/')+'/style',headers={'X-Board-Access':token},json=data).status_code,403)
+
+    def test_graph_curve_color_is_validated_and_survives_normal_graph_edits(self):
+        value={'type':'diagram','shape':'axes','x':100,'y':100,'width':448,'height':392,'color':'#202631','curveColor':'#ABCDEF','expression':'x^2','functionName':'f'}
+        row=self.post(self.change(value)).get_json()['change'];self.assertEqual(row['object']['curveColor'],'#abcdef')
+        updated=self.post(self.change({**row['object'],'expression':'2*x'},row['id'],row['version']))
+        self.assertEqual(updated.get_json()['change']['object']['curveColor'],'#abcdef')
+        for bad in [None,True,'red','#abc','url(x)']:
+            self.assertEqual(self.post(self.change({**value,'curveColor':bad})).status_code,400)
 
     def test_stale_edits_and_undo_cannot_overwrite_another_person(self):
         payload = self.change()
