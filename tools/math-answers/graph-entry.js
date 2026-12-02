@@ -2,22 +2,22 @@ import {
   create, parseDependencies, addDependencies, subtractDependencies,
   multiplyDependencies, divideDependencies, powDependencies, unaryMinusDependencies,
   unaryPlusDependencies, sqrtDependencies, cbrtDependencies, absDependencies,
-  sinDependencies, cosDependencies, tanDependencies, logDependencies, log10Dependencies,
+  sinDependencies, cosDependencies, tanDependencies, cotDependencies, logDependencies, log10Dependencies,
   expDependencies, piDependencies, eDependencies
 } from 'mathjs/number';
 
 const math = create({parseDependencies, addDependencies, subtractDependencies,
   multiplyDependencies, divideDependencies, powDependencies, unaryMinusDependencies,
   unaryPlusDependencies, sqrtDependencies, cbrtDependencies, absDependencies,
-  sinDependencies, cosDependencies, tanDependencies, logDependencies, log10Dependencies,
+  sinDependencies, cosDependencies, tanDependencies, cotDependencies, logDependencies, log10Dependencies,
   expDependencies, piDependencies, eDependencies});
-const functions={sqrt:[1],cbrt:[1],abs:[1],sin:[1],cos:[1],tan:[1],log:[1,2],log10:[1],exp:[1]};
+const functions={sqrt:[1],cbrt:[1],abs:[1],sin:[1],cos:[1],tan:[1],cot:[1],log:[1,2],log10:[1],exp:[1]};
 const operators=new Set(['+','-','*','/','^']);
 
 function latexInput(value){
   let text=value.replace(/^\$([\s\S]*)\$$/,'$1').replace(/\\(?:left|right)\b/g,'')
     .replace(/\\(?:lvert|rvert|vert)\b/g,'|').replace(/\\(?:cdot|times)\b/g,'*').replace(/\\div\b/g,'/')
-    .replace(/\\pi\b/g,'pi').replace(/\\[,;!:]/g,'').replace(/\\(?:sin|cos|tan|tg|ln|log|exp)\b/g,match=>match.slice(1));
+    .replace(/\\pi\b/g,'pi').replace(/\\[,;!:]/g,'').replace(/\\(?:sin|cos|tan|cot|ctg|tg|ln|log|exp)\b/g,match=>match.slice(1));
   let i=0;
   const group=()=>{
     while(/\s/.test(text[i]||'')&&i<text.length)i++;
@@ -67,7 +67,7 @@ export function normalize(value){
   let raw=String(value).trim();if(!raw||raw.length>200)throw new Error('Sprawdź wzór funkcji.');
   const text=absoluteBars(latexInput(raw)).replace(/^(?:[a-z]\s*\(\s*x\s*\)|y)\s*=\s*/i,'')
     .replace(/[−–]/g,'-').replace(/[×·]/g,'*').replace(/²/g,'^2').replace(/³/g,'^3')
-    .replace(/(\d),(?=\d)/g,'$1.').replace(/;/g,',').replace(/\bln\b/g,'log').replace(/\btg\b/g,'tan')
+    .replace(/(\d),(?=\d)/g,'$1.').replace(/;/g,',').replace(/\bln\b/g,'log').replace(/\btg\b/g,'tan').replace(/\bctg\b/g,'cot')
     .replace(/√/g,'sqrt').replace(/∛/g,'cbrt').replace(/π/g,'pi').replace(/\bx\s*\(/g,'x*(');
   if(!text||text.length>200)throw new Error('Sprawdź wzór funkcji.');
   return text;
@@ -88,7 +88,7 @@ export function compile(value,definitions={},ownName=null,stack=[],context={memo
     if(node.isParenthesisNode)return visit(node.content,depth+1);
     if(node.isOperatorNode&&operators.has(node.op)){node.args.forEach(arg=>visit(arg,depth+1));return;}
     if(node.isFunctionNode&&Object.hasOwn(functions,node.name)&&functions[node.name].includes(node.args.length)){
-      if(node.name==='tan'){const arg=affine(node.args[0]);if(arg&&arg[0])tangents.push(arg);}
+      if(node.name==='tan'||node.name==='cot'){const arg=affine(node.args[0]);if(arg&&arg[0])tangents.push(node.name==='cot'?[arg[0],arg[1]+Math.PI/2]:arg);}
       node.args.forEach(arg=>visit(arg,depth+1));return;
     }
     if(node.isFunctionNode&&/^[a-df-wyz]$/.test(node.name)&&Object.hasOwn(definitions,node.name)&&node.args.length===1){

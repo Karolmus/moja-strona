@@ -5,7 +5,7 @@
     function ensure(){
         if(window.DeltaSigmaGraph)return Promise.resolve();
         if(!loading)loading=new Promise((resolve,reject)=>{
-            const script=document.createElement('script');script.src='static/lib/mathjs/graph.min.js?v=20261129-absolute-latex';
+            const script=document.createElement('script');script.src='static/lib/mathjs/graph.min.js?v=20261202-cotangent';
             script.onload=resolve;script.onerror=()=>{script.remove();loading=null;reject(new Error('Nie udało się wczytać wykresu.'));};
             document.head.appendChild(script);
         });

@@ -18,7 +18,7 @@ test('stable drawing order never mutates the Konva child list',()=>{
     let mutations=0;
     const layer={},nodes=new Map(),records=new Map();
     for(let i=0;i<1000;i++){nodes.set('n'+i,{getLayer:()=>layer,zIndex(value){if(value===undefined)return i;mutations++;}});records.set('n'+i,{order:i+1});}
-    const context={nodes,records,selectionBox:null,transformer:{getLayer:()=>null,moveToTop(){}}};vm.createContext(context);
+    const context={nodes,records,selectionBox:null,vertexHandles:null,transformer:{getLayer:()=>null,moveToTop(){}}};vm.createContext(context);
     vm.runInContext(code('sortNodes')+'\nsortNodes(testLayer);',Object.assign(context,{testLayer:layer}));
     assert.equal(mutations,0);
 });

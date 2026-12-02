@@ -349,6 +349,33 @@ def number(value, low=-100000, high=100000):
     return round(value, 2)
 
 
+def validate_graph_function(value):
+    if not isinstance(value,dict):raise BoardError('Nieprawidłowa funkcja.')
+    name=value.get('functionName','f')
+    if not isinstance(name,str) or not re.fullmatch(r'[a-df-wyz]',name):
+        raise BoardError('Nieprawidłowe oznaczenie funkcji.')
+    expression=value.get('expression')
+    if not isinstance(expression,str) or len(expression)>200 or not re.fullmatch(r'[0-9a-zA-Z\s+*/^().,;−–²³√∛-]+',expression):
+        raise BoardError('Sprawdź wzór funkcji.')
+    for match in re.finditer(r'[a-zA-Z]+(?:10)?',expression):
+        token=match.group()
+        if token not in {'x','e','pi','sqrt','cbrt','abs','sin','cos','tan','cot','log','log10','ln','exp'} and not re.fullmatch(r'[a-df-wyz]',token):
+            raise BoardError('Sprawdź wzór funkcji.')
+        if re.fullmatch(r'[a-df-wyz]',token) and not re.match(r'\s*\(',expression[match.end():]):
+            raise BoardError('Sprawdź wzór funkcji.')
+    result={'functionName':name,'expression':expression.strip()}
+    if 'functionRefs' in value:
+        refs=value['functionRefs']
+        if not isinstance(refs,dict) or len(refs)>24 or any(not isinstance(key,str) or not re.fullmatch(r'[a-df-wyz]',key) for key in refs):
+            raise BoardError('Nieprawidłowe powiązania funkcji.')
+        result['functionRefs']={key:checked_key(target) for key,target in refs.items()}
+    return result
+
+
+def graph_functions(value):
+    return ([value] if value and value.get('expression') else [])+(value.get('functions',[]) if value else [])
+
+
 def validate_object(value, board_id):
     if not isinstance(value, dict):
         raise BoardError("Nieprawidłowy obiekt.")
@@ -416,12 +443,21 @@ def validate_object(value, board_id):
             if not isinstance(value.get("shape"), str) or value["shape"] not in DIAGRAMS:
                 raise BoardError("Nieprawidłowa figura.")
             result["shape"] = value["shape"]
+            if 'vertices' in value:
+                count={'triangle':6,'right-triangle':6,'angle':6,'diamond':8,'parallelogram':8,'trapezoid':8,'right-trapezoid':8,'plane':8}.get(value['shape'])
+                vertices=value['vertices']
+                if not count or not isinstance(vertices,list) or len(vertices)!=count:raise BoardError('Nieprawidłowe wierzchołki figury.')
+                if any(type(n) not in {int,float} or not math.isfinite(n) or not 0<=n<=1 for n in vertices):raise BoardError('Nieprawidłowe wierzchołki figury.')
+                result['vertices']=[round(n,6) for n in vertices]
+            for flag,shapes in [('showRadius',{'cylinder','cone','sphere'}),('showHeight',{'cylinder','cone'}),('diagonal',{'cube','cuboid'})]:
+                if flag in value:
+                    if type(value[flag]) is not bool or value['shape'] not in shapes:raise BoardError('Nieprawidłowe oznaczenia bryły.')
+                    result[flag]=value[flag]
             if "dimensions" in value:
                 if type(value["dimensions"]) is not bool or value["shape"] not in {"cylinder","cone","sphere"}:
                     raise BoardError("Nieprawidłowe oznaczenia bryły.")
                 result["dimensions"]=value["dimensions"]
             if value["shape"]=="axes":
-                result["stroke"]=2
                 result.pop("lineStyle",None)
                 if 'curveColor' in value:
                     if not isinstance(value['curveColor'],str) or not COLOR.fullmatch(value['curveColor']):
@@ -440,20 +476,15 @@ def validate_object(value, board_id):
                 result["xStep"] = number(value.get("xStep",1), .01, 100000)
                 result["yStep"] = number(value.get("yStep",1), .01, 100000)
             if value["shape"] == "axes" and "expression" in value:
-                name=value.get("functionName","f")
-                if not isinstance(name,str) or not re.fullmatch(r"[a-df-wyz]",name):
-                    raise BoardError("Nieprawidłowe oznaczenie funkcji.")
-                result["functionName"]=name
-                expression=value["expression"]
-                if not isinstance(expression,str) or len(expression)>200 or not re.fullmatch(r"[0-9a-zA-Z\s+*/^().,;−–²³√∛-]+",expression):
-                    raise BoardError("Sprawdź wzór funkcji.")
-                names=re.findall(r"[a-zA-Z]+(?:10)?",expression)
-                if any(name not in {"x","e","pi","sqrt","cbrt","abs","sin","cos","tan","log","log10","ln","exp"} and not re.fullmatch(r"[a-df-wyz]",name) for name in names):
-                    raise BoardError("Sprawdź wzór funkcji.")
-                for match in re.finditer(r"[a-zA-Z]+(?:10)?",expression):
-                    if re.fullmatch(r"[a-df-wyz]",match.group()) and not re.match(r"\s*\(",expression[match.end():]):
-                        raise BoardError("Sprawdź wzór funkcji.")
-                result["expression"]=expression.strip()
+                result.update(validate_graph_function(value))
+            if 'functions' in value:
+                extra=value['functions']
+                if value['shape']!='axes' or not isinstance(extra,list) or len(extra)>11 or extra and not result.get('expression'):
+                    raise BoardError('Na jednym wykresie można umieścić do 12 funkcji.')
+                if extra:
+                    result['functions']=[{'functionRefs':{},**validate_graph_function(fn)} for fn in extra]
+                    names=[fn.get('functionName','f') for fn in graph_functions(result)]
+                    if len(set(names))!=len(names):raise BoardError('Funkcje na jednym wykresie muszą mieć różne oznaczenia.')
         elif kind == "calculator":
             for name in ["expression", "result"]:
                 text = value.get(name, "")
@@ -517,26 +548,25 @@ def participants(board_id):
 
 def validate_scoped_functions(graphs,object_id,value):
     graphs={**graphs,object_id:value}
-    legacy={v.get('functionName','f'):key for key,v in graphs.items() if v.get('expression') and 'functionRefs' not in v}
+    legacy={fn.get('functionName','f'):key for key,v in graphs.items() for fn in graph_functions(v) if 'functionRefs' not in fn}
     names={};visited=set()
-    def visit(key,path):
-        if key in path:raise BoardError('Definicje funkcji nie mogą tworzyć cyklu.')
+    def visit(key,name,path):
+        identity=(key,name)
+        if identity in path:raise BoardError('Definicje funkcji nie mogą tworzyć cyklu.')
         if len(path)>16:raise BoardError('Zbyt wiele zależności funkcji.')
-        current=graphs.get(key)
+        current=next((fn for fn in graph_functions(graphs.get(key)) if fn.get('functionName','f')==name),None)
         if not current or not current.get('expression'):raise BoardError('Nie znaleziono funkcji źródłowej.')
-        name=current.get('functionName','f')
-        if name in names and names[name]!=key:raise BoardError('Powiązane funkcje mają powtarzające się nazwy.')
-        names[name]=key
-        if key in visited:return
+        if name in names and names[name]!=identity:raise BoardError('Powiązane funkcje mają powtarzające się nazwy.')
+        names[name]=identity
+        if identity in visited:return
         refs=set(re.findall(r'\b([a-df-wyz])\s*\(',current['expression']))
         bindings=current.get('functionRefs') if 'functionRefs' in current else {name:legacy.get(name) for name in refs}
         if set(bindings)!=refs:raise BoardError('Sprawdź powiązania funkcji.')
         for label,target in bindings.items():
-            source=graphs.get(target)
-            if not source or source.get('functionName','f')!=label:raise BoardError(f'Nie znaleziono funkcji {label}(x).')
-            visit(target,path|{key})
-        visited.add(key)
-    visit(object_id,set())
+            if not any(fn.get('functionName','f')==label for fn in graph_functions(graphs.get(target))):raise BoardError(f'Nie znaleziono funkcji {label}(x).')
+            visit(target,label,path|{identity})
+        visited.add(identity)
+    for fn in graph_functions(value):visit(object_id,fn.get('functionName','f'),set())
 
 
 def validate_function_links(board_id, object_id, value, previous):
@@ -544,14 +574,15 @@ def validate_function_links(board_id, object_id, value, previous):
         return
     old=(previous or {}).get("object") or {}
     name=value.get("functionName","f")
-    if old.get("expression")==value["expression"] and old.get("functionName","f")==name and old.get('functionRefs')==value.get('functionRefs') and ('functionRefs' in old)==('functionRefs' in value):
+    if old.get("expression")==value["expression"] and old.get("functionName","f")==name and old.get('functionRefs')==value.get('functionRefs') and ('functionRefs' in old)==('functionRefs' in value) and old.get('functions')==value.get('functions'):
         return
-    if 'functionRefs' in value and not value['functionRefs'] and not re.search(r'\b[a-df-wyz]\s*\(',value['expression']) and (not old.get('expression') or 'functionRefs' in old and old.get('functionName','f')==name):
+    if not value.get('functions') and not old.get('functions') and 'functionRefs' in value and not value['functionRefs'] and not re.search(r'\b[a-df-wyz]\s*\(',value['expression']) and (not old.get('expression') or 'functionRefs' in old and old.get('functionName','f')==name):
         return
     graphs={change['id']:change['object'] for change in board_records(board_id) if change['object'] and change['object'].get('shape')=='axes'}
-    if old.get('expression') and old.get('functionName','f')!=name and any(object_id in graph.get('functionRefs',{}).values() for key,graph in graphs.items() if key!=object_id):
+    removed={fn.get('functionName','f') for fn in graph_functions(old)}-{fn.get('functionName','f') for fn in graph_functions(value)}
+    if any(fn.get('functionRefs',{}).get(label)==object_id for key,graph in graphs.items() if key!=object_id for fn in graph_functions(graph) for label in removed):
         raise BoardError('Poprzednie oznaczenie jest używane przez inny wykres.')
-    if 'functionRefs' in value:
+    if 'functionRefs' in value or value.get('functions'):
         validate_scoped_functions(graphs,object_id,value);return
     definitions={}
     for key,other in graphs.items():
@@ -661,29 +692,34 @@ def move_objects(board_id,data):
 
 
 def style_objects(board_id,data):
-    return update_selection(board_id,data,color_only=True)
+    return update_selection(board_id,data,style_only=True)
 
 
-def update_selection(board_id,data,color_only=False):
+def update_selection(board_id,data,style_only=False):
     if not isinstance(data,dict) or not isinstance(data.get('items'),list) or not 1<=len(data['items'])<=MAX_OBJECTS:
         raise BoardError('Nieprawidłowe zaznaczenie.')
-    transform=False if color_only else data.get('transform',False)
+    transform=False if style_only else data.get('transform',False)
     if type(transform) is not bool:raise BoardError('Nieprawidłowe zaznaczenie.')
-    op_id=checked_key(data.get('op_id'));dx=0 if transform or color_only else number(data.get('dx'));dy=0 if transform or color_only else number(data.get('dy'))
+    op_id=checked_key(data.get('op_id'));dx=0 if transform or style_only else number(data.get('dx'));dy=0 if transform or style_only else number(data.get('dy'))
     poses={};styles={}
     items=[];seen=set()
     for item in data['items']:
         if not isinstance(item,dict):raise BoardError('Nieprawidłowe zaznaczenie.')
         key=checked_key(item.get('id'));version=item.get('expected_version')
         if key in seen or type(version) is not int or not 1<=version<=200000:raise BoardError('Nieprawidłowe zaznaczenie.')
-        if color_only:
-            color=item.get('color');curve=item.get('curveColor',color)
-            if not isinstance(color,str) or not COLOR.fullmatch(color):raise BoardError('Nieprawidłowy kolor.')
-            if curve is not None and (not isinstance(curve,str) or not COLOR.fullmatch(curve)):raise BoardError('Nieprawidłowy kolor wykresu.')
-            styles[key]={'color':color.lower(),'curveColor':curve.lower() if curve is not None else None}
+        if style_only:
+            style={}
+            if 'color' in item:
+                color=item['color'];curve=item.get('curveColor',color)
+                if not isinstance(color,str) or not COLOR.fullmatch(color):raise BoardError('Nieprawidłowy kolor.')
+                if curve is not None and (not isinstance(curve,str) or not COLOR.fullmatch(curve)):raise BoardError('Nieprawidłowy kolor wykresu.')
+                style.update(color=color.lower(),curveColor=curve.lower() if curve is not None else None)
+            if 'stroke' in item:style['stroke']=number(item['stroke'],.5,20)
+            if not style:raise BoardError('Nieprawidłowy styl.')
+            styles[key]=style
         elif transform:
             poses[key]={'x':number(item.get('x')),'y':number(item.get('y')),'rotation':round(number(item.get('rotation',0),-360000,360000)%360,2)%360}
-        seen.add(key);items.append((key,version,hashlib.sha256(f'{op_id}:{key}{":style" if color_only else ""}'.encode()).hexdigest()[:32]))
+        seen.add(key);items.append((key,version,hashlib.sha256(f'{op_id}:{key}{":style" if style_only else ""}'.encode()).hexdigest()[:32]))
     db=get_db()
     try:
         room=execute('UPDATE wb_boards SET updated_at=updated_at WHERE id=? RETURNING revision,storage_bytes',(board_id,)).fetchone()
@@ -704,13 +740,18 @@ def update_selection(board_id,data,color_only=False):
         for index,(key,version,operation,record) in enumerate(previous,1):
             if record['version']!=version:raise BoardError('Zaznaczenie zmieniła inna osoba. Zaznacz je ponownie.',409)
             value={**record['object']}
-            if color_only:
+            if style_only:
                 if value['type'] not in {'pen','line','arrow','rect','ellipse','text','formula','diagram'}:
-                    raise BoardError('Ten element nie obsługuje zmiany koloru.')
-                value['color']=styles[key]['color']
-                if value['type']=='diagram' and value['shape']=='axes':
-                    if styles[key]['curveColor'] is None:value.pop('curveColor',None)
-                    else:value['curveColor']=styles[key]['curveColor']
+                    raise BoardError('Ten element nie obsługuje zmiany stylu.')
+                style=styles[key]
+                if 'stroke' in style:
+                    if value['type'] in {'text','formula'}:raise BoardError('Ten element nie obsługuje zmiany grubości.')
+                    value['stroke']=style['stroke']
+                if 'color' in style:
+                    value['color']=style['color']
+                    if value['type']=='diagram' and value['shape']=='axes':
+                        if style['curveColor'] is None:value.pop('curveColor',None)
+                        else:value['curveColor']=style['curveColor']
             else:
                 previous_top=object_bounds(value)[1]
                 if transform:

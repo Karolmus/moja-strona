@@ -49,7 +49,7 @@
             x:Math.min(start.x,end.x), y:Math.min(start.y,end.y),
             width:Math.max(1,Math.abs(end.x-start.x)), height:Math.max(1,Math.abs(end.y-start.y)), color, stroke
         };
-        return {type:tool, x:start.x, y:start.y, points:[0,0,dx,dy], color, stroke};
+        return {type:tool==='vector'?'arrow':tool, x:start.x, y:start.y, points:[0,0,dx,dy], color, stroke};
     }
     function zoomAround(position, oldScale, newScale, anchor){
         const scale = Math.max(.15, Math.min(4,newScale));
@@ -106,7 +106,60 @@
         const dx=Math.max(-left,Math.min(0,boardWidth-right)),dy=Math.max(0,...items.map((item,i)=>Math.min(0,bounds(item.before).y)-boxes[i].y));
         return items.map(item=>({...item,after:{...item.after,x:Math.round((item.after.x+dx)*100)/100,y:Math.round((item.after.y+dy)*100)/100}}));
     }
+    function reshapeFigure(value,vertices){
+        const xs=vertices.filter((_,i)=>!(i%2)).map(n=>n*value.width),ys=vertices.filter((_,i)=>i%2).map(n=>n*value.height);
+        const left=Math.min(...xs),top=Math.min(...ys),width=Math.max(1,Math.max(...xs)-left),height=Math.max(1,Math.max(...ys)-top);
+        const angle=(value.rotation||0)*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle),round=n=>Math.round(n*100)/100;
+        return {...value,x:round(value.x+left*c-top*s),y:round(value.y+left*s+top*c),width:round(width),height:round(height),
+            vertices:vertices.map((n,i)=>Math.round(((n*(i%2?value.height:value.width)-(i%2?top:left))/(i%2?height:width))*1000000)/1000000)};
+    }
     function selectionRect(a,b){return {x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),width:Math.abs(a.x-b.x),height:Math.abs(a.y-b.y)};}
+    function lineEnd(start,end,locked){
+        if(!locked)return end;
+        return Math.abs(end.x-start.x)>=Math.abs(end.y-start.y)?{x:end.x,y:start.y}:{x:start.x,y:end.y};
+    }
+    function lassoIntersects(value,polygon,primitives=[]){
+        if(polygon.length<3)return false;
+        const box=bounds(value),xs=polygon.map(p=>p.x),ys=polygon.map(p=>p.y),padding=(value.stroke||1)/2;
+        if(box.x+box.width+padding<Math.min(...xs)||box.x-padding>Math.max(...xs)||box.y+box.height+padding<Math.min(...ys)||box.y-padding>Math.max(...ys))return false;
+        const angle=(value.rotation||0)*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
+        const world=(x,y)=>({x:value.x+x*c-y*s,y:value.y+x*s+y*c});
+        const distance=(p,a,b)=>{const dx=b.x-a.x,dy=b.y-a.y,t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy);};
+        const inside=(p,area)=>{
+            let hit=false;
+            for(let i=0,j=area.length-1;i<area.length;j=i++){
+                const a=area[i],b=area[j];if(distance(p,a,b)<.001)return true;
+                if((a.y>p.y)!==(b.y>p.y)&&p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)hit=!hit;
+            }
+            return hit;
+        };
+        const cross=(a,b,p)=>(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);
+        const crosses=(a,b,p,q)=>{
+            if(Math.min(distance(a,p,q),distance(b,p,q),distance(p,a,b),distance(q,a,b))<=padding)return true;
+            return cross(a,b,p)*cross(a,b,q)<0&&cross(p,q,a)*cross(p,q,b)<0;
+        };
+        function path(points,closed=false,filled=false){
+            const vertices=[];for(let i=0;i<points.length;i+=2)vertices.push(world(points[i],points[i+1]));
+            if(vertices.some(p=>inside(p,polygon)))return true;
+            if(filled&&polygon.some(p=>inside(p,vertices)))return true;
+            for(let i=0;i<vertices.length-(closed?0:1);i++)for(let j=0;j<polygon.length;j++){
+                if(crosses(vertices[i],vertices[(i+1)%vertices.length],polygon[j],polygon[(j+1)%polygon.length]))return true;
+            }
+            return false;
+        }
+        if(value.points)return path(value.points);
+        if(value.type==='ellipse')primitives=[{kind:'ellipse',x:value.width/2,y:value.height/2,rx:value.width/2,ry:value.height/2}];
+        if(primitives.length&&value.shape!=='axes')return primitives.some(item=>{
+            if(item.points)return path(item.points,!!item.closed);
+            if(item.kind==='ellipse'){
+                const points=[];for(let i=0;i<64;i++){const a=i*Math.PI/32;points.push(item.x+item.rx*Math.cos(a),item.y+item.ry*Math.sin(a));}
+                return path(points,true,!!item.filled);
+            }
+            return false;
+        });
+        const width=value.width||box.width,height=value.height||box.height;
+        return path([0,0,width,0,width,height,0,height],true,true);
+    }
     function linkedSelection(records,keys){
         const selected=new Set(keys),groups=new Map(),membership=new Map();
         let legacy=null;
@@ -144,17 +197,23 @@
         return match?{mode:quadratic?'quadratic':'linear',coefficients:match.slice(1)}:{mode:'custom',coefficients:['1','0','0']};
     }
     function graphParameters(mode){
-        if(['sin','cos','tan'].includes(mode))return {labels:['a','b','p','q'],defaults:['1','1','0','0'],tex:`a\\${mode==='tan'?'tan':mode}\\left(b(x-p)\\right)+q`};
+        if(['sin','cos','tan','cot'].includes(mode))return {labels:['a','b','p','q'],defaults:['1','1','0','0'],tex:`a\\${mode}\\left(b(x-p)\\right)+q`};
         return {
             linear:{labels:['a','b'],defaults:['1','0'],tex:'ax+b'},
             quadratic:{labels:['a','b','c'],defaults:['1','0','0'],tex:'ax^{2}+bx+c'},
+            polynomial:{labels:['Współczynniki'],defaults:['1; 0; -1; 0'],tex:'a_nx^{n}+\\ldots+a_1x+a_0'},
             exponential:{labels:['a'],defaults:['2'],tex:'a^{x}'},
             logarithmic:{labels:['a'],defaults:['2'],tex:'\\log_{a}(x)'},
             homographic:{labels:['a','p','q'],defaults:['1','0','0'],tex:'\\frac{a}{x-p}+q'}
         }[mode]||null;
     }
     function graphExpression(mode,coefficients){
-        if(['sin','cos','tan','homographic'].includes(mode)){
+        if(mode==='polynomial'){
+            const values=String(coefficients[0]||'').split(';');
+            if(values.length<2||values.length>11)throw new Error('Wpisz od 2 do 11 współczynników oddzielonych średnikami.');
+            return values.map(coefficient).map((value,i)=>`(${value})*x^${values.length-i-1}`).join('+');
+        }
+        if(['sin','cos','tan','cot','homographic'].includes(mode)){
             const count=mode==='homographic'?3:4,values=coefficients.slice(0,count).map(coefficient);
             if(values.length!==count)throw new Error('Uzupełnij współczynniki.');
             return mode==='homographic'?`(${values[0]})/(x-(${values[1]}))+(${values[2]})`:`(${values[0]})*${mode}((${values[1]})*(x-(${values[2]})))+(${values[3]})`;
@@ -166,9 +225,9 @@
     }
     function graphPreset(expression){
         const text=String(expression||'').replace(/\s/g,'');
-        const simple={'sin(x)':'sin','cos(x)':'cos','tan(x)':'tan','1/x':'homographic'}[text];
+        const simple={'sin(x)':'sin','cos(x)':'cos','tan(x)':'tan','cot(x)':'cot','1/x':'homographic'}[text];
         if(simple)return {mode:simple,coefficients:graphParameters(simple).defaults};
-        const trig=/^\(([^()]+)\)\*(sin|cos|tan)\(\(([^()]+)\)\*\(x-\(([^()]+)\)\)\)\+\(([^()]+)\)$/.exec(text);
+        const trig=/^\(([^()]+)\)\*(sin|cos|tan|cot)\(\(([^()]+)\)\*\(x-\(([^()]+)\)\)\)\+\(([^()]+)\)$/.exec(text);
         const homographic=/^\(([^()]+)\)\/\(x-\(([^()]+)\)\)\+\(([^()]+)\)$/.exec(text);
         if(trig||homographic){
             const mode=trig?trig[2]:'homographic',coefficients=trig?[trig[1],trig[3],trig[4],trig[5]]:homographic.slice(1);
@@ -181,7 +240,37 @@
             const mode=exponential?'exponential':'logarithmic';
             try{graphExpression(mode,[base]);return {mode,coefficients:[base,'0','0']};}catch(_error){}
         }
+        const terms=[...text.matchAll(/\(([^()]+)\)\*x\^(\d+)/g)];
+        if(terms.length>=2&&terms.length<=11&&terms.map(term=>term[0]).join('+')===text&&terms.every((term,i)=>Number(term[2])===terms.length-i-1)){
+            const values=terms.map(term=>term[1]);
+            try{graphExpression('polynomial',[values.join(';')]);return {mode:'polynomial',coefficients:[values.join('; ')]};}catch(_error){}
+        }
         return polynomialPreset(expression);
+    }
+    function graphDisplayExpression(expression){
+        const preset=graphPreset(expression);if(preset.mode!=='polynomial')return expression;
+        const values=preset.coefficients[0].split(';').map(coefficient),terms=[];
+        values.forEach((value,i)=>{
+            const [a,b='1']=value.split('/').map(Number),number=a/b,power=values.length-i-1;if(!number)return;
+            const magnitude=value.replace(/^[+-]/,'').replace(/\/-/,'/'),negative=number<0;
+            const term=power?`${Math.abs(number)===1?'':`(${magnitude})*`}x${power===1?'':`^${power}`}`:`(${magnitude})`;
+            terms.push(`${negative?'-':terms.length?'+':''}${term}`);
+        });
+        return terms.join('')||'0';
+    }
+    function graphFunctions(value){
+        return [...(value?.expression?[{functionName:value.functionName||'f',expression:value.expression,...(Object.hasOwn(value,'functionRefs')?{functionRefs:value.functionRefs}:{})}]:[]),...(value?.functions||[]).map(fn=>({...fn}))];
+    }
+    function withGraphFunctions(value,functions){
+        const result={...value};
+        for(const key of ['expression','functionName','functionRefs','functions'])delete result[key];
+        if(functions.length)Object.assign(result,functions[0]);else result.functionRefs={};
+        if(functions.length>1)result.functions=functions.slice(1);
+        return result;
+    }
+    function nextFunctionName(value){
+        const used=new Set(graphFunctions(value).map(fn=>fn.functionName));
+        return [...'fghijklmnopqrstuvwyzabcd'].find(name=>!used.has(name));
     }
     function bindFunctionRefs(graphs,ownId,before,expression,name){
         const text=expression.replace(/^\s*[a-df-wyz]\s*\(\s*x\s*\)\s*=/,'');
@@ -189,8 +278,9 @@
         for(const ref of names){
             if(ref===name)throw new Error('Cykliczna definicja funkcji.');
             const bound=before.functionRefs?.[ref],target=graphs.get(bound);
-            if(target?.expression&&(target.functionName||'f')===ref){refs[ref]=bound;continue;}
-            const candidates=[...graphs].filter(([key,value])=>key!==ownId&&value?.expression&&(value.functionName||'f')===ref);
+            if(graphFunctions(target).some(fn=>fn.functionName===ref)){refs[ref]=bound;continue;}
+            if(graphFunctions(graphs.get(ownId)||before).some(fn=>fn.functionName===ref)){refs[ref]=ownId;continue;}
+            const candidates=[...graphs].filter(([key,value])=>key!==ownId&&graphFunctions(value).some(fn=>fn.functionName===ref));
             if(!candidates.length)throw new Error(`Najpierw zdefiniuj funkcję ${ref}(x).`);
             if(candidates.length>1)throw new Error(`Kilka wykresów ma nazwę ${ref}(x). Zmień nazwę funkcji źródłowej.`);
             refs[ref]=candidates[0][0];
@@ -198,25 +288,27 @@
         return refs;
     }
     function graphDefinitions(graphs,ownId,value){
-        const legacy={};graphs.forEach((v,key)=>{if(key!==ownId&&v?.expression&&!Object.hasOwn(v,'functionRefs'))legacy[v.functionName||'f']=v.expression;});
-        if(!value||!Object.hasOwn(value,'functionRefs'))return legacy;
+        const legacy={},legacyOwners=new Map();graphs.forEach((v,key)=>graphFunctions(v).forEach(fn=>{if(!Object.hasOwn(fn,'functionRefs')){legacyOwners.set(fn.functionName,key);if(key!==ownId)legacy[fn.functionName]=fn.expression;}}));
+        if(!value||!Object.hasOwn(value,'functionRefs')&&!value.functions?.length)return legacy;
+        graphs=new Map(graphs);graphs.set(ownId,value);
         const definitions={},owners=new Map(),visited=new Set();
-        function visit(key,current,depth=0){
+        function visit(key,name,path=new Set()){
+            const current=graphFunctions(graphs.get(key)).find(fn=>fn.functionName===name),identity=`${key}:${name}`;
             if(!current?.expression)throw new Error('Nie znaleziono funkcji źródłowej.');
-            if(depth>16)throw new Error('Zbyt wiele zależności funkcji.');
-            const name=current.functionName||'f';
-            if(owners.has(name)&&owners.get(name)!==key)throw new Error('Powiązane funkcje mają powtarzające się nazwy.');
-            owners.set(name,key);definitions[name]=current.expression;
-            if(visited.has(key))return;visited.add(key);
+            if(path.has(identity))throw new Error('Cykliczna definicja funkcji.');
+            if(path.size>16)throw new Error('Zbyt wiele zależności funkcji.');
+            if(owners.has(name)&&owners.get(name)!==identity)throw new Error('Powiązane funkcje mają powtarzające się nazwy.');
+            owners.set(name,identity);definitions[name]=current.expression;
+            if(visited.has(identity))return;
             const refs=Object.hasOwn(current,'functionRefs')?current.functionRefs:Object.fromEntries(
-                [...current.expression.matchAll(/\b([a-df-wyz])\s*\(/g)].map(match=>[match[1],[...graphs].find(([,v])=>v?.expression&&!Object.hasOwn(v,'functionRefs')&&(v.functionName||'f')===match[1])?.[0]]));
+                [...current.expression.matchAll(/\b([a-df-wyz])\s*\(/g)].map(match=>[match[1],legacyOwners.get(match[1])]));
             for(const [label,targetId] of Object.entries(refs)){
-                const target=graphs.get(targetId);
-                if(!target?.expression||(target.functionName||'f')!==label)throw new Error(`Nie znaleziono funkcji ${label}(x).`);
-                visit(targetId,target,depth+1);
+                if(!graphFunctions(graphs.get(targetId)).some(fn=>fn.functionName===label))throw new Error(`Nie znaleziono funkcji ${label}(x).`);
+                visit(targetId,label,new Set([...path,identity]));
             }
+            visited.add(identity);
         }
-        if(value.expression)visit(ownId,value);
+        graphFunctions(value).forEach(fn=>visit(ownId,fn.functionName));
         return definitions;
     }
     function topBoundary(objects){
@@ -268,5 +360,5 @@
         return {x:Math.round(left/display.width*source.width),y:Math.round(top/display.height*source.height),
             width:Math.round((right-left)/display.width*source.width),height:Math.round((bottom-top)/display.height*source.height)};
     }
-    return {applyChange,sameDrawing,simplifyPoints,shape,zoomAround,displayPixelRatio,formatBytes,firstName,snap,snapDiagram,boardWidth,clampX,viewX,viewY,bounds,rotation,fitTransform,selectionRect,linkedSelection,polynomial,polynomialPreset,graphParameters,graphExpression,graphPreset,bindFunctionRefs,graphDefinitions,topBoundary,graphShape,numberLineShape,pdfPages,pdfFilename,cropPixels};
+    return {applyChange,sameDrawing,simplifyPoints,shape,zoomAround,displayPixelRatio,formatBytes,firstName,snap,snapDiagram,boardWidth,clampX,viewX,viewY,bounds,rotation,fitTransform,reshapeFigure,selectionRect,lineEnd,lassoIntersects,linkedSelection,polynomial,polynomialPreset,graphParameters,graphExpression,graphPreset,graphDisplayExpression,graphFunctions,withGraphFunctions,nextFunctionName,bindFunctionRefs,graphDefinitions,topBoundary,graphShape,numberLineShape,pdfPages,pdfFilename,cropPixels};
 });

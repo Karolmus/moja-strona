@@ -8,6 +8,7 @@
         let cleanup=Promise.resolve();
         let taskVersion=0,previewUrls=[];
         let lessonVersion=0;
+        let sheetSource='wzory_matura.pdf';
         const message=text=>{$('sheetMessage').textContent=text;};
         async function lessons(){
             const panel=$('lessonPanel');panel.hidden=!panel.hidden;
@@ -196,8 +197,8 @@
                 const lib=await engine();
                 if(current!==version)return;
                 const sources=new Set(['wzory_matura.pdf','wzory_eo.pdf','wzory_spoza_tablic_mp.pdf','wzory_fizykochemiczne_EM2023.pdf']);
-                if(!sources.has($('sheetSource').value))throw new Error('Nieprawidłowa karta.');
-                const response=await fetch(new URL($('sheetSource').value,document.baseURI),{credentials:'same-origin'});
+                if(!sources.has(sheetSource))throw new Error('Nieprawidłowa karta.');
+                const response=await fetch(new URL(sheetSource,document.baseURI),{credentials:'same-origin'});
                 if(!response.ok)throw new Error('Nie udało się wczytać karty wzorów.');
                 const data=await response.arrayBuffer();
                 if(current!==version)return;
@@ -212,9 +213,25 @@
         }
         $('showSheets').addEventListener('click',()=>{
             $('sheetDialog').showModal();
+            $('sheetSource').querySelector('[aria-selected="true"]')?.scrollIntoView({block:'nearest',inline:'nearest'});
             if(!doc)openDocument();
         });
-        $('sheetSource').addEventListener('change',openDocument);
+        $('sheetSource').addEventListener('click',event=>{
+            const tab=event.target.closest('[data-sheet-source]');if(!tab||tab.dataset.sheetSource===sheetSource)return;
+            sheetSource=tab.dataset.sheetSource;
+            $('sheetSource').querySelectorAll('[data-sheet-source]').forEach(item=>{
+                const active=item===tab;item.setAttribute('aria-selected',String(active));item.tabIndex=active?0:-1;
+            });
+            tab.scrollIntoView({block:'nearest',inline:'nearest'});
+            void openDocument();
+        });
+        $('sheetSource').addEventListener('keydown',event=>{
+            if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+            const tabs=[...$('sheetSource').querySelectorAll('[data-sheet-source]')],index=tabs.indexOf(document.activeElement);
+            if(index<0)return;
+            event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+(event.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;
+            tabs[next].focus();tabs[next].click();
+        });
         $('sheetViewport').addEventListener('scroll',()=>{if(!scrollFrame)scrollFrame=requestAnimationFrame(updatePageNumber);},{passive:true});
         $('sheetCrop').addEventListener('click',()=>{
             const active=$('sheetCrop').getAttribute('aria-pressed')!=='true';$('sheetCrop').setAttribute('aria-pressed',String(active));

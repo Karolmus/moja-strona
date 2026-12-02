@@ -6,6 +6,11 @@
     'use strict';
     const types=['triangle','right-triangle','square','diamond','parallelogram','trapezoid','right-trapezoid','angle','axes',
         'number-line','double-arrow','cube','cuboid','prism','pyramid','cylinder','cone','sphere','plane'];
+    const vertexDefaults={triangle:[.5,.05,.95,.95,.05,.95],'right-triangle':[.06,.06,.06,.94,.94,.94],
+        diamond:[.5,.04,.96,.5,.5,.96,.04,.5],parallelogram:[.25,.08,.96,.08,.75,.92,.04,.92],
+        trapezoid:[.25,.08,.75,.08,.96,.92,.04,.92],'right-trapezoid':[.08,.08,.65,.08,.96,.92,.08,.92],
+        angle:[.92,.88,.08,.88,.67,.08],plane:[.20,.20,.96,.20,.80,.80,.04,.80]};
+    const vertices=(type,options={})=>vertexDefaults[type]?(options.vertices||vertexDefaults[type]).slice():null;
     function piLabel(value){
         if(!value)return '0';
         const sign=value<0?'-':'';value=Math.abs(value);
@@ -29,7 +34,21 @@
             }
             line(points,dash);
         };
-        switch(type){
+        if(options.vertices&&vertexDefaults[type]){
+            line(options.vertices,false,type!=='angle');
+            if(type==='plane')text('\u03b1',.16,.60);
+            if(type==='angle'||type==='right-triangle'){
+                const p=options.vertices,sx=options.scaleX||1,sy=options.scaleY||1,cx=p[2]*w,cy=p[3]*h;
+                const ax=(p[0]-p[2])*w*sx,ay=(p[1]-p[3])*h*sy,bx=(p[4]-p[2])*w*sx,by=(p[5]-p[3])*h*sy;
+                const a=Math.atan2(ay,ax),delta=Math.atan2(ax*by-ay*bx,ax*bx+ay*by),r=Math.min(.2*Math.min(w*sx,h*sy),Math.hypot(ax,ay)*.35,Math.hypot(bx,by)*.35),points=[];
+                for(let i=0;i<=32;i++){const t=a+delta*i/32;points.push(cx+r*Math.cos(t)/sx,cy+r*Math.sin(t)/sy);}
+                items.push({kind:'line',points,arc:true});
+                if(type==='right-triangle'&&Math.abs(Math.abs(delta)-Math.PI/2)<.001){
+                    const mid=a+delta/2,dot=Math.max(.6,Math.min(2,r*.06));
+                    items.push({kind:'ellipse',x:cx+r*.6*Math.cos(mid)/sx,y:cy+r*.6*Math.sin(mid)/sy,rx:dot/sx,ry:dot/sy,filled:true});
+                }
+            }
+        }else switch(type){
         case 'triangle': line([.5,.05,.95,.95,.05,.95],false,true); break;
         case 'right-triangle': {
             line([.06,.06,.06,.94,.94,.94],false,true);
@@ -71,14 +90,14 @@
                 const yLabel=n=>String(Number(n.toFixed(4))).replace('.',',');
                 const cx=w/2,cy=h/2;
                 let longest=0;for(let x=28;x<w-12;x+=28)longest=Math.max(longest,label((x-cx)/28*options.xStep).length);
-                const every=Math.max(1,Math.ceil((longest*6+4)/28));
+                const every=options.xUnit==='pi'?1:Math.max(1,Math.ceil((longest*6+4)/28));
                 arrow([0,.5,1,.5]);arrow([.5,1,.5,0]);
                 for(let x=28;x<w-12;x+=28){
                     if(x===cx)continue;
                     line([x/w,(cy-4)/h,x/w,(cy+4)/h]);
                     if(Math.round((x-cx)/28)%every===0){
-                        const value=label((x-cx)/28*options.xStep),width=Math.max(40,value.length*8);
-                        text(value,(x-width/2)/w,(cy+9)/h);Object.assign(items.at(-1),{width,align:'center'});
+                        const value=label((x-cx)/28*options.xStep),width=options.xUnit==='pi'?28:Math.max(40,value.length*8);
+                        text(value,(x-width/2)/w,(cy+9)/h);Object.assign(items.at(-1),{width,align:'center',...(options.xUnit==='pi'?{fontSize:10}:{})});
                     }
                 }
                 for(let y=28;y<h-12;y+=28){
@@ -88,6 +107,7 @@
                     text(value,(cx-10-width)/w,(y-6)/h);Object.assign(items.at(-1),{width,align:'right'});
                 }
                 text('0',(cx-17)/w,(cy+9)/h);text('x',(w-12)/w,(cy+9)/h);text('y',(cx+9)/w,0);
+                if(Math.abs(h/56*options.yStep-1)<.00001){text('1',(cx-25)/w,0);text('-1',(cx-28)/w,(h-14)/h);}
             } else {
                 arrow([.04,.5,.96,.5]); arrow([.5,.96,.5,.04]);
                 for(let i=-3;i<=3;i++){
@@ -101,7 +121,8 @@
         case 'cube': case 'cuboid':
             line([.08,.32,.70,.32,.70,.93,.08,.93],false,true);
             line([.08,.32,.30,.09,.92,.09,.92,.70,.70,.93]); line([.70,.32,.92,.09]);
-            line([.30,.09,.30,.70,.92,.70],true); line([.08,.93,.30,.70],true); break;
+            line([.30,.09,.30,.70,.92,.70],true); line([.08,.93,.30,.70],true);
+            if(options.diagonal){line([.08,.93,.92,.09],true);items.at(-1).diagonal=true;}break;
         case 'prism':
             line([.10,.90,.70,.90,.40,.30],false,true);
             line([.10,.90,.30,.70,.60,.10,.90,.70,.70,.90]); line([.40,.30,.60,.10]);
@@ -121,14 +142,15 @@
         case 'plane':
             line([.20,.20,.96,.20,.80,.80,.04,.80],false,true);text('\u03b1',.16,.60);break;
         }
-        if(options.dimensions&&['cylinder','cone','sphere'].includes(type)){
+        if(['cylinder','cone','sphere'].includes(type)){
             const start=items.length;
             if(type==='sphere'){
-                line([.5,.5,.94,.5],true);text('r',.70,.52);
+                if(options.showRadius??options.dimensions){line([.5,.5,.94,.5],true);text('r',.70,.52);}
             }else{
                 const top=type==='cone'?.05:.18;
-                line([.5,top,.5,.82],true);line([.5,.82,.9,.82],true);
-                line([.5,.76,.56,.76,.56,.82]);text('h',.53,.44);text('r',.70,.84);
+                if(options.showHeight??options.dimensions){line([.5,top,.5,.82],true);text('h',.53,.44);}
+                if(options.showRadius??options.dimensions){line([.5,.82,.9,.82],true);text('r',.70,.84);}
+                if((options.showRadius??options.dimensions)&&(options.showHeight??options.dimensions))line([.5,.76,.56,.76,.56,.82]);
             }
             items.slice(start).forEach(item=>{item.dimension=true;});
         }
@@ -138,7 +160,7 @@
         let items=type==='rect'?[{kind:'line',points:[2,5,22,5,22,19,2,19],closed:true}]
             :type==='circle'?[{kind:'ellipse',x:12,y:12,rx:9,ry:9}]
             :type==='number-line'?[{kind:'arrow',points:[2,12,22,12],both:true},...[7,12,17].map(x=>({kind:'line',points:[x,9,x,15]}))]
-            :type==='arrow'?[{kind:'arrow',points:[3,21,21,3]}]
+            :type==='arrow'||type==='vector'?[{kind:'arrow',points:[3,21,21,3]}]
             :type==='cuboid'?primitives(type,24,15).map(item=>item.points?{...item,points:item.points.map((n,i)=>n+(i%2?4:0))}:item):primitives(type,24,24);
         const markup=items.filter(item=>item.kind!=='text').map(item=>{
             if(item.kind==='ellipse')return `<ellipse cx="${item.x}" cy="${item.y}" rx="${item.rx}" ry="${item.ry}"${item.filled?' fill="currentColor" stroke="none"':''}/>`;
@@ -154,10 +176,10 @@
             }
             return output;
         }).join('');
-        return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="miter" stroke-linecap="butt" aria-hidden="true">${markup}</svg>`;
+        return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="miter" stroke-linecap="butt" aria-hidden="true">${markup}${type==='vector'?'<text x="3" y="10" fill="currentColor" stroke="none" font-size="10" font-family="Georgia" font-style="italic">v</text>':''}</svg>`;
     }
     function graphPreview(kind){
-        const functions={linear:x=>.5*x,quadratic:x=>.45*x*x-1,sin:Math.sin,cos:Math.cos,tan:Math.tan,
+        const functions={linear:x=>.5*x,quadratic:x=>.45*x*x-1,polynomial:x=>.15*x*x*x-.6*x,sin:Math.sin,cos:Math.cos,tan:Math.tan,cot:x=>1/Math.tan(x),
             homographic:x=>1/x,exponential:x=>2**x,logarithmic:Math.log2};
         const f=functions[kind];if(!f)return '';
         const paths=[];let path='';
@@ -167,8 +189,8 @@
             path+=(path?' L':'M')+px.toFixed(2)+' '+py.toFixed(2);
         }
         if(path)paths.push(path);
-        const asymptotes=kind==='tan'?[-Math.PI/2,Math.PI/2].map(x=>`<path d="M${80+x*22} 5V66" stroke="#8b96a7" stroke-dasharray="3 3"/>`).join(''):'';
+        const asymptotes=['tan','cot'].includes(kind)?(kind==='tan'?[-Math.PI/2,Math.PI/2]:[-Math.PI,0,Math.PI]).map(x=>`<path d="M${80+x*22} 5V66" stroke="#8b96a7" stroke-dasharray="3 3"/>`).join(''):'';
         return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 72" aria-hidden="true"><path d="M8 36H152M80 68V4" fill="none" stroke="#96a3b3" stroke-width="1"/>${asymptotes}${paths.map(d=>`<path d="${d}" fill="none" stroke="#245e99" stroke-width="2.5"/>`).join('')}</svg>`;
     }
-    return {types,primitives,piLabel,icon,graphPreview};
+    return {types,vertices,primitives,piLabel,icon,graphPreview};
 });

@@ -1,9 +1,10 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
 const geometry=require('../static/whiteboard-geometry.js'),model=require('../static/whiteboard-model.js');
-test('graphs stay thin even when the selected pen is thick',()=>{
+test('graphs start thin even when the selected pen is thick, then honor an explicitly chosen width',()=>{
     assert.equal(model.graphShape({x:0,y:0},{x:400,y:300},'#202631',12).stroke,2);
     const js=fs.readFileSync('static/whiteboard.js','utf8');
-    assert.match(js,/if\(value\.shape==='axes'\)common=\{\.\.\.common,strokeWidth:2,dash:\[\]\}/);
+    assert.match(js,/if\(value\.shape==='axes'\)common=\{\.\.\.common,dash:\[\]\}/);
+    assert.match(js,/strokeWidth:value\.stroke\|\|2/);
 });
 test('annotated solids store dimensions as a small flag and keep the sphere round',()=>{
     for(const shape of ['cylinder','cone','sphere']){

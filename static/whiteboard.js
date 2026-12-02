@@ -24,7 +24,7 @@
     const toolKeys={z:'line',w:'pen',t:'text',v:'select',e:'eraser',d:'hand',k:'laser'};
     const undo = [], redo = [], queue = [], pointers = new Map();
     const selectionIds=new Set();
-    let selectionBox,marquee,selectionFrame=0;
+    let selectionBox,marquee,lasso,vertexHandles,selectionFrame=0;
     const clientId = crypto.randomUUID();
     const backupWriter=window.DSWhiteboardBackup.writerId(),backupWrites=new WeakMap();
     let backupReady=Promise.resolve(null),backupWarning=false,laser;
@@ -146,6 +146,7 @@
         disable('showHomework',!boardId||!ownerId||switchingStudent||stopped);
         for(const key of ['insertFormula','insertCalculator','showSheets','showLessons'])disable(key,!boardId||stopped);
         disable('insertDocument',!boardId||stopped);
+        disable('toggleExtras',!boardId||stopped);disable('insertPhonePhoto',!boardId||stopped);
         disable('exportPdf',!boardId||stopped);
         const pdfBusy=String(exporting||restoringGeneration===generation);
         if($("exportPdf").getAttribute('aria-busy')!==pdfBusy)$("exportPdf").setAttribute('aria-busy',pdfBusy);
@@ -232,6 +233,7 @@
         laser?.updateView();
         positionLocalPointer();
         positionInlineEditors();
+        if(vertexHandles?.visible()&&gesture?.type!=='vertex-edit')for(const handle of vertexHandles.getChildren())handle.setAttrs({radius:5/scale,strokeWidth:1.5/scale,hitStrokeWidth:16/scale});
         if(isTeacher&&live){
             const top=workspaceTop(),bottom=70;
             live.update({view:{x:round((16-stage.x())/scale),y:round((top-stage.y())/scale),
@@ -593,6 +595,7 @@
         selected = null;
         selectionIds.clear();selectionBox?.hide();
         transformer.nodes([]);
+        vertexHandles?.hide();$("solidSettings").hidden=true;
         updateGraphScale();
         status();
     }
@@ -632,7 +635,71 @@
         const rect=selectionBounds();
         transformer.rotateAnchorOffset(stage.y()+rect.y*stage.scaleY()-workspaceTop()<40?-30:30);
         selectionBox.setAttrs({...rect,visible:selectionIds.size>1||selectionIds.has(placementSelection)});selectionBox.moveToTop();transformer.moveToTop();
+        updateVertexHandles();updateSolidSettings();
+        if(['pen','line','arrow','rect','ellipse','diagram'].includes(value?.type)){
+            const widths=[1,2,3,4,6,8,12];stroke=value.stroke||2;
+            $("strokeWidth").value=widths.reduce((best,n,i)=>Math.abs(n-stroke)<Math.abs(widths[best]-stroke)?i:best,0);
+            $("strokeValue").textContent=String(stroke);$("strokeWidth").setAttribute('aria-valuetext',String(stroke));
+        }
         status();
+    }
+
+    function updateVertexHandles(){
+        if(!vertexHandles||gesture?.type==='vertex-edit')return;
+        vertexHandles.destroyChildren();vertexHandles.hide();
+        const value=records.get(selected)?.object,points=value?.type==='diagram'?Geometry.vertices(value.shape,value):null;
+        if(!points||selectionIds.size!==1||optimistic.has(selected)||stopped||exporting)return;
+        vertexHandles.setAttrs({x:value.x,y:value.y,rotation:value.rotation||0,visible:true});
+        const scale=stage.scaleX();
+        for(let i=0;i<points.length;i+=2){
+            const handle=new Konva.Circle({x:points[i]*value.width,y:points[i+1]*value.height,radius:5/scale,stroke:'#2563eb',strokeWidth:1.5/scale,fill:'white',hitStrokeWidth:16/scale,draggable:true,name:'vertex-handle'});
+            handle.on('dragstart',()=>beginVertexEdit(i,handle));handle.on('dragmove',moveVertexEdit);handle.on('dragend',finishVertexEdit);
+            vertexHandles.add(handle);
+        }
+        vertexHandles.moveToTop();
+    }
+
+    function beginVertexEdit(index,handle){
+        const record=records.get(selected);if(!record?.object||optimistic.has(selected)||stopped||exporting)return;
+        const node=nodes.get(selected);stopFollowing();
+        gesture={type:'vertex-edit',id:selected,before:clone(record.object),version:record.version,index,handle,parent:node.getLayer(),vertices:Geometry.vertices(record.object.shape,record.object)};
+        transformer.nodes([]);selectionBox.hide();
+        if(!eraseObjects().length){node.moveTo(inkLayer);gesture.parent.batchDraw();}
+    }
+
+    function moveVertexEdit(){
+        const edit=gesture;if(edit?.type!=='vertex-edit')return;
+        const p=edit.handle.position();edit.vertices[edit.index]=p.x/edit.before.width;edit.vertices[edit.index+1]=p.y/edit.before.height;
+        edit.changed=true;
+        const node=nodes.get(edit.id);node.destroyChildren();node.add(shapeNode({...edit.before,vertices:edit.vertices}));node.getLayer().batchDraw();
+    }
+
+    function finishVertexEdit(){
+        const edit=gesture;if(edit?.type!=='vertex-edit')return;gesture=null;
+        nodes.get(edit.id)?.moveTo(edit.parent);inkLayer.batchDraw();
+        try{
+            if(edit.cancelled||!edit.changed){renderObject(edit.id,true);updateSelection();return;}
+            const after=M.fitTransform([{before:edit.before,after:M.reshapeFigure(edit.before,edit.vertices)}])[0].after;
+            commit(edit.id,after,edit.before,edit.version);
+        }catch(error){renderObject(edit.id,true);updateSelection();toast(error.message);}
+    }
+
+    function updateSolidSettings(){
+        const value=optimistic.get(selected)||records.get(selected)?.object,panel=$("solidSettings");
+        const roundSolid=value?.type==='diagram'&&['cylinder','cone','sphere'].includes(value.shape),boxSolid=value?.type==='diagram'&&['cube','cuboid'].includes(value.shape);
+        panel.hidden=selectionIds.size!==1||!roundSolid&&!boxSolid||exporting;
+        if(panel.hidden)return;
+        $("solidRadiusLabel").hidden=!roundSolid;$("solidHeightLabel").hidden=!roundSolid||value.shape==='sphere';$("solidDiagonalLabel").hidden=!boxSolid;
+        $("solidRadius").checked=Boolean(value.showRadius??value.dimensions);$("solidHeight").checked=Boolean(value.showHeight??value.dimensions);$("solidDiagonal").checked=Boolean(value.diagonal);
+        for(const field of panel.querySelectorAll('input'))field.disabled=optimistic.has(selected)||stopped;
+        positionSolidSettings();
+    }
+
+    function positionSolidSettings(){
+        const panel=$("solidSettings"),node=nodes.get(selected);if(panel.hidden||!node||!stage)return;
+        const rect=node.getClientRect(),width=panel.offsetWidth;
+        panel.style.left=`${Math.max(8,Math.min(stage.width()-width-8,rect.x+rect.width/2-width/2))}px`;
+        panel.style.top=`${Math.max(workspaceTop()+4,Math.min(stage.height()-panel.offsetHeight-65,rect.y+rect.height+10))}px`;
     }
 
     function selectionBounds(){
@@ -653,6 +720,7 @@
         let left=Infinity,right=-Infinity,top=Infinity;
         items.forEach(item=>{const r=M.bounds(item.before);left=Math.min(left,r.x);right=Math.max(right,r.x+r.width);top=Math.min(top,r.y);});
         gesture={type:'selection-move',start:point,last:point,items,left,right,top,box:selectionBounds(),dx:0,dy:0,parents:new Map()};
+        vertexHandles.hide();$("solidSettings").hidden=true;
         transformer.nodes([]);status();
         // Keep the stationary board untouched while moving the selected objects.
         if(!eraseObjects().length){
@@ -734,9 +802,23 @@
         commitBatch({batch:true,style:true,op_id:id(),mode:'normal',history:null,items});
     }
 
+    function resizeSelection(next){
+        if(!boardId||stopped||exporting||switchingStudent||gesture||uploads||inlineDraft||!Number.isFinite(next)||next<.5||next>20)return;
+        const items=[];
+        for(const key of selectionIds){
+            const before=optimistic.has(key)?optimistic.get(key):records.get(key)?.object;
+            if(!before||!['pen','line','arrow','rect','ellipse','diagram'].includes(before.type)||before.stroke===next)continue;
+            const pending=optimistic.has(key)?[...queue].reverse().find(action=>actionTouches(action,key)):null;
+            if(optimistic.has(key)&&!pending){toast('Poczekaj na zapisanie zaznaczenia.');return;}
+            items.push({id:key,before:clone(before),after:{...clone(before),stroke:next},version:pending?0:records.get(key).version,...(pending?{dependsOn:pending.op_id}:{})});
+        }
+        commitBatch({batch:true,style:true,styleProperty:'stroke',op_id:id(),mode:'normal',history:null,items});
+    }
+
     function beginRotation(){
         if(transformer.getActiveAnchor()!=='rotater')return;
         gesture={type:'rotate',items:[...selectionIds].map(key=>({id:key,before:clone(records.get(key).object),version:records.get(key).version})),parents:new Map()};
+        vertexHandles.hide();$("solidSettings").hidden=true;
         selectionBox.hide();status();
         if(!eraseObjects().length){
             gesture.items.forEach(item=>{const node=nodes.get(item.id);gesture.parents.set(item.id,node.getLayer());node.moveTo(inkLayer);});
@@ -773,7 +855,7 @@
         tool = value;
         deselect();
         document.querySelectorAll("[data-tool]").forEach(b => b.setAttribute("aria-pressed",String(b.dataset.tool===tool)));
-        $("toggleGeometry").classList.toggle('is-active',['line','arrow','rect','circle','ellipse'].includes(tool)||tool.startsWith('diagram:'));
+        $("toggleGeometry").classList.toggle('is-active',['line','arrow','vector','rect','circle','ellipse'].includes(tool)||tool.startsWith('diagram:'));
         updateToolCursor();
         nodes.forEach(node => node.draggable(false));
         const hitTesting=tool==='select'||tool==='eraser';
@@ -839,7 +921,7 @@
 
     function functionDefinitions(key,value){return M.graphDefinitions(graphValues(),key,value);}
 
-    const functionKey=value=>value?.shape==='axes'&&value.expression?`${value.functionName||'f'}:${value.expression}:${JSON.stringify(value.functionRefs)}`:null;
+    const functionKey=value=>value?.shape==='axes'?JSON.stringify(M.graphFunctions(value)):null;
 
     function refreshFunctions(){
         if(functionRefresh)return;
@@ -852,16 +934,16 @@
     async function insertFunctionPreset(kind){
         if(!isTeacher||!boardId||stopped)return;
         if(!prepareInline())return;
-        const expression={sin:'sin(x)',cos:'cos(x)',tan:'tan(x)',homographic:'1/x',exponential:'2^x',logarithmic:'log(x,2)'}[kind];
+        const expression={sin:'sin(x)',cos:'cos(x)',tan:'tan(x)',cot:'cot(x)',homographic:'1/x',exponential:'2^x',logarithmic:'log(x,2)'}[kind];
         if(!expression)return;
-        const trig=['sin','cos','tan'].includes(kind),height=trig?280:392;
+        const trig=['sin','cos','tan','cot'].includes(kind),unitRange=['sin','cos'].includes(kind),height=unitRange?224:trig?280:392;
         const roomGeneration=generation;
         uploads++;status();
         try{
             await window.DSWhiteboardFunctions.ensure();if(roomGeneration!==generation)return;
             const functionName='f';
             const key=id(),value={type:'diagram',shape:'axes',...graphPosition(448,height),
-                width:448,height,color:'#202631',stroke:2,xStep:trig?0.25:1,yStep:trig?0.5:1,...(trig?{xUnit:'pi'}:{}),functionName,functionRefs:{},expression};
+                width:448,height,color:'#202631',stroke:2,xStep:trig?0.25:1,yStep:unitRange?.25:trig?.5:1,...(trig?{xUnit:'pi'}:{}),functionName,functionRefs:{},expression};
             commit(key,value);revealGraph(value);selectPlacement(key);toggleGeometry(false);
             openGraph({id:key,before:clone(value),version:0});
         }catch(error){toast(error.message);}
@@ -871,7 +953,7 @@
     async function insertPolynomial(mode){
         if(!isTeacher||!boardId||stopped||!prepareInline())return;
         try{
-            const expression=M.polynomial(mode,mode==='quadratic'?['1','0','0']:['1','0']);
+            const expression=M.graphExpression(mode,M.graphParameters(mode).defaults);
             const functionName='f';
             const key=id(),value={type:'diagram',shape:'axes',color:'#202631',stroke:2,...graphPosition(448,392),
                 width:448,height:392,xStep:1,yStep:1,functionName,functionRefs:{},expression};
@@ -886,6 +968,7 @@
             try{$("graphExpression").value=M.graphExpression($("graphMode").dataset.previousMode,['graphA','graphB','graphC','graphD'].map(key=>$(key).value));}catch(_error){}
         }
         const parameters=M.graphParameters(mode);
+        $("graphA").maxLength=mode==='polynomial'?180:24;
         if(keepExpression&&mode!=='custom'&&mode!==$("graphMode").dataset.previousMode){
             ['graphA','graphB','graphC','graphD'].forEach((key,i)=>{$(key).value=parameters.defaults[i]||'0';});
         }
@@ -915,7 +998,8 @@
                 await window.DSWhiteboardFunctions.ensure();
                 const before=graphEditing?.before,definitions=before?functionDefinitions(graphEditing.id,before):{};
                 const compiled=window.DSWhiteboardFunctions.compile(expression,definitions,$("graphName").value);
-                const rendered=await window.DSWhiteboardMath.render(`${$("graphName").value}(x)=${compiled.tex}`,22);
+                const display=window.DSWhiteboardFunctions.compile(M.graphDisplayExpression(compiled.expression),definitions,$("graphName").value);
+                const rendered=await window.DSWhiteboardMath.render(`${$("graphName").value}(x)=${display.tex}`,22);
                 if(sequence===graphPreviewSequence)$("graphPreview").innerHTML=rendered.svg;
             }catch(_error){if(sequence===graphPreviewSequence)$("graphPreview").replaceChildren();}
         },120);
@@ -925,8 +1009,26 @@
         if(!boardId||stopped||!isTeacher||!editing)return;
         if(!prepareInline())return;closeInlineEditors();
         graphEditing=editing;
+        showGraphFunction(0);
+        $("graphEditor").hidden=false;updateGraphScale();positionInlineEditors();
+        $($("graphMode").value==='custom'?'graphExpression':'graphA').focus();
+    }
+
+    function showGraphFunction(index){
+        if(!graphEditing)return;
+        if(inlineDraft){$("graphError").textContent='Najpierw zastosuj zmiany.';return;}
+        const editing=graphEditing,functions=M.graphFunctions(editing.before),entry=functions[index]||{functionName:M.nextFunctionName(editing.before),expression:'',functionRefs:{}};
+        if(index>functions.length||index>=12)return;
+        graphEditing.index=index;
+        $("graphFunctionTabs").replaceChildren();
+        functions.forEach((fn,i)=>{
+            const tab=document.createElement('button');tab.type='button';tab.dataset.functionIndex=i;tab.textContent=`${fn.functionName}(x)`;
+            tab.setAttribute('role','tab');tab.setAttribute('aria-selected',String(index===i));tab.tabIndex=index===i?0:-1;
+            $("graphFunctionTabs").appendChild(tab);
+        });
+        $("addGraphFunction").disabled=functions.length>=12;
         let definitions={},definitionError='';
-        $("graphName").value=editing.before.functionName||'f';
+        $("graphName").value=entry.functionName||'f';
         try{definitions=functionDefinitions(editing.id,editing.before);}
         catch(error){definitionError=error.message;}
         $("graphXStepLabel").textContent=editing?.before.xUnit==='pi'?'Skala X (π)':'Skala X';
@@ -936,14 +1038,14 @@
             window.DSWhiteboardFunctions.ensure().then(()=>window.DSWhiteboardMath.render(`${name}(x)=${window.DSWhiteboardFunctions.compile(expression,definitions,name).tex}`,18))
                 .then(rendered=>{if(label.isConnected)label.innerHTML=rendered.svg;}).catch(()=>{});
         });
-        $("graphExpression").value=editing?.before.expression||'';
-        const preset=M.graphPreset(editing.before.expression);
+        $("graphExpression").value=entry.expression||'';
+        const preset=M.graphPreset(entry.expression);
         $("graphMode").value=preset.mode;
         ['graphA','graphB','graphC','graphD'].forEach((key,i)=>{$(key).value=preset.coefficients[i]||'0';});
         graphModeChanged();
         $("graphXStep").value=editing?.before.xStep||axisStep('axisXStep');
         $("graphYStep").value=editing?.before.yStep||axisStep('axisYStep');
-        $("graphError").textContent=definitionError;$("graphEditor").hidden=false;updateGraphScale();positionInlineEditors();
+        $("graphError").textContent=definitionError;positionInlineEditors();
         $(preset.mode==='custom'?'graphExpression':'graphA').focus();
     }
 
@@ -956,21 +1058,21 @@
             const prefixed=/^([a-df-wyz])\s*\(\s*x\s*\)\s*=/.exec(expression.replace(/^\$|\$$/g,''));
             if(prefixed&&prefixed[1]!==$("graphName").value)throw new Error('Oznaczenie przed wzorem nie pasuje do wybranej funkcji.');
             if(expression){await window.DSWhiteboardFunctions.ensure();expression=window.DSWhiteboardFunctions.normalize(expression);}
-            const functionName=$("graphName").value,before=editing.before,scoped=Object.hasOwn(before,'functionRefs');
-            const refs=scoped?M.bindFunctionRefs(graphValues(),editing.id,before,expression,functionName):null;
-            const definitions=functionDefinitions(editing.id,{...before,expression,functionName,...(scoped?{functionRefs:refs}:{})});
-            if(!scoped&&expression&&Object.hasOwn(definitions,functionName))throw new Error('To oznaczenie funkcji jest już używane.');
-            if(expression){
-                await window.DSWhiteboardFunctions.ensure();
-                expression=window.DSWhiteboardFunctions.compile(expression,{...definitions,[functionName]:expression},functionName).expression;
-            }
+            const functionName=$("graphName").value,before=editing.before,functions=M.graphFunctions(before),index=editing.index||0;
+            if(functions.some((fn,i)=>i!==index&&fn.functionName===functionName))throw new Error('To oznaczenie funkcji jest już używane.');
+            const entry=functions[index]||{functionRefs:{}},scoped=Object.hasOwn(entry,'functionRefs')||functions.length>1;
+            const refs=scoped&&expression?M.bindFunctionRefs(graphValues(),editing.id,entry,expression,functionName):null;
+            if(expression)functions[index]={functionName,expression,...(scoped?{functionRefs:refs}:{})};else functions.splice(index,1);
+            let value=M.withGraphFunctions(before,functions);
+            const definitions=functionDefinitions(editing.id,value);
+            if(!scoped&&expression&&!value.functions?.length&&Object.hasOwn(definitions,functionName))throw new Error('To oznaczenie funkcji jest już używane.');
+            for(const fn of functions)fn.expression=window.DSWhiteboardFunctions.compile(fn.expression,definitions,fn.functionName).expression;
+            value=M.withGraphFunctions(value,functions);
             if(roomGeneration!==generation||$("graphEditor").hidden)return;
             const center=worldPoint({x:stage.width()/2,y:(workspaceTop()+stage.height()-70)/2});
-            const value={...(before||{}),type:'diagram',shape:'axes',color:before?.color||color,stroke:2,
+            value={...value,type:'diagram',shape:'axes',color:before?.color||color,stroke:2,
                 x:before?.x??M.snap(center.x-224),y:before?.y??Math.max(boardTop,M.snap(center.y-196)),width:before?.width||448,height:before?.height||392,
                 xStep:Number($("graphXStep").value),yStep:Number($("graphYStep").value)};
-            if(scoped)value.functionRefs=refs;
-            if(expression){value.expression=expression;value.functionName=functionName;}else{delete value.expression;delete value.functionName;}
             const key=editing?.id||id(),record=records.get(key);
             if(optimistic.has(key))throw new Error('Poczekaj na zapisanie wykresu.');
             const placed=placementSelection===key;
@@ -1301,7 +1403,7 @@
 
     function diagramNode(value,common){
         const group=new Konva.Group();
-        if(value.shape==='axes')common={...common,strokeWidth:2,dash:[]};
+        if(value.shape==='axes')common={...common,dash:[]};
         if(value.width<8 || value.height<8) return group;
         if(value.shape==='axes')group.add(new Konva.Rect({width:value.width,height:value.height,fill:'transparent'}));
         Geometry.primitives(value.shape,value.width,value.height,value).forEach(item=>{
@@ -1316,20 +1418,23 @@
                 fontFamily:/^[xyrhα]|π|2r/.test(item.text)?'Georgia':'Arial',fontStyle:/^[xyrhα]/.test(item.text)?'italic':'normal',fill:value.color}));
         });
         if(value.shape==='axes'&&value.expression){
-            const rendering=window.DSWhiteboardFunctions.ensure().then(()=>{
+            const rendering=window.DSWhiteboardFunctions.ensure().then(async()=>{
                 if(!group.getParent())return;
-                const curve=new Konva.Group({clipX:0,clipY:0,clipWidth:value.width,clipHeight:value.height,name:'function-curve'});
                 const definitions=functionDefinitions(group.getParent().id(),value);
-                const curveColor=value.curveColor||'#702fa0';
-                window.DSWhiteboardFunctions.asymptotes(value,definitions).forEach(x=>curve.add(new Konva.Line({points:[x,0,x,value.height],stroke:value.curveColor||'#7b8491',strokeWidth:1,dash:[5,5],listening:false,name:'vertical-asymptote'})));
-                window.DSWhiteboardFunctions.curve(value,definitions).forEach(points=>curve.add(new Konva.Line({points,stroke:curveColor,strokeWidth:2,lineCap:'round',lineJoin:'round',hitStrokeWidth:12})));
-                const formula=window.DSWhiteboardFunctions.compile(value.expression,definitions,value.functionName||'f');
-                return formulaFor({tex:`${value.functionName||'f'}(x)=${formula.tex}`,fontSize:18,color:curveColor}).then(image=>{
+                const colors=['#702fa0','#2563eb','#dc2626','#16865c','#e77817','#0891b2'];let labelTop=6;
+                for(const [index,fn] of M.graphFunctions(value).entries()){
+                    const curve=new Konva.Group({clipX:0,clipY:0,clipWidth:value.width,clipHeight:value.height,name:'function-curve',functionName:fn.functionName});
+                    const curveColor=value.curveColor||colors[index%colors.length],plotted={...value,...fn};
+                    window.DSWhiteboardFunctions.asymptotes(plotted,definitions).forEach(x=>curve.add(new Konva.Line({points:[x,0,x,value.height],stroke:value.curveColor||'#7b8491',strokeWidth:1,dash:[5,5],listening:false,name:'vertical-asymptote'})));
+                    window.DSWhiteboardFunctions.curve(plotted,definitions).forEach(points=>curve.add(new Konva.Line({points,stroke:curveColor,strokeWidth:value.stroke||2,lineCap:'round',lineJoin:'round',hitStrokeWidth:12})));
+                    const formula=window.DSWhiteboardFunctions.compile(M.graphDisplayExpression(fn.expression),definitions,fn.functionName);
+                    const image=await formulaFor({tex:`${fn.functionName}(x)=${formula.tex}`,fontSize:18,color:curveColor});
                     if(!group.getParent())return;
                     const fit=Math.min(1,(value.width-20)/image.width);
-                    curve.add(new Konva.Image({image,x:Math.max(10,value.width-image.width*fit-10),y:6,width:image.width*fit,height:image.height*fit,listening:false,name:'graph-formula'}));
+                    curve.add(new Konva.Image({image,x:Math.max(10,value.width-image.width*fit-10),y:labelTop,width:image.width*fit,height:image.height*fit,listening:false,name:'graph-formula'}));
+                    labelTop+=image.height*fit+6;
                     group.add(curve);curve.moveToBottom();group.getLayer()?.batchDraw();
-                });
+                }
             }).catch(()=>toast('Nie udało się wyświetlić wykresu funkcji.'));
             graphRenders.add(rendering);rendering.finally(()=>graphRenders.delete(rendering));
         }
@@ -1447,8 +1552,8 @@
             }
             if(value.type==='diagram'&&['angle','right-triangle'].includes(value.shape)){
                 const markers=Geometry.primitives(value.shape,value.width,value.height,{scaleX:group.scaleX(),scaleY:group.scaleY()}),arc=markers.find(item=>item.arc);
-                group.findOne('.angle-arc').points(arc.points);
-                const dot=markers.find(item=>item.filled);if(dot)group.findOne('.right-angle-dot').setAttrs({x:dot.x,y:dot.y,radiusX:dot.rx,radiusY:dot.ry});
+                group.findOne('.angle-arc')?.points(arc.points);
+                const dot=markers.find(item=>item.filled);if(dot)group.findOne('.right-angle-dot')?.setAttrs({x:dot.x,y:dot.y,radiusX:dot.rx,radiusY:dot.ry});
             }
         });
         group.on("dragend transformend", () => {
@@ -1498,7 +1603,7 @@
     }
 
     function sortNodes(parentLayer){
-        const overlays=[selectionBox,transformer].filter(node=>node?.getLayer()===parentLayer);
+        const overlays=[selectionBox,transformer,vertexHandles].filter(node=>node?.getLayer()===parentLayer);
         overlays.forEach((node,index)=>{if(node.zIndex()!==parentLayer.getChildren().length-overlays.length+index)node.moveToTop();});
         [...nodes.entries()].filter(([,node])=>node.getLayer()===parentLayer)
             .sort((a,b)=>(records.get(a[0])?.order??Infinity)-(records.get(b[0])?.order??Infinity))
@@ -1602,11 +1707,11 @@
                 const result=await request(`${endpoint()}/${action.style?'style':'move'}`,{method:'POST',body:JSON.stringify({op_id:action.op_id,
                     ...(action.style?{}:{dx:action.dx,dy:action.dy,...(action.transform?{transform:true}:{})}),
                     items:action.items.map(item=>({id:item.id,expected_version:item.version,...(action.style
-                        ?{color:item.after.color,...(item.after.type==='diagram'&&item.after.shape==='axes'?{curveColor:item.after.curveColor??null}:{})}
+                        ?action.styleProperty==='stroke'?{stroke:item.after.stroke}:{color:item.after.color,...(item.after.type==='diagram'&&item.after.shape==='axes'?{curveColor:item.after.curveColor??null}:{})}
                         :action.transform?{x:item.after.x,y:item.after.y,rotation:item.after.rotation||0}:{})}))})});
                 queue.shift();const updated=settlePending(action,result.changes);applyChanges(result.changes);
                 const versions=new Map(result.changes.map(change=>[change.id,change.version]));
-                const entry={batch:true,transform:!!action.transform,style:!!action.style,dx:action.dx,dy:action.dy,items:action.items.map(item=>({...item,version:versions.get(item.id)}))};
+                const entry={batch:true,transform:!!action.transform,style:!!action.style,styleProperty:action.styleProperty,dx:action.dx,dy:action.dy,items:action.items.map(item=>({...item,version:versions.get(item.id)}))};
                 if(action.mode==='normal'){undo.push(entry);if(undo.length>150)undo.shift();redo.length=0;}
                 else if(action.mode==='undo')redo.push({...action.history,items:action.history.items.map(item=>({...item,version:versions.get(item.id)}))});
                 else undo.push({...action.history,items:action.history.items.map(item=>({...item,version:versions.get(item.id)}))});
@@ -1669,7 +1774,7 @@
             if(entry.items.some(item=>records.get(item.id)?.version!==item.version)){
                 toast('Obiekty zmieniła inna osoba. Zaznacz je ponownie.');status();return;
             }
-            if(entry.style){commitBatch({batch:true,style:true,op_id:id(),mode:isRedo?'redo':'undo',history:entry,
+            if(entry.style){commitBatch({batch:true,style:true,styleProperty:entry.styleProperty,op_id:id(),mode:isRedo?'redo':'undo',history:entry,
                 items:entry.items.map(item=>({id:item.id,before:clone(records.get(item.id).object),after:clone(isRedo?item.after:item.before),version:item.version}))});return;}
             if(entry.transform){commitTransform(entry.items.map(item=>({id:item.id,before:clone(records.get(item.id).object),after:clone(isRedo?item.after:item.before),version:item.version})),isRedo?'redo':'undo',entry);return;}
             commitMove(entry.items.map(item=>({id:item.id,before:clone(records.get(item.id).object),version:item.version})),
@@ -1742,7 +1847,8 @@
     }
 
     function startDrawing(event){
-        if(!boardId || stopped || exporting || switchingStudent || event.evt.button > 0) return;
+        const freehand=tool==='select'&&event.evt.button===2;
+        if(!boardId || stopped || exporting || switchingStudent || event.evt.button > 0&&!freehand) return;
         if(placingMaterial){
             const point=worldPoint();materialPoint={x:Math.min(M.boardWidth-840,M.snap(point.x)),y:Math.max(0,M.snap(point.y))};
             placingMaterial=false;setTool(materialPreviousTool);$("insertionMarker").hidden=false;
@@ -1765,10 +1871,16 @@
             if(ignoreTouch) return;
         }
         const point = worldPoint(), screen = stage.getPointerPosition();
+        if(freehand){
+            if(!prepareInline()||gesture||uploads)return;
+            event.evt.preventDefault();deselect();
+            gesture={type:'lasso',points:[point],pointerId:event.evt.pointerId};
+            lasso.points([point.x,point.y]);lasso.show();inkLayer.batchDraw();return;
+        }
         const rawX=(screen.x-stage.x())/stage.scaleX();
         if((rawX<0||rawX>M.boardWidth)&&!['hand','select'].includes(tool)&&!spaceHeld)return;
         if(tool==='diagram:axes'||tool==='diagram:number-line'){point.x=M.snap(point.x);point.y=M.snap(point.y);}
-        if(event.target.getParent() === transformer || event.target === transformer) return;
+        if(event.target.getParent() === transformer || event.target === transformer || event.target.hasName('vertex-handle')) return;
         if(tool === "hand" || spaceHeld){
             gesture = {type:"pan",screen:{...screen},position:stage.position()};
             return;
@@ -1860,9 +1972,16 @@
     function updateDraft(point,event){
         const drawing = gesture;
         if(!drawing || drawing.type !== "draw") return;
-        drawing.last=point;
+        drawing.rawLast=point;
+        drawing.last=drawing.tool==='line'?M.lineEnd(drawing.start,point,!!event?.shiftKey):point;
         appendInk(event,point);
         if(!draftFrame) draftFrame=requestAnimationFrame(renderDraft);
+    }
+
+    function constrainLine(event){
+        if(event.key!=='Shift'||gesture?.type!=='draw'||gesture.tool!=='line')return;
+        gesture.last=M.lineEnd(gesture.start,gesture.rawLast||gesture.start,event.type==='keydown');
+        if(!draftFrame)draftFrame=requestAnimationFrame(renderDraft);
     }
 
     function moveDrawing(event){
@@ -1886,6 +2005,13 @@
         } else if(gesture.type === "erase") eraseAt(targetId(stage.getIntersection(stage.getPointerPosition()) || stage));
         else if(gesture.type === "draw") updateDraft(worldPoint(),event.evt);
         else if(gesture.type==='marquee'){marquee.setAttrs(M.selectionRect(gesture.start,worldPoint()));inkLayer.batchDraw();}
+        else if(gesture.type==='lasso'){
+            const point=worldPoint(),last=gesture.points.at(-1);
+            if(Math.hypot(point.x-last.x,point.y-last.y)*stage.scaleX()<2)return;
+            gesture.points.push(point);
+            if(gesture.points.length>1024)gesture.points=gesture.points.filter((_,i)=>!(i%2));
+            lasso.points(gesture.points.flatMap(p=>[p.x,p.y]));inkLayer.batchDraw();
+        }
         else if(gesture.type==='selection-move')moveSelection(worldPoint());
         else if(gesture.type==='laser'&&event.evt.pointerId===gesture.pointerId)laser.move(worldPoint());
     }
@@ -1893,7 +2019,17 @@
     function finishDrawing(save = true,endEvent=null){
         if(gesture?.type==='laser'){laser.finish();gesture=null;}
         if(gesture?.type==='rotate'){gesture.cancelled=!save;transformer.stopTransform();return;}
-        if(gesture?.type==='marquee'){
+        if(gesture?.type==='vertex-edit'){gesture.cancelled=!save;gesture.handle.stopDrag();finishVertexEdit();return;}
+        if(gesture?.type==='lasso'){
+            const polygon=gesture.points;gesture=null;lasso.hide();inkLayer.batchDraw();
+            if(save&&polygon.length>=3){
+                const keys=[...nodes].filter(([key])=>{
+                    const value=records.get(key)?.object;
+                    return value&&!optimistic.has(key)&&M.lassoIntersects(value,polygon,value.type==='diagram'?Geometry.primitives(value.shape,value.width,value.height,value):[]);
+                }).map(([key])=>key);
+                M.linkedSelection(records,keys).forEach(key=>selectionIds.add(key));updateSelection();
+            }
+        }else if(gesture?.type==='marquee'){
             const rect=M.selectionRect(gesture.start,worldPoint());gesture=null;marquee.hide();inkLayer.batchDraw();
             if(save&&Math.max(rect.width,rect.height)>3){
                 const keys=[...nodes].filter(([key,node])=>!optimistic.has(key)&&intersects(node.getAttr('worldBounds'),rect)).map(([key])=>key);
@@ -1957,11 +2093,15 @@
         selectionBox=new Konva.Rect({name:'selection-region',stroke:'#2563eb',strokeWidth:1,strokeScaleEnabled:false,dash:[6,4],fill:'rgba(37,99,235,.025)',visible:false});
         layer.add(selectionBox);
         marquee=new Konva.Rect({stroke:'#2563eb',strokeWidth:1,strokeScaleEnabled:false,dash:[5,4],fill:'rgba(37,99,235,.08)',visible:false,listening:false});inkLayer.add(marquee);
+        vertexHandles=new Konva.Group({name:'vertex-handles',visible:false});layer.add(vertexHandles);
+        lasso=new Konva.Line({stroke:'#2563eb',strokeWidth:1,strokeScaleEnabled:false,dash:[5,4],fill:'rgba(37,99,235,.08)',closed:true,visible:false,listening:false});inkLayer.add(lasso);
         stage.on("pointerdown",startDrawing);
         stage.on("pointermove",moveDrawing);
         stage.container().addEventListener('pointermove',trackPointer);
         stage.container().addEventListener('pointerenter',trackPointer);
         stage.container().addEventListener('pointerdown',trackPointer);
+        // Stylus side buttons and long presses must not open the browser's image menu.
+        stage.container().addEventListener('contextmenu',event=>event.preventDefault());
         bindMiddlePan();
         stage.container().addEventListener('dblclick',event=>{
             if(!isTeacher||event.button!==0)return;
@@ -1985,9 +2125,11 @@
         });
         window.addEventListener('pointerup',event=>{
             if(gesture?.type==='draw'&&event.pointerId===gesture.pointerId&&!ignoreTouch)finishDrawing(true,event);
+            if(gesture?.type==='lasso'&&event.pointerId===gesture.pointerId)finishDrawing(true,event);
         });
         window.addEventListener('pointercancel',event=>{
             if(gesture?.type==='draw'&&event.pointerId===gesture.pointerId)finishDrawing(false);
+            if(gesture?.type==='lasso'&&event.pointerId===gesture.pointerId)finishDrawing(false);
         });
         stage.on("wheel", event => {
             event.evt.preventDefault();
@@ -2204,7 +2346,7 @@
     }
 
     function renderLibrary(boards){
-        $("boardLibraryStudentName").textContent=isTeacher?'Tablice uczniów':currentUser.display_name;
+        $("boardLibraryStudentName").textContent=isTeacher?'Kalendarz':currentUser.display_name;
         $("boardLibraryStatus").textContent=isTeacher?students.length?'':'Brak uczniów.':boards.length?'':'Nie masz jeszcze tablic. Nowa tablica pojawi się tutaj automatycznie.';
         $("boardLibraryList").hidden=false;
         $("libraryAddStudent").hidden=!isTeacher||Boolean(students.length);
@@ -2361,7 +2503,7 @@
         if(dirty()){toast('Poczekaj na zapisanie zmian.');return;}
         flushInk(true);
         const autoDraw=Konva.autoDrawEnabled;Konva.autoDrawEnabled=false;
-        exporting=true;uploads++;status();transformer.hide();selectionBox.hide();
+        exporting=true;uploads++;status();transformer.hide();selectionBox.hide();vertexHandles.hide();$("solidSettings").hidden=true;
         peerDrafts.forEach(draft=>draft.node.hide());
         try {
             await Promise.all([...records.values()].filter(record=>isMedia(record.object)).map(record=>mediaFor(record.object)));
@@ -2430,7 +2572,7 @@
         const figures=[['diagram:triangle','Trójkąt'],['diagram:right-triangle','Trójkąt prostokątny'],
             ['diagram:square','Kwadrat'],['rect','Prostokąt'],['diagram:parallelogram','Równoległobok'],['diagram:diamond','Romb'],
             ['diagram:trapezoid','Trapez równoramienny'],['diagram:right-trapezoid','Trapez prostokątny'],['circle','Okrąg'],
-            ['diagram:angle','Kąt'],['diagram:number-line','Oś liczbowa'],['diagram:axes','Wykres funkcji'],['arrow','Strzałka']];
+            ['diagram:angle','Kąt'],['diagram:number-line','Oś liczbowa'],['diagram:axes','Wykres funkcji'],['vector','Wektor'],['arrow','Strzałka']];
         const solids=[['diagram:cube','Sześcian'],['diagram:cuboid','Prostopadłościan'],['diagram:pyramid','Ostrosłup'],['diagram:plane','Płaszczyzna'],
             ['diagram:cylinder','Walec'],['diagram:cone','Stożek'],['diagram:sphere','Kula']];
         for(const [name,items] of [['Figury',figures],['Bryły',solids]]){
@@ -2440,24 +2582,19 @@
                 const button=document.createElement('button');button.type='button';button.className='icon-button';
                 button.dataset.tool=value;button.dataset.tooltip=title;button.setAttribute('aria-label',title);button.setAttribute('aria-pressed','false');
                 button.innerHTML=Geometry.icon(value.replace('diagram:',''));
-                if(['diagram:cylinder','diagram:cone','diagram:sphere'].includes(value)){
-                    const option=document.createElement('div');option.className='solid-option';option.appendChild(button);
-                    const marked=document.createElement('button');marked.type='button';marked.className='dimension-option';marked.dataset.tool=value+':dimensions';
-                    marked.dataset.tooltip=title+(value==='diagram:sphere'?' z promieniem':' z promieniem i wysokością');marked.setAttribute('aria-label',marked.dataset.tooltip);marked.setAttribute('aria-pressed','false');
-                    marked.innerHTML=value==='diagram:sphere'?'<math><mi>r</mi></math>':'<math><mi>r</mi><mo>,</mo><mi>h</mi></math>';option.appendChild(marked);group.appendChild(option);
-                }else group.appendChild(button);
+                group.appendChild(button);
             });
             $("geometryToolbar").appendChild(group);
         }
         const trig=document.createElement('div');trig.className='geometry-group trig-tools';trig.dataset.teacherTool='';
         const trigLabel=document.createElement('span');trigLabel.textContent='Wykresy';trig.appendChild(trigLabel);
         const presets=document.createElement('div');presets.className='graph-presets';trig.appendChild(presets);
-        for(const [mode,label] of [['linear','ax+b'],['quadratic','ax²+bx+c']]){
+        for(const [mode,label] of [['linear','ax+b'],['quadratic','ax²+bx+c'],['polynomial','W(x)']]){
             const button=document.createElement('button');button.type='button';button.className='graph-preset';button.dataset.polynomial=mode;
-            button.innerHTML=Geometry.graphPreview(mode);const caption=document.createElement('span');caption.textContent=label;button.appendChild(caption);button.setAttribute('aria-label',mode==='linear'?'Wykres funkcji liniowej':'Wykres funkcji kwadratowej');
+            button.innerHTML=Geometry.graphPreview(mode);const caption=document.createElement('span');caption.textContent=label;button.appendChild(caption);button.setAttribute('aria-label',mode==='linear'?'Wykres funkcji liniowej':mode==='quadratic'?'Wykres funkcji kwadratowej':'Wykres wielomianu');
             button.addEventListener('click',()=>insertPolynomial(mode));presets.appendChild(button);
         }
-        for(const [kind,label,title] of [['sin','sin(x)','Wykres sin(x)'],['cos','cos(x)','Wykres cos(x)'],['tan','tg(x)','Wykres tg(x)'],
+        for(const [kind,label,title] of [['sin','sin(x)','Wykres sin(x)'],['cos','cos(x)','Wykres cos(x)'],['tan','tg(x)','Wykres tg(x)'],['cot','ctg(x)','Wykres ctg(x)'],
             ['homographic','1/x','Funkcja homograficzna'],['exponential','aˣ','Funkcja wykładnicza'],['logarithmic','logₐ x','Funkcja logarytmiczna']]){
             const button=document.createElement('button');button.type='button';button.className='graph-preset';button.dataset.trig=kind;
             button.dataset.tooltip=title;button.setAttribute('aria-label',title);button.innerHTML=Geometry.graphPreview(kind);
@@ -2495,6 +2632,7 @@
 
     function positionInlineEditors(){
         if(!stage)return;
+        positionSolidSettings();
         for(const [name,anchor] of [['text',textAt],['math',mathAt]]){
             const editor=$(name+'Editor');if(editor.hidden||!anchor)continue;
             const scale=stage.scaleX(),textWidth=Math.min(620,Math.max(220,...$("boardText").value.split('\n').map(line=>line.length*Number($("textSize").value)*scale*.65+12)));
@@ -2630,6 +2768,19 @@
 
     function bindControls(){
         buildMathTools();
+        const closeExtras=()=>{$("extrasPanel").hidden=true;$("toggleExtras").setAttribute('aria-expanded','false');};
+        $("toggleExtras").addEventListener('click',()=>{
+            const panel=$("extrasPanel"),open=panel.hidden;panel.hidden=!open;$("toggleExtras").setAttribute('aria-expanded',String(open));
+            if(open){
+                const mobile=window.matchMedia('(max-width:650px)').matches;
+                if(mobile){document.querySelector('.board-toolbar').classList.remove('tools-expanded');$("moreToolsToggle").setAttribute('aria-expanded','false');toggleGeometry(false);updateView();}
+                const button=$(mobile?'moreToolsToggle':'toggleExtras').getBoundingClientRect(),workspace=$("workspace").getBoundingClientRect();panel.style.top=`${button.bottom-workspace.top+8}px`;
+            }
+        });
+        $("closeExtras").addEventListener('click',closeExtras);
+        $("extrasPanel").addEventListener('click',event=>{if(event.target.closest('.extras-command'))closeExtras();});
+        document.addEventListener('pointerdown',event=>{if(!event.target.closest('#extrasPanel,#toggleExtras'))closeExtras();});
+        $("extrasPanel").addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();closeExtras();$("toggleExtras").focus();}});
         for(const [key,tool] of Object.entries(toolKeys)){
             const button=document.querySelector(`[data-tool="${tool}"]`);
             if(!button)continue;
@@ -2656,6 +2807,16 @@
         $("geometryDock").addEventListener('click',()=>setGeometryDock($("workspace").dataset.geometryDock!=='side'));
         geometryDockMedia.addEventListener('change',()=>{if(stage)updateView();});
         $("graphForm").addEventListener('submit',submitGraph);
+        $("addGraphFunction").addEventListener('click',()=>{if(graphEditing)showGraphFunction(M.graphFunctions(graphEditing.before).length);});
+        $("graphFunctionTabs").addEventListener('click',event=>{
+            const tab=event.target.closest('[data-function-index]');if(tab)showGraphFunction(Number(tab.dataset.functionIndex));
+        });
+        $("graphFunctionTabs").addEventListener('keydown',event=>{
+            if(!graphEditing||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+            const tabs=[...$("graphFunctionTabs").children],index=tabs.indexOf(document.activeElement);if(index<0)return;
+            event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+(event.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;
+            showGraphFunction(next);$("graphFunctionTabs").children[graphEditing.index]?.focus();
+        });
         $("graphMode").addEventListener('change',()=>{graphModeChanged(true);inlineDraft=true;status();});
         $("graphAbsolute").addEventListener('click',()=>{
             const custom=$("graphMode").value==='custom';
@@ -2745,6 +2906,11 @@
             $("strokeValue").textContent=String(stroke);$("strokeWidth").setAttribute('aria-valuetext',String(stroke));
             positionLocalPointer();
         });
+        $("strokeWidth").addEventListener('change',()=>resizeSelection(stroke));
+        for(const [field,flag] of [['solidRadius','showRadius'],['solidHeight','showHeight'],['solidDiagonal','diagonal']])$(field).addEventListener('change',()=>{
+            const record=records.get(selected);if(!record?.object||optimistic.has(selected)||stopped)return;
+            commit(selected,{...record.object,[flag]:$(field).checked},record.object,record.version);
+        });
         $("undoBoard").addEventListener("click",()=>historyAction(false));
         $("redoBoard").addEventListener("click",()=>historyAction(true));
         $("redoBoard").setAttribute('aria-keyshortcuts','Control+Y Meta+Y Control+Shift+Z Meta+Shift+Z');
@@ -2828,6 +2994,7 @@
         $("restoreBackup").addEventListener('click',restoreBackup);
         $("downloadBackup").addEventListener('click',()=>downloadBackup().catch(backupError));
         $("discardBackup").addEventListener('click',async()=>{try{const session=await backupReady;await session?.discard();await backupPrompt();}catch(error){backupError(error);}});
+        window.addEventListener('keydown',constrainLine);window.addEventListener('keyup',constrainLine);
         document.addEventListener("keydown",event=>{
             if(event.key==='Escape'&&!$("studentLinkMenu").hidden){event.preventDefault();$("studentLinkMenu").hidden=true;$("shareBoard").setAttribute('aria-expanded','false');$("shareBoard").focus();return;}
             if(stopped ||switchingStudent||!$("boardLibrary").hidden||!$("boardPickerMenu").hidden|| document.querySelector("dialog[open]") || event.target.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(event.target.tagName)||event.target.closest('.shared-calculator,.inline-editor,#studentList,#boardTabs')) return;

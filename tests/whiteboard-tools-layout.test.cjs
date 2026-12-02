@@ -1,9 +1,9 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const js=fs.readFileSync('static/whiteboard.js','utf8'),html=fs.readFileSync('tablica.html','utf8'),G=require('../static/whiteboard-geometry.js');
 function code(name){const start=js.indexOf(`    function ${name}(`),end=js.indexOf('\n    function ',start+5);assert.ok(start>=0,name);return js.slice(start,end);}
-test('basic colors are directly available and formula sheets precede the calculator',()=>{
+test('basic colors are directly available and formula sheets precede the calculator inside extras',()=>{
     assert.equal((html.match(/class="quick-color"/g)||[]).length,6);
-    const tools=html.slice(html.indexOf('id="drawingTools"'),html.indexOf('</div>',html.indexOf('id="drawingTools"')));
+    const tools=html.slice(html.indexOf('<aside id="extrasPanel"'),html.indexOf('</aside>',html.indexOf('<aside id="extrasPanel"')));
     assert.ok(tools.indexOf('id="showSheets"')<tools.indexOf('id="insertCalculator"'));
     assert.match(tools,/id="showSheets"[^>]+><img src="static\/icons\/board\/book-marked.svg"/);
     assert.doesNotMatch(tools,/scissors/);
@@ -49,7 +49,7 @@ test('calculator display and its export use a numeric monospace font without a r
     assert.match(fs.readFileSync('static/whiteboard.css','utf8'),/font-family:"Courier New",Courier,monospace/);
 });
 test('physicochemical sheets are included in both the picker and its allowed local sources',()=>{
-    const file='wzory_fizykochemiczne_EM2023.pdf';assert.ok(html.includes(`value="${file}"`));assert.ok(fs.readFileSync('static/whiteboard-materials.js','utf8').includes(`'${file}'`));
+    const file='wzory_fizykochemiczne_EM2023.pdf';assert.ok(html.includes(`data-sheet-source="${file}"`));assert.ok(fs.readFileSync('static/whiteboard-materials.js','utf8').includes(`'${file}'`));
     assert.equal(fs.readFileSync(file).subarray(0,5).toString(),'%PDF-');
 });
 test('confirming a page number scrolls once without resetting the crop or rendering the document twice',()=>{

@@ -25,3 +25,21 @@ test('pen previews retain every input sample and paint in their existing schedul
     assert.doesNotMatch(code('renderDraft'),/batchDraw|requestAnimationFrame/);
     assert.doesNotMatch(code('renderSelectionMove'),/batchDraw|requestAnimationFrame/);
 });
+test('drawing-area context menus are cancelled for pen, mouse and touch without blocking menus elsewhere or pen input',()=>{
+    const canvas=new EventTarget(),field=new EventTarget(),listeners=[];
+    const registration=code('initializeCanvas').match(/stage\.container\(\)\.addEventListener\('contextmenu',[^\n]+/);
+    assert.ok(registration);
+    vm.runInNewContext(registration[0],{stage:{container:()=>({addEventListener(type,listener){listeners.push(type);canvas.addEventListener(type,listener);}})}});
+    assert.deepEqual(listeners,['contextmenu']);
+    for(const pointerType of ['pen','mouse','touch']){
+        const event=new Event('contextmenu',{cancelable:true});event.pointerType=pointerType;
+        assert.equal(canvas.dispatchEvent(event),false);assert.equal(event.defaultPrevented,true);
+        const outside=new Event('contextmenu',{cancelable:true});outside.pointerType=pointerType;
+        assert.equal(field.dispatchEvent(outside),true);assert.equal(outside.defaultPrevented,false);
+    }
+    for(const type of ['pointerdown','pointermove','pointerup']){
+        const event=new Event(type,{cancelable:true});event.pointerType='pen';
+        assert.equal(canvas.dispatchEvent(event),true);assert.equal(event.defaultPrevented,false);
+    }
+    assert.doesNotMatch(source,/(?:document|window)\.addEventListener\(['"]contextmenu/);
+});

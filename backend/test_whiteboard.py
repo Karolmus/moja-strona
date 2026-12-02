@@ -752,7 +752,7 @@ class WhiteboardTests(TestCase):
         base={'type':'diagram','x':0,'y':0,'width':448,'height':280,'color':'#202631','stroke':12,'lineStyle':'dashed'}
         graph=self.post(self.change({**base,'shape':'axes','expression':'sin(x)','functionName':'f','xUnit':'pi','xStep':.25,'yStep':.5}))
         self.assertEqual(graph.status_code,200)
-        saved=graph.get_json()['change']['object'];self.assertEqual(saved['stroke'],2);self.assertEqual(saved['xUnit'],'pi');self.assertNotIn('lineStyle',saved)
+        saved=graph.get_json()['change']['object'];self.assertEqual(saved['stroke'],12);self.assertEqual(saved['xUnit'],'pi');self.assertNotIn('lineStyle',saved)
         for shape in ['cylinder','cone','sphere']:
             response=self.post(self.change({**base,'shape':shape,'dimensions':True}))
             self.assertEqual(response.status_code,200);self.assertIs(response.get_json()['change']['object']['dimensions'],True)
@@ -1114,6 +1114,68 @@ class WhiteboardTests(TestCase):
         self.assertEqual(self.post(self.change({**base,'functionName':'g','expression':'-f(x)','functionRefs':{'f':'unknown-source'}})).status_code,400)
         self.assertEqual(self.post(self.change({**base,'functionName':'g','expression':'-f(x)','functionRefs':{}})).status_code,400)
         self.assertEqual(self.post(self.change({**root['object'],'expression':'2*x'},root['id'],root['version'])).status_code,200)
+
+    def test_multiple_graph_functions_share_axes_and_persist_links_colors_and_storage(self):
+        key=secrets.token_hex(16)
+        base={'type':'diagram','shape':'axes','x':28,'y':56,'width':448,'height':392,'color':'#202631','stroke':2,
+              'functionName':'f','expression':'x^2','functionRefs':{},'functions':[{'functionName':'g','expression':'-f(x)+2','functionRefs':{'f':key}}]}
+        result=self.post(self.change(base,key));self.assertEqual(result.status_code,200,result.get_json());row=result.get_json()['change']
+        self.assertEqual(row['object']['functions'],base['functions'])
+        with app.app_context():init_auth_db()
+        saved=self.client.get(self.path,headers=self.admin).get_json()['changes'];self.assertEqual(saved[0]['object'],row['object'])
+        changed=self.client.post(self.path+'/style',headers=self.admin,json={'op_id':secrets.token_hex(16),'items':[{'id':key,'expected_version':row['version'],'color':'#dc2626'}]})
+        self.assertEqual(changed.status_code,200,changed.get_json());self.assertEqual(changed.get_json()['changes'][0]['object']['functions'],base['functions'])
+        source=changed.get_json()['changes'][0]
+        external={**base,'functionName':'h','expression':'g(x)','functionRefs':{'g':key},'functions':[]}
+        other=self.post(self.change(external));self.assertEqual(other.status_code,200,other.get_json())
+        self.assertEqual(self.post(self.change({**source['object'],'functions':[]},key,source['version'])).status_code,400)
+        cycle={**source['object'],'expression':'g(x)','functionRefs':{'g':key}}
+        self.assertEqual(self.post(self.change(cycle,key,source['version'])).status_code,400)
+        self.assertEqual(self.post(self.change({**source['object'],'expression':'2*x'},key,source['version'])).status_code,200)
+
+    def test_multiple_graph_functions_reject_duplicates_invalid_definitions_and_missing_sources(self):
+        base={'type':'diagram','shape':'axes','x':28,'y':56,'width':448,'height':392,'color':'#202631','functionName':'f','expression':'x^2','functionRefs':{}}
+        invalid=[None,{},'x',[None],[{'functionName':'f','expression':'x'}],[{'functionName':'g','expression':'<script>'}],
+                 [{'functionName':'g','expression':'x'*201}],[{'functionName':'g','expression':'h(x)','functionRefs':{}}],
+                 [{'functionName':'g','expression':'h(x)','functionRefs':{'h':'missing'}}],
+                 [{'functionName':'g','expression':'x','functionRefs':[]}],
+                 [{'functionName':name,'expression':'x'} for name in 'ghijklmnopqr']]
+        for functions in invalid:
+            with self.subTest(functions=functions):
+                response=self.post(self.change({**base,'functions':functions}));self.assertEqual(response.status_code,400,response.get_json())
+        maximum={**base,'functions':[{'functionName':name,'expression':'x'} for name in 'ghijklmnopq']}
+        response=self.post(self.change(maximum));self.assertEqual(response.status_code,200,response.get_json())
+        self.assertEqual(len(response.get_json()['change']['object']['functions']),11)
+
+    def test_selection_width_changes_are_atomic_and_do_not_change_colors_or_graph_functions(self):
+        values=[self.value(),{'type':'diagram','shape':'axes','x':28,'y':56,'width':448,'height':224,'stroke':2,'color':'#202631','expression':'sin(x)','functionRefs':{}}]
+        rows=[self.post(self.change(value)).get_json()['change'] for value in values]
+        items=[{'id':row['id'],'expected_version':row['version'],'stroke':8} for row in rows]
+        op=secrets.token_hex(16);response=self.client.post(self.path+'/style',headers=self.admin,json={'op_id':op,'items':items})
+        self.assertEqual(response.status_code,200,response.get_json());changed=response.get_json()['changes']
+        for before,after in zip(rows,changed):self.assertEqual(after['object'],{**before['object'],'stroke':8})
+        retry=self.client.post(self.path+'/style',headers=self.admin,json={'op_id':op,'items':items});self.assertEqual(retry.get_json(),response.get_json())
+        for bad in [None,True,0,21,'3']:
+            data={'op_id':secrets.token_hex(16),'items':[{'id':changed[0]['id'],'expected_version':changed[0]['version'],'stroke':bad}]}
+            self.assertEqual(self.client.post(self.path+'/style',headers=self.admin,json=data).status_code,400)
+        text=self.post(self.change({'type':'text','x':0,'y':0,'text':'test','color':'#202631'})).get_json()['change']
+        items=[{'id':row['id'],'expected_version':row['version'],'stroke':3} for row in [changed[0],text]]
+        self.assertEqual(self.client.post(self.path+'/style',headers=self.admin,json={'op_id':secrets.token_hex(16),'items':items}).status_code,400)
+        snapshot=self.client.get(self.path,headers=self.admin).get_json()['changes'];self.assertEqual(next(row['object']['stroke'] for row in snapshot if row['id']==changed[0]['id']),8)
+
+    def test_custom_figure_vertices_and_independent_solid_annotations_survive_storage(self):
+        base={'type':'diagram','shape':'triangle','x':28,'y':56,'width':300,'height':200,'color':'#202631','stroke':3,'vertices':[0.123456,0,1,1,0,1]}
+        response=self.post(self.change(base));self.assertEqual(response.status_code,200,response.get_json());self.assertEqual(response.get_json()['change']['object']['vertices'],base['vertices'])
+        for update in [{'vertices':[]},{'vertices':[0,0,1,1,True,1]},{'vertices':[0,0,1,1,-.01,1]},{'shape':'square'},{'showRadius':True},{'diagonal':True}]:
+            self.assertEqual(self.post(self.change({**base,**update})).status_code,400)
+        simple={k:v for k,v in base.items() if k!='vertices'}
+        for shape,flags in [('cone',{'showRadius':True,'showHeight':False}),('cylinder',{'showRadius':False,'showHeight':True}),('sphere',{'showRadius':True}),('cube',{'diagonal':True}),('cuboid',{'diagonal':True})]:
+            response=self.post(self.change({**simple,'shape':shape,**flags}));self.assertEqual(response.status_code,200,response.get_json())
+            for key,value in flags.items():self.assertEqual(response.get_json()['change']['object'][key],value)
+        self.assertEqual(self.post(self.change({**simple,'shape':'sphere','showHeight':True})).status_code,400)
+        self.assertEqual(self.post(self.change({**simple,'shape':'cube','diagonal':'yes'})).status_code,400)
+        cot={**simple,'shape':'axes','expression':'cot(x)','functionRefs':{}}
+        self.assertEqual(self.post(self.change(cot)).status_code,200)
 
     def test_advanced_calculators_have_bounded_parsing_and_exact_results(self):
         own=self.own_board()

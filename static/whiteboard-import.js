@@ -203,6 +203,8 @@
             catch(error){options.toast(error.message);}
         }
         $('insertDocument').addEventListener('click',()=>{if(options.ready())$('imageFile').click();});
+        $('insertPhonePhoto').addEventListener('click',()=>{if(options.ready())$('phoneImageFile').click();});
+        $('phoneImageFile').addEventListener('change',event=>{void insert(event.target.files[0]);event.target.value='';});
         $('imageFile').addEventListener('change',event=>{void insert(event.target.files[0]);event.target.value='';});
         document.addEventListener('paste',event=>{
             if(!options.ready()||document.querySelector('dialog[open]')||event.target.isContentEditable||/INPUT|TEXTAREA/.test(event.target.tagName))return;
