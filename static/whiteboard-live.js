@@ -17,8 +17,8 @@
     function connect({request,clientId,onFrames,onRevision,isHidden=()=>document.hidden,
         clock={setTimeout:(fn,delay)=>setTimeout(fn,delay),clearTimeout:id=>clearTimeout(id),now:()=>Date.now()}}){
         let board='',sequence=0,generation=0,timer,busy=false,peers=0,lastTick=0,remoteActive=false,failures=0;
-        let motionUntil=0;const peerPointers=new Map();
-        let state={pointer:null,draft:null,view:null,cancelled:null,laser:null,summon:null};
+        let motionUntil=0,sharedText=false;const peerPointers=new Map();
+        let state={pointer:null,draft:null,view:null,cancelled:null,laser:null,summon:null,text:null};
         const active=frame=>Boolean(frame.pointer?.drawing||frame.draft&&!frame.draft.complete||frame.laser);
         const fast=()=>active(state)||remoteActive||clock.now()<motionUntil;
         async function tick(){
@@ -31,8 +31,8 @@
                 failures=0;peers=result.frames.length;remoteActive=result.frames.some(active);
                 const present=new Set();
                 for(const frame of result.frames){
-                    present.add(frame.client_id);const pointer=JSON.stringify(frame.pointer);
-                    if(frame.pointer&&peerPointers.get(frame.client_id)!==pointer)motionUntil=clock.now()+MOTION_WINDOW;
+                    present.add(frame.client_id);const pointer=JSON.stringify([frame.pointer,frame.text]);
+                    if((frame.pointer||frame.text)&&peerPointers.get(frame.client_id)!==pointer)motionUntil=clock.now()+MOTION_WINDOW;
                     peerPointers.set(frame.client_id,pointer);
                 }
                 for(const key of peerPointers.keys())if(!present.has(key))peerPointers.delete(key);
@@ -51,15 +51,22 @@
             }
         }
         return {
-            open(next){generation++;board=next;peers=0;remoteActive=false;motionUntil=0;peerPointers.clear();failures=0;sequence++;state={pointer:null,draft:null,view:null,cancelled:null,laser:null,summon:null};clock.clearTimeout(timer);if(!busy)tick();},
+            open(next){generation++;board=next;sharedText=false;peers=0;remoteActive=false;motionUntil=0;peerPointers.clear();failures=0;sequence++;state={pointer:null,draft:null,view:null,cancelled:null,laser:null,summon:null,text:null};clock.clearTimeout(timer);if(!busy)tick();},
             update(patch){
                 if(!Object.entries(patch).some(([key,value])=>JSON.stringify(state[key])!==JSON.stringify(value)))return;
-                if(patch.summon||patch.pointer&&JSON.stringify(state.pointer)!==JSON.stringify(patch.pointer))motionUntil=clock.now()+MOTION_WINDOW;
+                if(patch.text)sharedText=true;
+                if(patch.summon||Object.hasOwn(patch,'text')||patch.pointer&&JSON.stringify(state.pointer)!==JSON.stringify(patch.pointer))motionUntil=clock.now()+MOTION_WINDOW;
                 Object.assign(state,patch);sequence++;
                 if(board&&!busy&&!failures){clock.clearTimeout(timer);timer=clock.setTimeout(tick,Math.max(0,(fast()?ACTIVE_INTERVAL:120)-(clock.now()-lastTick)));}
             },
             resume(){if(!busy)tick();},
-            close(){generation++;board='';clock.clearTimeout(timer);},
+            close(){
+                if(board&&sharedText){
+                    const path=`/api/boards/${encodeURIComponent(board)}/live`,body=JSON.stringify({client_id:clientId,sequence:++sequence,text:null});
+                    Promise.resolve().then(()=>request(path,{method:'POST',body,keepalive:true})).catch(()=>{});
+                }
+                sharedText=false;generation++;board='';clock.clearTimeout(timer);
+            },
         };
     }
     return {MAX_PREVIEW_POINTS,ACTIVE_INTERVAL,preview,connect};

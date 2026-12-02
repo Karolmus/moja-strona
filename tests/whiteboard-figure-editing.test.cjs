@@ -52,7 +52,7 @@ test('polynomial presets reopen coefficient lists and sine/cosine axes show pi/4
     assert.equal(new Set(['cot','polynomial'].map(G.graphPreview)).size,2);
 });
 test('extras collect utilities and the student camera input preserves existing compression and board authorization',()=>{
-    const html=fs.readFileSync('tablica.html','utf8'),panel=html.slice(html.indexOf('<aside id="extrasPanel"'),html.indexOf('</aside>',html.indexOf('<aside id="extrasPanel"'))),importer=fs.readFileSync('static/whiteboard-import.js','utf8');
+    const html=fs.readFileSync('tablica.html','utf8'),panel=html.slice(html.indexOf('id="drawingTools"'),html.indexOf('<div class="palette"')),importer=fs.readFileSync('static/whiteboard-import.js','utf8');
     for(const id of ['showSheets','insertCalculator','showLessons','insertPhonePhoto'])assert.ok(panel.includes(`id="${id}"`));
     assert.match(html,/id="phoneImageFile"[^>]*capture="environment"/);assert.doesNotMatch(panel.match(/<button[^>]*id="insertPhonePhoto"[^>]*>/)[0],/data-teacher-tool/);
     assert.match(importer,/phoneImageFile.*addEventListener\('change'/);assert.match(importer,/insertPhonePhoto.*options\.ready\(\)/);

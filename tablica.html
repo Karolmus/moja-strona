@@ -10,7 +10,7 @@
 <link rel="icon" href="img/logo3.png">
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="nav.css?v=20261129-teacher-session">
-<link rel="stylesheet" href="static/whiteboard.css?v=20261202-figure-editing">
+<link rel="stylesheet" href="static/whiteboard.css?v=20261202-theme-live-text">
 <script src="static/security.js?v=20260914-remember" defer></script>
 <script src="static/auth.js?v=20261129-teacher-session" defer></script>
 <script src="static/whiteboard-access.js?v=20261129-student-links" defer></script>
@@ -18,8 +18,10 @@
 <script src="static/lib/konva/konva.min.js?v=10.11.0" defer></script>
 <script src="static/whiteboard-model.js?v=20261202-figure-editing" defer></script>
 <script src="static/whiteboard-view.js?v=20261201-last-view" defer></script>
-<script src="static/whiteboard-live.js?v=20261130-summon" defer></script>
+<script src="static/whiteboard-live.js?v=20261202-live-text" defer></script>
 <script src="static/whiteboard-remote-ink.js?v=20261130-pointer-motion" defer></script>
+<script src="static/whiteboard-pointer.js?v=20261202" defer></script>
+<script src="static/whiteboard-theme.js?v=20261202" defer></script>
 <script src="static/whiteboard-backup.js?v=20261129-backup-laser" defer></script>
 <script src="static/whiteboard-laser.js?v=20261201-smooth-glow" defer></script>
 <script src="static/whiteboard-header.js?v=20261128-crisp-compressed" defer></script>
@@ -27,13 +29,14 @@
 <script src="static/whiteboard-functions.js?v=20261202-cotangent" defer></script>
 <script src="static/whiteboard-eraser.js?v=20261129-rotate-presets" defer></script>
 <script src="static/whiteboard-math.js?v=20261128-math" defer></script>
-<script src="static/whiteboard-materials.js?v=20261202-sheet-tabs" defer></script>
+<script src="static/whiteboard-sheet-search.js?v=20261202" defer></script>
+<script src="static/whiteboard-materials.js?v=20261202-sheet-search" defer></script>
 <script src="static/whiteboard-import.js?v=20261202-phone-photo" defer></script>
 <script src="static/whiteboard-room-picker.js?v=20261201-new-board-student" defer></script>
 <script src="static/whiteboard-calendar.js?v=20261201-homework" defer></script>
 <script src="static/whiteboard-homework.js?v=20261201-homework" defer></script>
 <script src="static/whiteboard-pdf.js?v=20261128-async" defer></script>
-<script src="static/whiteboard.js?v=20261202-figure-editing" defer></script>
+<script src="static/whiteboard.js?v=20261202-theme-live-text" defer></script>
 </head>
 <body>
 <div id="accessGate" class="access-gate" role="status">Sprawdzanie dostępu...</div>
@@ -57,12 +60,13 @@
         <button id="copyStudentLink" type="button" class="student-link-copy" aria-label="Kopiuj link ucznia" data-tooltip="Kopiuj link ucznia" hidden><img src="static/icons/board/copy.svg" alt=""></button>
         <button class="icon-button" id="newBoard" aria-label="Dodaj zajęcia" data-tooltip="Dodaj zajęcia"><img src="static/icons/board/plus.svg" alt=""></button>
         <button class="icon-button" id="showStudentWork" aria-label="Praca ucznia" data-tooltip="Praca ucznia" hidden><img src="static/icons/board/book-open.svg" alt=""></button>
-        <button class="icon-button" id="showHomework" aria-label="Zadaj pracę domową" data-tooltip="Zadaj pracę domową" hidden><img src="static/icons/board/clipboard-list.svg" alt=""></button>
+        <button class="icon-button" id="showHomework" aria-label="Zadaj pracę domową" data-tooltip="Zadaj pracę domową" hidden><img src="static/icons/board/clipboard-list.svg" alt=""><span class="tool-badge" aria-hidden="true">PD</span></button>
         </div>
         </div>
         <div class="board-header-times"><time id="boardClock" class="board-clock" aria-label="Zegar, czas w Polsce" hidden></time><div id="boardStopwatch" class="board-stopwatch" hidden><span>Czas zajęć</span><time id="boardStopwatchValue">00:00:00</time><time id="teacherClock" class="board-teacher-clock" aria-label="Aktualna godzina, czas w Polsce"></time></div></div>
         <div class="board-header-right">
         <div id="participants" class="participants" aria-label="Uczestnicy"><span class="presence"><img src="static/icons/board/users.svg" alt=""><span id="participantCount">0</span></span></div>
+        <button class="icon-button" id="toggleTheme" type="button" aria-label="Tryb ciemny" data-tooltip="Tryb ciemny" aria-pressed="false"><img src="static/icons/board/sun-moon.svg" alt=""></button>
         <button class="icon-button" id="shareBoard" aria-label="Opcje linku ucznia" data-tooltip="Opcje linku ucznia" aria-expanded="false" aria-controls="studentLinkMenu"><img src="static/icons/board/chevron-down.svg" alt=""></button>
         <button class="icon-button" id="exportPdf" aria-label="Pobierz PDF" data-tooltip="Pobierz PDF"><img src="static/icons/board/file-down.svg" alt=""></button>
         <div id="studentLinkMenu" class="student-link-menu" hidden><button id="resetStudentLink" type="button">Wygeneruj nowy link</button></div>
@@ -122,8 +126,12 @@
             </div>
             <button class="icon-button" id="moreToolsToggle" aria-label="Więcej narzędzi" aria-expanded="false" aria-controls="moreTools"><img src="static/icons/board/chevron-down.svg" alt=""></button>
             <div id="moreTools">
-            <div class="tool-group" id="drawingTools">
-                <button class="icon-button" id="toggleExtras" aria-label="Dodatki" data-tooltip="Dodatki" aria-expanded="false" aria-controls="extrasPanel"><img src="static/icons/board/puzzle.svg" alt=""></button>
+            <div class="tool-group" id="drawingTools" role="group" aria-label="Dodatki">
+                <button type="button" id="showSheets" data-teacher-tool class="icon-button" aria-label="Tablice wzorów" data-tooltip="Tablice wzorów"><img src="static/icons/board/book-marked.svg" alt=""></button>
+                <button type="button" id="insertCalculator" class="icon-button" aria-label="Kalkulator" data-tooltip="Kalkulator"><img src="static/icons/board/calculator.svg" alt=""></button>
+                <button type="button" id="showLessons" data-teacher-tool class="icon-button" aria-label="Lekcje MP i EO" data-tooltip="Lekcje MP i EO" aria-expanded="false" hidden><img src="static/icons/board/book-open.svg" alt=""></button>
+                <button type="button" id="insertPhonePhoto" class="icon-button" aria-label="Dodaj zdjęcie z telefonu" data-tooltip="Dodaj zdjęcie z telefonu"><img src="static/icons/board/camera.svg" alt=""></button>
+                <button type="button" id="insertDocument" class="icon-button" aria-label="Wstaw PDF" data-tooltip="Wstaw PDF"><img src="static/icons/board/file-down.svg" alt=""></button>
             </div>
             <div class="palette" id="colorPalette" popover="auto" aria-label="Kolor pisaka">
                 <button class="swatch black" data-color="#202631" aria-label="Czarny" aria-pressed="true" data-tooltip="Czarny"></button>
@@ -149,14 +157,6 @@
             </div>
             </div>
         </div>
-        <aside id="extrasPanel" class="extras-panel" aria-label="Dodatki" hidden>
-            <div class="panel-heading"><strong>Dodatki</strong><button id="closeExtras" type="button" class="icon-button" aria-label="Zamknij dodatki"><img src="static/icons/board/x.svg" alt=""></button></div>
-            <button type="button" id="showSheets" data-teacher-tool class="extras-command" aria-label="Tablice wzorów"><img src="static/icons/board/book-marked.svg" alt=""><span>Tablice wzorów</span></button>
-            <button type="button" id="insertCalculator" class="extras-command" aria-label="Kalkulator"><img src="static/icons/board/calculator.svg" alt=""><span>Kalkulator</span></button>
-            <button type="button" id="showLessons" data-teacher-tool class="extras-command" aria-label="Lekcje MP i EO" aria-expanded="false" hidden><img src="static/icons/board/book-open.svg" alt=""><span>Lekcje MP i EO</span></button>
-            <button type="button" id="insertPhonePhoto" class="extras-command" aria-label="Dodaj zdjęcie z telefonu"><img src="static/icons/board/camera.svg" alt=""><span>Dodaj zdjęcie z telefonu</span></button>
-            <button type="button" id="insertDocument" class="extras-command" aria-label="Wstaw PDF"><img src="static/icons/board/file-down.svg" alt=""><span>Wstaw PDF</span></button>
-        </aside>
         <div id="solidSettings" class="solid-settings" aria-label="Oznaczenia bryły" hidden>
             <label id="solidRadiusLabel"><input id="solidRadius" type="checkbox" aria-label="Promień"><span>r</span></label>
             <label id="solidHeightLabel"><input id="solidHeight" type="checkbox" aria-label="Wysokość"><span>h</span></label>
@@ -166,6 +166,7 @@
             <form id="textForm">
                 <div class="inline-editor-actions">
                     <input id="textSize" type="number" min="12" max="96" value="24" required aria-label="Wielkość tekstu">
+                    <label class="live-text-toggle" data-tooltip="Pokazuj uczniowi tekst w trakcie pisania"><input id="shareLiveText" type="checkbox"><span>Tekst na żywo</span></label>
                     <button class="icon-button" type="submit" aria-label="Zapisz tekst" data-tooltip="Zapisz tekst (Ctrl/Cmd+Enter)"><img src="static/icons/board/check.svg" alt=""></button>
                     <button class="icon-button" type="button" data-cancel-editor="text" aria-label="Anuluj tekst" data-tooltip="Anuluj (Esc)"><img src="static/icons/board/x.svg" alt=""></button>
                 </div>
@@ -283,6 +284,13 @@
         <input id="sheetPageNumber" type="number" min="1" value="1" aria-label="Strona karty wzorów"><span id="sheetPageCount"></span>
         <button class="icon-button" id="sheetCrop" aria-label="Zaznacz wzór" data-tooltip="Zaznacz wzór" aria-pressed="false"><img src="static/icons/board/mouse-pointer-2.svg" alt=""></button>
         <button class="icon-button" data-close="sheetDialog" aria-label="Zamknij karty wzorów"><img src="static/icons/board/x.svg" alt=""></button>
+    </div>
+    <div class="sheet-search" role="search" aria-label="Szukaj w karcie wzorów">
+        <input id="sheetSearch" type="search" maxlength="160" placeholder="Szukaj zagadnienia" aria-label="Szukaj zagadnienia w karcie wzorów" autocomplete="off">
+        <span id="sheetSearchResult" role="status" aria-live="polite"></span>
+        <button type="button" id="sheetSearchPrevious" class="icon-button" aria-label="Poprzedni wynik" data-tooltip="Poprzedni wynik" disabled><img src="static/icons/board/chevron-left.svg" alt=""></button>
+        <button type="button" id="sheetSearchNext" class="icon-button sheet-next" aria-label="Następny wynik" data-tooltip="Następny wynik" disabled><img src="static/icons/board/chevron-left.svg" alt=""></button>
+        <button type="button" id="sheetSearchClear" class="icon-button" aria-label="Wyczyść wyszukiwanie" data-tooltip="Wyczyść wyszukiwanie" disabled><img src="static/icons/board/x.svg" alt=""></button>
     </div>
     <div id="sheetViewport" class="sheet-viewport"><div id="sheetPages" data-cropping="false"><div id="sheetPage" class="sheet-page"><canvas id="sheetCanvas" aria-label="Strona karty wzorów"></canvas><div id="sheetSelection" class="sheet-selection" hidden></div></div></div></div>
     <div class="sheet-footer"><span id="sheetMessage" role="status"></span><button id="cutFormula" class="panel-primary" disabled>Wytnij na tablicę</button></div>

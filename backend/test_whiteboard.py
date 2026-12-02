@@ -785,23 +785,34 @@ class WhiteboardTests(TestCase):
         self.assertEqual(data["board"]["storage_bytes"], sum(row[1] for row in chunks))
         self.assertEqual(self.client.get(self.path,headers=self.admin).get_json()["changes"], [first, second])
 
-    def test_v1_blocks_remain_readable_and_change_to_v2_only_when_edited(self):
+    def test_older_blocks_remain_readable_and_upgrade_only_when_edited(self):
         from whiteboard_codec import decode_block, encode_block, MAGIC
         from whiteboard_storage import object_bucket
         first = self.post(self.change()).get_json()["change"]
         bucket = object_bucket(first["id"])
-        with sqlite3.connect(TEST_DB) as db:
-            raw = db.execute("SELECT payload FROM wb_chunks WHERE board_id=? AND bucket=?", (self.board["id"],bucket)).fetchone()[0]
-            legacy = encode_block(decode_block(raw),version=1)
-            db.execute("UPDATE wb_chunks SET payload=?,size=? WHERE board_id=? AND bucket=?", (legacy,len(legacy),self.board["id"],bucket))
-            db.execute("UPDATE wb_boards SET storage_bytes=? WHERE id=?", (len(legacy),self.board["id"]))
-        self.assertEqual(self.client.get(self.path,headers=self.admin).get_json()["changes"],[first])
-        changed=self.post(self.change({**self.value(),"x":23.15},first["id"],first["version"]))
-        self.assertEqual(changed.status_code,200)
-        with sqlite3.connect(TEST_DB) as db:
-            raw = db.execute("SELECT payload FROM wb_chunks WHERE board_id=? AND bucket=?", (self.board["id"],bucket)).fetchone()[0]
-            self.assertTrue(bytes(raw).startswith(MAGIC))
-        self.assertEqual(self.client.get(self.path,headers=self.admin).get_json()["changes"][0]["object"]["x"],23.15)
+        for version in [1,2]:
+            with self.subTest(version=version):
+                with sqlite3.connect(TEST_DB) as db:
+                    raw = db.execute("SELECT payload FROM wb_chunks WHERE board_id=? AND bucket=?", (self.board["id"],bucket)).fetchone()[0]
+                    legacy = encode_block(decode_block(raw),version=version)
+                    db.execute("UPDATE wb_chunks SET payload=?,size=? WHERE board_id=? AND bucket=?", (legacy,len(legacy),self.board["id"],bucket))
+                    db.execute("UPDATE wb_boards SET storage_bytes=? WHERE id=?", (len(legacy),self.board["id"]))
+                self.assertEqual(self.client.get(self.path,headers=self.admin).get_json()["changes"],[first])
+                with sqlite3.connect(TEST_DB) as db:
+                    self.assertEqual(bytes(db.execute("SELECT payload FROM wb_chunks WHERE board_id=? AND bucket=?",(self.board['id'],bucket)).fetchone()[0]),legacy)
+                changed=self.post(self.change({**self.value(),"x":23.15+version},first["id"],first["version"]))
+                self.assertEqual(changed.status_code,200)
+                next_change=changed.get_json()['change']
+                self.assertEqual(next_change['order'],first['order'])
+                self.assertEqual(next_change['object']['points'],first['object']['points'])
+                first=next_change
+                with sqlite3.connect(TEST_DB) as db:
+                    raw,size = db.execute("SELECT payload,size FROM wb_chunks WHERE board_id=? AND bucket=?", (self.board["id"],bucket)).fetchone()
+                    self.assertTrue(bytes(raw).startswith(MAGIC));self.assertEqual(size,len(raw))
+                    total=db.execute('SELECT storage_bytes FROM wb_boards WHERE id=?',(self.board['id'],)).fetchone()[0]
+                    self.assertEqual(total,size)
+                snapshot=self.client.get(self.path,headers=self.admin).get_json()
+                self.assertEqual(snapshot['changes'],[first]);self.assertEqual(snapshot['board']['storage_bytes'],total)
 
     def test_legacy_database_migrates_once_without_changing_ids_versions_or_images(self):
         object_id, op_id = "legacy-object-0001", "legacy-operation-0001"
@@ -873,6 +884,22 @@ class WhiteboardTests(TestCase):
         saved=self.client.get(path,headers=self.student).get_json()
         self.assertEqual(saved['changes'],[]);self.assertEqual(saved['board']['storage_bytes'],0)
         self.assertEqual(saved['board']['revision'],0)
+
+    def test_live_text_is_teacher_only_bounded_and_never_saved_per_keystroke(self):
+        path=self.own_board()
+        preview={'id':'live-text-001','source_id':None,'base_version':0,'object':{'type':'text','x':30,'y':60,'fontSize':24,'color':'#202631','stroke':2,'text':'Pierwsze słowo'}}
+        frame={'client_id':'teacher-text-001','sequence':1,'text':preview}
+        self.assertEqual(self.client.post(path+'/live',json=frame,headers=self.student).status_code,403)
+        for i,text in enumerate(['Pierwsze słowo','Dalszy tekst <script>','']):
+            preview['object']['text']=text
+            self.assertEqual(self.client.post(path+'/live',json={**frame,'sequence':i+1},headers=self.admin).status_code,200)
+            peer=self.client.post(path+'/live',json={'client_id':'student-text-001','sequence':i+1},headers=self.student).get_json()['frames'][0]
+            self.assertEqual(peer['text'],preview)
+        saved=self.client.get(path,headers=self.admin).get_json();self.assertEqual(saved['changes'],[]);self.assertEqual(saved['board']['storage_bytes'],0);self.assertEqual(saved['board']['revision'],0)
+        self.client.post(path+'/live',json={**frame,'sequence':4,'text':None},headers=self.admin)
+        self.assertIsNone(self.client.post(path+'/live',json={'client_id':'student-text-001','sequence':4},headers=self.student).get_json()['frames'][0]['text'])
+        for invalid in [[],{**preview,'base_version':True},{**preview,'source_id':'source-text-001'},{**preview,'object':{**preview['object'],'text':'x'*2001}},{**preview,'object':{**preview['object'],'type':'image'}}]:
+            with self.subTest(invalid=invalid):self.assertEqual(self.client.post(path+'/live',json={**frame,'text':invalid},headers=self.admin).status_code,400)
 
     def test_dense_live_ink_preserves_pressure_without_persisting_preview_data(self):
         path=self.own_board()

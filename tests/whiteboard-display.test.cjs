@@ -28,7 +28,7 @@ test('navigation and pen form a separate tool group, and role determines the ini
     assert.deepEqual([...primary.matchAll(/data-tool="([^"]+)"/g)].map(match=>match[1]),['hand','select','pen','line','laser','eraser','erase']);
     assert.doesNotMatch(primary,/id="showLessons"/);assert.match(primary,/id="toggleGeometry"/);
     assert.match(primary,/data-tool="pen"[\s\S]*?data-line-style="solid"[\s\S]*?data-line-style="dashed"/);
-    assert.match(html,/<aside id="extrasPanel"[\s\S]*?id="showLessons"/);
+    assert.match(html,/id="drawingTools"[\s\S]*?id="showLessons"/);
     assert.match(primary,/data-line-style="solid"[\s\S]*?data-line-style="dashed"[\s\S]*?class="tool-group widths mobile-extra"[\s\S]*?class="tool-group color-picker mobile-extra"/);
     assert.match(css,/\.primary-tools[^}]*border-right: 2px solid/);
     assert.match(js,/setTool\(isTeacher\?'pen':'hand'\)/);

@@ -82,3 +82,12 @@ test('receiving a moving pointer keeps polling fast without being reset by stati
     session.open('test-board');await new Promise(resolve=>setImmediate(resolve));await timer.advance(2200);
     assert.deepEqual(calls.slice(0,6),[0,80,160,240,320,400]);assert.equal(calls.at(-1)-calls.at(-2),180);session.close();
 });
+test('live text uses fast updates while typing, returns to idle and is cleared on leaving even during another request',async()=>{
+    const timer=clock(),calls=[];
+    const session=live.connect({clock:timer,isHidden:()=>false,clientId:'text-client',onFrames(){},onRevision(){},request:async(path,options)=>{calls.push({at:timer.now(),path,body:JSON.parse(options.body),keepalive:options.keepalive});return{frames:[],revision:0};}});
+    session.open('text-board');await new Promise(r=>setImmediate(r));
+    for(let i=0;i<30;i++){session.update({text:{id:'text',object:{text:'a'.repeat(i+1)}}});await timer.advance(10);}
+    assert.ok(calls.length>=4);await timer.advance(3000);assert.equal(calls.at(-1).at-calls.at(-2).at,700);
+    session.update({text:null});session.close();await new Promise(r=>setImmediate(r));
+    assert.equal(calls.at(-1).body.text,null);assert.equal(calls.at(-1).keepalive,true);assert.match(calls.at(-1).path,/text-board\/live$/);assert.equal(timer.size(),0);
+});

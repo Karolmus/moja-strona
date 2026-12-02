@@ -5,6 +5,8 @@
         let catalog,doc,loadingTask,version=0,page=1,crop=null,start=null,pdfjs;
         let sheetObserver=null,sheetQueue=[],sheetWorker=0,scrollFrame=0;
         const sheetPages=new Map(),sheetTasks=new Set();
+        const pageText=new Map(),search=window.DSWhiteboardSheetSearch;
+        let searchTimer,searchVersion=0,searchMatches=[],searchIndex=-1;
         let cleanup=Promise.resolve();
         let taskVersion=0,previewUrls=[];
         let lessonVersion=0;
@@ -105,6 +107,60 @@
         $('chooseMaterialPoint').addEventListener('click',()=>{if(options.choosePoint())$('chooseMaterialPoint').setAttribute('aria-pressed','true');});
         $('resetMaterialPoint').addEventListener('click',()=>{options.resetPoint();pointChanged();});
         function clearCrop(){crop=start=null;sheetPages.forEach(entry=>{entry.selection.hidden=true;});$('cutFormula').disabled=true;}
+        function paintSearch(){
+            sheetPages.forEach(entry=>entry.root.querySelectorAll('.sheet-search-highlight').forEach(mark=>mark.remove()));
+            const match=searchMatches[searchIndex],entry=match&&sheetPages.get(match.page);if(!entry)return;
+            for(const rect of match.rects){
+                const mark=document.createElement('div');mark.className='sheet-search-highlight';mark.setAttribute('aria-hidden','true');
+                Object.assign(mark.style,{left:`${rect.x*100}%`,top:`${rect.y*100}%`,width:`${rect.width*100}%`,height:`${rect.height*100}%`});entry.root.append(mark);
+            }
+        }
+        function resetSearch(){
+            resetSearchResults();pageText.clear();
+        }
+        function showSearch(index){
+            if(!searchMatches.length)return;
+            searchIndex=(index+searchMatches.length)%searchMatches.length;
+            const match=searchMatches[searchIndex],entry=sheetPages.get(match.page);if(!entry)return;
+            clearCrop();paintSearch();page=match.page;$('sheetPageNumber').value=page;
+            const y=Math.min(...match.rects.map(rect=>rect.y));
+            $('sheetViewport').scrollTop=entry.root.offsetTop+Math.max(0,y*entry.root.clientHeight-32);
+            entry.visible=true;queuePage(entry);$('sheetSearchResult').textContent=`${searchIndex+1} / ${searchMatches.length}`;
+        }
+        async function runSearch(){
+            clearTimeout(searchTimer);const current=++searchVersion,document=doc,documentVersion=version,query=search.normalize($('sheetSearch').value);
+            searchMatches=[];searchIndex=-1;paintSearch();$('sheetSearchPrevious').disabled=$('sheetSearchNext').disabled=true;
+            $('sheetSearchClear').disabled=!$('sheetSearch').value;$('sheetSearchResult').textContent=query&&document?'Szukanie...':'';
+            if(!query||!document)return;
+            try{
+                const matches=[];
+                for(let number=1;number<=document.numPages;number++){
+                    if(current!==searchVersion||documentVersion!==version)return;
+                    if(!pageText.has(number))pageText.set(number,(async()=>{
+                        const pdfPage=await document.getPage(number);
+                        try{return search.index(await pdfPage.getTextContent(),pdfPage.getViewport({scale:1}));}
+                        finally{pdfPage.cleanup();}
+                    })());
+                    const indexed=await pageText.get(number);
+                    if(current!==searchVersion||documentVersion!==version)return;
+                    for(const match of search.find(indexed,query))matches.push({...match,page:number});
+                }
+                searchMatches=matches;$('sheetSearchPrevious').disabled=$('sheetSearchNext').disabled=!matches.length;
+                if(matches.length)showSearch(0);else $('sheetSearchResult').textContent='Brak wyników';
+            }catch(error){if(current===searchVersion&&documentVersion===version){pageText.clear();$('sheetSearchResult').textContent='Błąd wyszukiwania';}}
+        }
+        $('sheetSearch').addEventListener('input',()=>{resetSearchResults();searchTimer=setTimeout(runSearch,250);});
+        function resetSearchResults(){
+            clearTimeout(searchTimer);searchVersion++;searchMatches=[];searchIndex=-1;paintSearch();
+            $('sheetSearchResult').textContent='';$('sheetSearchPrevious').disabled=$('sheetSearchNext').disabled=true;$('sheetSearchClear').disabled=!$('sheetSearch').value;
+        }
+        $('sheetSearch').addEventListener('keydown',event=>{
+            if(event.key==='Enter'){event.preventDefault();if(searchMatches.length)showSearch(searchIndex+(event.shiftKey?-1:1));else void runSearch();}
+            if(event.key==='Escape'){event.preventDefault();event.stopPropagation();$('sheetSearch').value='';resetSearchResults();}
+        });
+        $('sheetSearchPrevious').addEventListener('click',()=>showSearch(searchIndex-1));
+        $('sheetSearchNext').addEventListener('click',()=>showSearch(searchIndex+1));
+        $('sheetSearchClear').addEventListener('click',()=>{$('sheetSearch').value='';resetSearchResults();$('sheetSearch').focus();});
         function stopSheets(){
             sheetObserver?.disconnect();sheetObserver=null;sheetQueue=[];sheetWorker=0;
             sheetTasks.forEach(task=>task.cancel());sheetTasks.clear();
@@ -187,7 +243,7 @@
         async function openDocument(){
             clearTimeout(pageTimer);
             const current=++version,previous=loadingTask;
-            clearCrop();stopSheets();clearPages();loadingTask=null;doc=null;
+            resetSearch();clearCrop();stopSheets();clearPages();loadingTask=null;doc=null;
             // PDF.js owns document cleanup on the loading task, including its worker.
             const released=cleanup.then(()=>previous?.destroy());
             cleanup=released.catch(()=>{});
@@ -208,7 +264,7 @@
                 if(current!==version)return;
                 doc=next;page=1;$('sheetPageCount').textContent=`/ ${doc.numPages}`;$('sheetPageNumber').max=doc.numPages;
                 $('sheetPageNumber').value=page;await buildPages(current);
-                if(current===version)$('sheetPageNumber').disabled=false;
+                if(current===version){$('sheetPageNumber').disabled=false;void runSearch();}
             } catch(error){if(current===version)message('Nie udało się wczytać karty wzorów.');}
         }
         $('showSheets').addEventListener('click',()=>{
@@ -282,7 +338,7 @@
             }catch(error){message(error.message);$('cutFormula').disabled=false;}
         });
         $('sheetDialog').addEventListener('close',()=>{
-            clearTimeout(pageTimer);version++;clearCrop();stopSheets();clearPages();
+            clearTimeout(pageTimer);version++;resetSearch();clearCrop();stopSheets();clearPages();
             const previous=loadingTask;loadingTask=doc=null;cleanup=cleanup.then(()=>previous?.destroy()).catch(()=>{});
             $('sheetCrop').setAttribute('aria-pressed','false');$('sheetPages').dataset.cropping='false';
         });

@@ -120,7 +120,7 @@ def main():
                 blocks.setdefault(storage.object_bucket(change["id"]),{})[change["id"]]={
                     "version":change["version"],"order":change["order"],"last_op":row[5],"object":change["object"]}
             comparisons={}
-            for version in [1,2]:
+            for version in [1,2,3]:
                 start=perf_counter()
                 encoded=[encode_block(records,version=version) for records in blocks.values()]
                 write_ms=round((perf_counter()-start)*1000)

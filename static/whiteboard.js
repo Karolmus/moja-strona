@@ -3,6 +3,9 @@
     const $ = id => document.getElementById(id);
     const M = window.DSWhiteboardModel;
     const Geometry = window.DSWhiteboardGeometry;
+    const Theme=window.DSWhiteboardTheme;
+    let darkTheme=Theme.preferred();
+    document.documentElement.dataset.boardTheme=darkTheme?'dark':'light';
     const geometryDockMedia=window.matchMedia('(min-width:761px)');
     const access=window.DSWhiteboardAccess;
     const viewMemory=window.DSWhiteboardView.create();
@@ -29,6 +32,7 @@
     const backupWriter=window.DSWhiteboardBackup.writerId(),backupWrites=new WeakMap();
     let backupReady=Promise.resolve(null),backupWarning=false,laser;
     const peerDrafts=new Map(),peerCursors=new Map(),peerPointerMotion=new Map();
+    const pointerInput=window.DSWhiteboardPointer.create(),peerTexts=new Map(),peerTextSources=new Map();
     let peerInkFrame=0;
     let live,peerFrames=[],lastPointer=null,lastPointerScreen=null,followTeacher=false,teacherView=null,teacherViewKey='';
     const seenSummons=new Set();
@@ -38,8 +42,8 @@
     let gesture = null, draft = null, pinch = null, ignoreTouch = false, spaceHeld = false;
     let sending = false, polling = false, stopped = false, online = true, uploads = 0;
     let pollTimer, retryTimer, toastTimer, lastHeartbeat = 0, emptyPolls = 0;
-    let textAt = null, editingText = null;
-    let draftFrame=0, pointerFrame=0, mathTimer, mathSequence=0, mathPreviewUrl=null, editingFormula=null, mathAt=null;
+    let textAt = null, editingText = null,liveTextId=null;
+    let draftFrame=0, pointerFrame=0, viewFrame=0, mathTimer, mathSequence=0, mathPreviewUrl=null, editingFormula=null, mathAt=null;
     let currentUser, isTeacher=false, ownerId=null, students=[], rooms=[], exporting=false, arithmeticLoading;
     let roomPicker,calendar,homeworkPanel,boardBottom=0,boardBottomDirty=true,lessonStartedAt=null;
     let updateHeaderTime=()=>{};
@@ -146,8 +150,9 @@
         disable('showHomework',!boardId||!ownerId||switchingStudent||stopped);
         for(const key of ['insertFormula','insertCalculator','showSheets','showLessons'])disable(key,!boardId||stopped);
         disable('insertDocument',!boardId||stopped);
-        disable('toggleExtras',!boardId||stopped);disable('insertPhonePhoto',!boardId||stopped);
+        disable('insertPhonePhoto',!boardId||stopped);
         disable('exportPdf',!boardId||stopped);
+        disable('toggleTheme',exporting);
         const pdfBusy=String(exporting||restoringGeneration===generation);
         if($("exportPdf").getAttribute('aria-busy')!==pdfBusy)$("exportPdf").setAttribute('aria-busy',pdfBusy);
         disable('fitBoard',!boardId||restoringGeneration===generation);
@@ -186,11 +191,20 @@
         return {x:M.clampX(round((screen.x-stage.x())/stage.scaleX())), y:Math.max(boardTop,round((screen.y-stage.y())/stage.scaleY()))};
     }
 
+    function requestView(){
+        if(viewFrame||!stage||stopped||exporting)return;
+        const roomGeneration=generation;
+        viewFrame=requestAnimationFrame(()=>{
+            viewFrame=0;
+            if(roomGeneration===generation&&!stopped&&!exporting)updateView();
+        });
+    }
+
     let gridSignature='';
     function drawGrid(){
         const canvas=$('boardGrid'),scale=stage.scaleX(),ratio=Math.min(2,window.devicePixelRatio||1);
         const hidden=$('workspace').classList.contains('no-grid');
-        const signature=[stage.x(),stage.y(),scale,stage.width(),stage.height(),ratio,hidden].join(',');
+        const signature=[stage.x(),stage.y(),scale,stage.width(),stage.height(),ratio,hidden,darkTheme].join(',');
         if(signature===gridSignature)return;gridSignature=signature;
         const width=Math.ceil(stage.width()*ratio),height=Math.ceil(stage.height()*ratio);
         if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}
@@ -205,10 +219,11 @@
         for(let i=Math.ceil(-stage.y()/step);stage.y()+i*step<=stage.height();i++){
             const y=stage.y()+i*step;ctx.moveTo(left,y);ctx.lineTo(right,y);
         }
-        ctx.strokeStyle='#e6ebf1';ctx.lineWidth=1;ctx.stroke();ctx.restore();
+        ctx.strokeStyle=darkTheme?'#2d323a':'#e6ebf1';ctx.lineWidth=1;ctx.stroke();ctx.restore();
     }
 
     function updateView(){
+        if(viewFrame){cancelAnimationFrame(viewFrame);viewFrame=0;}
         stage.x(M.viewX(stage.x(),stage.scaleX(),stage.width()));
         if(!exporting&&restoringGeneration!==generation&&(topInitialized||!openingView)){
             if(boardBottomDirty){
@@ -223,10 +238,14 @@
         drawGrid();
         $("zoomValue").textContent = `${Math.round(scale*100)}%`;
         if(materialPoint)$("insertionMarker").style.transform=`translate(${stage.x()+materialPoint.x*scale-10}px,${stage.y()+materialPoint.y*scale-10}px)`;
-        photos.forEach((_photo,key)=>updatePhoto(key));
         calculators.forEach((_widget,key)=>positionCalculator(key));
         const viewport={x:-stage.x()/scale,y:-stage.y()/scale,width:stage.width()/scale,height:stage.height()/scale};
-        nodes.forEach((node,key)=>{node.visible(!editingSource(key)&&intersects(node.getAttr('worldBounds'),viewport));loadPhoto(key,node);});
+        nodes.forEach((node,key)=>{
+            node.visible(!editingSource(key)&&intersects(node.getAttr('worldBounds'),viewport));
+            const type=node.getAttr('boardType');
+            if(type==='image'||type==='header'||type==='formula')loadPhoto(key,node);
+        });
+        photos.forEach((_photo,key)=>updatePhoto(key));
         layer.batchDraw();
         imageLayer.batchDraw();
         renderPeerCursors();
@@ -240,6 +259,35 @@
                 width:round(Math.max(1,(stage.width()-32)/scale)),height:round(Math.max(1,(stage.height()-top-bottom)/scale))}});
         }
         rememberBoardView();
+    }
+
+    function themedNode(node){return Theme.paint(node,darkTheme&&!exporting);}
+
+    function refreshDrawingTheme(){
+        const dark=darkTheme&&!exporting,labels=[];
+        nodes.forEach(node=>{
+            if(['image','header','formula','calculator'].includes(node.getAttr('boardType')))return;
+            Theme.paint(node,dark);
+            for(const label of node.find('.graph-formula')){
+                const tex=label.getAttr('themeTex'),color=label.getAttr('themeColor');if(!tex)continue;
+                labels.push(formulaFor({tex,fontSize:18,color:Theme.color(color,dark)}).then(image=>{
+                    if(label.getParent()&&dark===(darkTheme&&!exporting)){label.image(image);if(!exporting)layer.batchDraw();}
+                }));
+            }
+        });
+        if(draft)Theme.paint(draft,dark);
+        peerDrafts.forEach(entry=>Theme.paint(entry.node,dark));peerTexts.forEach(entry=>Theme.paint(entry.node,dark));
+        if(!exporting){layer?.batchDraw();inkLayer?.batchDraw();}
+        return Promise.all(labels);
+    }
+
+    function setTheme(dark,persist=false){
+        darkTheme=Boolean(dark);document.documentElement.dataset.boardTheme=darkTheme?'dark':'light';
+        const button=$("toggleTheme");button.setAttribute('aria-pressed',String(darkTheme));
+        const label=darkTheme?'Tryb jasny':'Tryb ciemny';button.setAttribute('aria-label',label);button.dataset.tooltip=label;
+        if(persist)try{localStorage.setItem('dsBoardTheme',darkTheme?'dark':'light');}catch(_error){}
+        if(!$("textEditor").hidden)$("boardText").style.color=Theme.color(editingText?.before.color||color,darkTheme);
+        if(stage){void refreshDrawingTheme().catch(()=>{});drawGrid();}
     }
 
     function rememberBoardView(){
@@ -388,7 +436,7 @@
         let shape=entry.node.getChildren()[0];
         if(value.type==='pen'&&value.smooth){
             if(!shape||shape.getClassName()!=='Path'){entry.node.destroyChildren();shape=new Konva.Path({fill:value.color,strokeEnabled:false});entry.node.add(shape);}
-            if(shape.fill()!==value.color)shape.fill(value.color);
+            Theme.set(shape,'fill',value.color,darkTheme&&!exporting);
             const geometry=Ink.inkGeometry(value,finished);
             shape.data(geometry.path);entry.pendingTip={x:value.x+geometry.tip[0],y:value.y+geometry.tip[1]};
         }else if(['pen','erase','line','arrow'].includes(value.type)&&shape?.points){shape.points(value.points);}
@@ -421,10 +469,31 @@
         peerDrafts.delete(key);entry.node.destroy();renderObject(key);
     }
 
+    function renderPeerTexts(frames){
+        const sources=new Map(),present=new Set();let changed=false;
+        for(const frame of frames){
+            const preview=frame.text;if(!preview||!['admin','teacher'].includes(frame.role))continue;
+            const source=preview.source_id,record=source&&records.get(source);
+            if(source?(record?.object?.type!=='text'||record.version!==preview.base_version):records.has(preview.id))continue;
+            present.add(frame.client_id);if(source)sources.set(source,preview.base_version);
+            let entry=peerTexts.get(frame.client_id);
+            if(!entry){entry={node:new Konva.Group({listening:false,name:'peer-text-preview'})};inkLayer.add(entry.node);peerTexts.set(frame.client_id,entry);}
+            const signature=JSON.stringify(preview);if(entry.signature===signature)continue;
+            entry.signature=signature;entry.node.position({x:preview.object.x,y:preview.object.y});entry.node.rotation(preview.object.rotation||0);
+            entry.node.destroyChildren();entry.node.add(shapeNode(preview.object));changed=true;
+        }
+        for(const [key,entry] of peerTexts)if(!present.has(key)){entry.node.destroy();peerTexts.delete(key);changed=true;}
+        const affected=new Set([...peerTextSources.keys(),...sources.keys()]),previous=new Map(peerTextSources);
+        peerTextSources.clear();sources.forEach((value,key)=>peerTextSources.set(key,value));
+        for(const key of affected)if(previous.get(key)!==sources.get(key))renderObject(key);
+        if(changed)inkLayer.batchDraw();
+    }
+
     function renderLiveFrames(frames=peerFrames){
         peerFrames=frames;
         updateSummonButton();receiveSummons(frames);
         if(exporting)return;
+        renderPeerTexts(frames);
         laser?.receive(frames);
         const now=Date.now(),tick=performance.now();let maskDirty=false;const changedLayers=new Set();
         const pointers=new Set();
@@ -476,8 +545,9 @@
 
     function trackPointer(event){
         if(!stage||!boardId)return;
-        const rect=gesture?.rect||canvasRect||stage.container().getBoundingClientRect(),x=event.clientX-rect.left,y=event.clientY-rect.top;
-        lastPointerScreen={x,y,pointerType:event.pointerType};
+        const sample=pointerInput.sample(event,gesture);if(!sample)return;
+        const rect=gesture?.rect||canvasRect||stage.container().getBoundingClientRect();
+        lastPointerScreen={x:sample.clientX-rect.left,y:sample.clientY-rect.top,pointerType:sample.pointerType};
         if(!pointerFrame)pointerFrame=requestAnimationFrame(()=>{pointerFrame=0;positionLocalPointer();});
     }
 
@@ -493,7 +563,7 @@
         canvas.addEventListener('pointermove',event=>{
             if(!middle||middle.pointer!==event.pointerId)return;
             event.preventDefault();event.stopImmediatePropagation();
-            stage.position({x:middle.position.x+event.clientX-middle.x,y:middle.position.y+event.clientY-middle.y});updateView();
+            stage.position({x:middle.position.x+event.clientX-middle.x,y:middle.position.y+event.clientY-middle.y});requestView();
         },true);
         const end=event=>{
             if(!middle||middle.pointer!==event.pointerId)return;
@@ -508,6 +578,7 @@
 
     function positionLocalPointer(){
         if(!lastPointerScreen||!boardId)return;
+        if(pinch||pointers.size>1){$("localBoardCursor").hidden=true;live?.update({pointer:null});return;}
         if(!$("textEditor").hidden||!$("mathEditor").hidden){$("localBoardCursor").hidden=true;live?.update({pointer:null});return;}
         if(gesture?.type==='middle-pan'){$("localBoardCursor").hidden=true;return;}
         const {x,y,pointerType}=lastPointerScreen;
@@ -539,6 +610,9 @@
         const photo = photos.get(key), node = nodes.get(key);
         const value = optimistic.has(key) ? optimistic.get(key) : records.get(key)?.object;
         if(!photo || !node || !value) return;
+        const visible=node.isVisible?.()!==false;
+        if(photo.hidden===visible)photo.hidden=!visible;
+        if(!visible)return;
         const scale = stage.scaleX();
         const vector=value.type==='header';
         const angle=node.rotation()*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle),sx=vector?1:scale*node.scaleX(),sy=vector?1:scale*node.scaleY();
@@ -583,12 +657,12 @@
         return canvas;
     }
 
-    function zoomTo(scale, anchor = {x:stage.width()/2, y:stage.height()/2}){
+    function zoomTo(scale, anchor = {x:stage.width()/2, y:stage.height()/2}, deferred = false){
         stopFollowing();
         const view = M.zoomAround(stage.position(),stage.scaleX(),scale,anchor);
         stage.scale({x:view.scale,y:view.scale});
         stage.position({x:view.x,y:view.y});
-        updateView();
+        if(deferred)requestView();else updateView();
     }
 
     function deselect(){
@@ -1132,6 +1206,7 @@
         mediaFor(value).then(image=>{
             if(nodes.get(key)!==node)return;
             const photo=photos.get(key)||document.createElement("img");
+            photo.dataset.type=value.type;
             photo.alt=value.type==='formula'?'Wzór matematyczny':value.type==='header'?value.title:'Zdjęcie zadania';
             if(photo.src!==image.src)photo.src=image.src;
             if(!photos.has(key))$("boardImages").appendChild(photo);
@@ -1178,12 +1253,12 @@
             return group;
         }
         group.add(new Konva.Rect({x:12,y:44,width:224,height:65,fill:'#f3f6f9',cornerRadius:4}));
-        group.add(new Konva.Text({x:18,y:52,width:212,text:value.expression||'0',fontFamily:'Courier New',fontSize:16,fill:'#657084',align:'right'}));
-        group.add(new Konva.Text({x:18,y:80,width:212,text:value.result||'',fontFamily:'Courier New',fontStyle:'bold',fontSize:20,fill:'#202631',align:'right'}));
+        group.add(new Konva.Text({x:18,y:48,width:212,text:value.expression||'0',fontFamily:'Courier New',fontSize:22,fill:'#657084',align:'right'}));
+        group.add(new Konva.Text({x:18,y:76,width:212,text:value.result||'',fontFamily:'Courier New',fontStyle:'bold',fontSize:28,fill:'#202631',align:'right'}));
         calculatorKeys().forEach((key,i)=>{
             const x=12+(i%4)*57,y=122+Math.floor(i/4)*38,width=key==='='?224:53;
             group.add(new Konva.Rect({x,y,width,height:33,fill:key==='='?'#dceffc':'#f3f6f9',cornerRadius:4}));
-            group.add(new Konva.Text({x,y:y+8,width,text:key,fontFamily:'Courier New',fontStyle:'bold',fontSize:16,fill:'#202631',align:'center'}));
+            group.add(new Konva.Text({x,y:y+5,width,text:key,fontFamily:'Courier New',fontStyle:'bold',fontSize:21,fill:'#202631',align:'center'}));
         });
         return group;
     }
@@ -1428,12 +1503,15 @@
                     window.DSWhiteboardFunctions.asymptotes(plotted,definitions).forEach(x=>curve.add(new Konva.Line({points:[x,0,x,value.height],stroke:value.curveColor||'#7b8491',strokeWidth:1,dash:[5,5],listening:false,name:'vertical-asymptote'})));
                     window.DSWhiteboardFunctions.curve(plotted,definitions).forEach(points=>curve.add(new Konva.Line({points,stroke:curveColor,strokeWidth:value.stroke||2,lineCap:'round',lineJoin:'round',hitStrokeWidth:12})));
                     const formula=window.DSWhiteboardFunctions.compile(M.graphDisplayExpression(fn.expression),definitions,fn.functionName);
-                    const image=await formulaFor({tex:`${fn.functionName}(x)=${formula.tex}`,fontSize:18,color:curveColor});
+                    const tex=`${fn.functionName}(x)=${formula.tex}`;
+                    const labelColor=Theme.color(curveColor,darkTheme&&!exporting);
+                    const image=await formulaFor({tex,fontSize:18,color:labelColor});
                     if(!group.getParent())return;
                     const fit=Math.min(1,(value.width-20)/image.width);
-                    curve.add(new Konva.Image({image,x:Math.max(10,value.width-image.width*fit-10),y:labelTop,width:image.width*fit,height:image.height*fit,listening:false,name:'graph-formula'}));
+                    curve.add(new Konva.Image({image,x:Math.max(10,value.width-image.width*fit-10),y:labelTop,width:image.width*fit,height:image.height*fit,listening:false,name:'graph-formula',themeTex:tex,themeColor:curveColor}));
                     labelTop+=image.height*fit+6;
-                    group.add(curve);curve.moveToBottom();group.getLayer()?.batchDraw();
+                    group.add(themedNode(curve));curve.moveToBottom();group.getLayer()?.batchDraw();
+                    if(labelColor!==Theme.color(curveColor,darkTheme&&!exporting))void refreshDrawingTheme().catch(()=>{});
                 }
             }).catch(()=>toast('Nie udało się wyświetlić wykresu funkcji.'));
             graphRenders.add(rendering);rendering.finally(()=>graphRenders.delete(rendering));
@@ -1450,14 +1528,14 @@
     function shapeNode(value){
         const common = {stroke:value.color,strokeWidth:value.stroke,lineCap:"round",lineJoin:"round",hitStrokeWidth:12,
             dash:value.lineStyle==='dashed'?[value.stroke*4,value.stroke*3]:value.lineStyle==='dotted'?[value.stroke,value.stroke*3]:[]};
-        if(value.type==='pen' && value.smooth) return new Konva.Path({data:Ink.inkPath(value),fill:value.color,strokeEnabled:false});
+        if(value.type==='pen' && value.smooth) return themedNode(new Konva.Path({data:Ink.inkPath(value),fill:value.color,strokeEnabled:false}));
         if(value.type==='erase')return new Konva.Line({...common,points:value.points,globalCompositeOperation:'destination-out',listening:false});
-        if(value.type === "pen" || value.type === "line") return new Konva.Line({...common,points:value.points});
-        if(value.type === "arrow") return new Konva.Arrow({...common,fill:value.color,points:value.points,pointerLength:10,pointerWidth:9});
-        if(value.type === "rect") return new Konva.Rect({...common,width:value.width,height:value.height});
-        if(value.type === "ellipse") return new Konva.Ellipse({...common,x:value.width/2,y:value.height/2,radiusX:value.width/2,radiusY:value.height/2});
-        if(value.type === "text") return new Konva.Text({text:value.text,fontSize:value.fontSize,fontFamily:"Arial",fill:value.color,lineHeight:1.25});
-        if(value.type==='diagram') return diagramNode(value,common);
+        if(value.type === "pen" || value.type === "line") return themedNode(new Konva.Line({...common,points:value.points}));
+        if(value.type === "arrow") return themedNode(new Konva.Arrow({...common,fill:value.color,points:value.points,pointerLength:10,pointerWidth:9}));
+        if(value.type === "rect") return themedNode(new Konva.Rect({...common,width:value.width,height:value.height}));
+        if(value.type === "ellipse") return themedNode(new Konva.Ellipse({...common,x:value.width/2,y:value.height/2,radiusX:value.width/2,radiusY:value.height/2}));
+        if(value.type === "text") return themedNode(new Konva.Text({text:value.text,fontSize:value.fontSize,fontFamily:"Arial",fill:value.color,lineHeight:1.25}));
+        if(value.type==='diagram') return themedNode(diagramNode(value,common));
         if(value.type==='calculator') return calculatorNode(value);
         return new Konva.Rect({width:value.width,height:value.height,fill:'transparent',stroke:"#c5cfdb",dash:[5,5]});
     }
@@ -1572,18 +1650,20 @@
             }
             commit(objectId,next,edit.before,edit.version);
         });
-        group.on("dblclick dbltap", () => {
-            if(tool==='select'&&value.type==='diagram'&&value.shape==='axes'&&!optimistic.has(objectId)){
-                editGraphObject(objectId);return;
-            }
-            if(isTeacher && tool==='select' && value.type==='formula' && !optimistic.has(objectId)){
-                openFormula(null,{id:objectId,before:clone(records.get(objectId).object),version:records.get(objectId).version});
-                return;
-            }
-            if(!isTeacher || tool !== "select" || value.type !== "text" || optimistic.has(objectId)) return;
-            openText(null,{id:objectId,before:clone(records.get(objectId).object),version:records.get(objectId).version});
+        group.on("dblclick dbltap pointerdblclick", () => {
+            editBoardObject(objectId);
         });
         parentLayer.batchDraw();
+    }
+
+    function editBoardObject(key){
+        if(!isTeacher||tool!=='select'||optimistic.has(key))return;
+        if(editingText?.id===key&&!$("textEditor").hidden||editingFormula?.id===key&&!$("mathEditor").hidden||graphEditing?.id===key&&!$("graphEditor").hidden)return;
+        const record=records.get(key);if(!record?.object)return;
+        if(record.object.type==='diagram'&&record.object.shape==='axes'){editGraphObject(key);return;}
+        const editing={id:key,before:clone(record.object),version:record.version};
+        if(record.object.type==='text')openText(null,editing);
+        else if(record.object.type==='formula')openFormula(null,editing);
     }
 
     function apply(change){
@@ -1849,6 +1929,7 @@
     function startDrawing(event){
         const freehand=tool==='select'&&event.evt.button===2;
         if(!boardId || stopped || exporting || switchingStudent || event.evt.button > 0&&!freehand) return;
+        if(viewFrame)updateView();
         if(placingMaterial){
             const point=worldPoint();materialPoint={x:Math.min(M.boardWidth-840,M.snap(point.x)),y:Math.max(0,M.snap(point.y))};
             placingMaterial=false;setTool(materialPreviousTool);$("insertionMarker").hidden=false;
@@ -1868,7 +1949,7 @@
                 ignoreTouch = true;
                 return;
             }
-            if(ignoreTouch) return;
+            if(ignoreTouch||tool==='pen'&&pointerInput.penRecent()) return;
         }
         const point = worldPoint(), screen = stage.getPointerPosition();
         if(freehand){
@@ -1993,7 +2074,7 @@
             stage.scale({x:scale,y:scale});
             stage.position({x:(points[0].x+points[1].x)/2-rect.left-pinch.world.x*scale,
                 y:(points[0].y+points[1].y)/2-rect.top-pinch.world.y*scale});
-            updateView();
+            requestView();
             return;
         }
         if(!gesture || ignoreTouch) return;
@@ -2001,7 +2082,7 @@
         if(gesture.type === "pan"){
             const pointer = stage.getPointerPosition();
             stage.position({x:gesture.position.x+pointer.x-gesture.screen.x,y:gesture.position.y+pointer.y-gesture.screen.y});
-            updateView();
+            requestView();
         } else if(gesture.type === "erase") eraseAt(targetId(stage.getIntersection(stage.getPointerPosition()) || stage));
         else if(gesture.type === "draw") updateDraft(worldPoint(),event.evt);
         else if(gesture.type==='marquee'){marquee.setAttrs(M.selectionRect(gesture.start,worldPoint()));inkLayer.batchDraw();}
@@ -2079,6 +2160,7 @@
         laser=window.DSWhiteboardLaser.create({element:$("boardLaser"),view:()=>({x:stage.x(),y:stage.y(),scale:stage.scaleX()}),onChange:value=>live?.update({laser:value})});
         // Originals stay below annotations and are not repainted on each pen movement.
         imageLayer = new Konva.Layer();
+        imageLayer.getCanvas().setPixelRatio(1);
         layer = new Konva.Layer();
         inkLayer = new Konva.Layer({listening:false,name:'active-ink'});
         inkLayer.on('draw',capturePeerInkPointers);
@@ -2092,12 +2174,14 @@
         transformer.on('transformend',finishRotation);
         selectionBox=new Konva.Rect({name:'selection-region',stroke:'#2563eb',strokeWidth:1,strokeScaleEnabled:false,dash:[6,4],fill:'rgba(37,99,235,.025)',visible:false});
         layer.add(selectionBox);
+        selectionBox.on('dblclick dbltap pointerdblclick',()=>{if(selectionIds.size===1)editBoardObject(selected);});
         marquee=new Konva.Rect({stroke:'#2563eb',strokeWidth:1,strokeScaleEnabled:false,dash:[5,4],fill:'rgba(37,99,235,.08)',visible:false,listening:false});inkLayer.add(marquee);
         vertexHandles=new Konva.Group({name:'vertex-handles',visible:false});layer.add(vertexHandles);
         lasso=new Konva.Line({stroke:'#2563eb',strokeWidth:1,strokeScaleEnabled:false,dash:[5,4],fill:'rgba(37,99,235,.08)',closed:true,visible:false,listening:false});inkLayer.add(lasso);
         stage.on("pointerdown",startDrawing);
         stage.on("pointermove",moveDrawing);
         stage.container().addEventListener('pointermove',trackPointer);
+        stage.container().addEventListener('pointerrawupdate',trackPointer);
         stage.container().addEventListener('pointerenter',trackPointer);
         stage.container().addEventListener('pointerdown',trackPointer);
         // Stylus side buttons and long presses must not open the browser's image menu.
@@ -2105,7 +2189,12 @@
         bindMiddlePan();
         stage.container().addEventListener('dblclick',event=>{
             if(!isTeacher||event.button!==0)return;
-            const rect=stage.container().getBoundingClientRect(),key=graphAt({x:event.clientX-rect.left,y:event.clientY-rect.top});
+            const rect=stage.container().getBoundingClientRect(),point={x:event.clientX-rect.left,y:event.clientY-rect.top};
+            if(tool==='select'&&selectionIds.size===1){
+                const box=nodes.get(selected)?.getClientRect();
+                if(box&&point.x>=box.x&&point.x<=box.x+box.width&&point.y>=box.y&&point.y<=box.y+box.height){editBoardObject(selected);event.preventDefault();return;}
+            }
+            const key=graphAt(point);
             if(tool==='pen'&&[...graphClickDrafts.values()].filter(pending=>pending.drawing.graphClick===key).length<2)return;
             if(key&&editGraphObject(key)){event.preventDefault();event.stopPropagation();}
         });
@@ -2113,7 +2202,8 @@
             if(event.target.closest('#boardCanvas'))return;
             flushGraphClicks();
         },true);
-        stage.container().addEventListener('pointerleave',()=>{
+        stage.container().addEventListener('pointerleave',event=>{
+            if(!pointerInput.owns(event))return;
             if(gesture?.type==='draw')return;
             lastPointer=null;lastPointerScreen=null;$("localBoardCursor").hidden=true;live?.update({pointer:null});
         });
@@ -2135,8 +2225,8 @@
             event.evt.preventDefault();
             stopFollowing();
             if(gesture?.type==='draw') finishDrawing(true);
-            if(event.evt.ctrlKey || event.evt.metaKey) zoomTo(stage.scaleX()*Math.exp(-event.evt.deltaY*.005),stage.getPointerPosition());
-            else { stage.position({x:stage.x()-event.evt.deltaX,y:stage.y()-event.evt.deltaY}); updateView(); }
+            if(event.evt.ctrlKey || event.evt.metaKey) zoomTo(stage.scaleX()*Math.exp(-event.evt.deltaY*.005),stage.getPointerPosition(),true);
+            else { stage.position({x:stage.x()-event.evt.deltaX,y:stage.y()-event.evt.deltaY}); requestView(); }
         });
         new ResizeObserver(() => {
             if(!$("workspace").clientWidth||!$("workspace").clientHeight)return;
@@ -2144,7 +2234,8 @@
             stage.size({width:$("workspace").clientWidth,height:$("workspace").clientHeight});
             const ratio=M.displayPixelRatio(window.devicePixelRatio,stage.width(),stage.height());
             [imageLayer,layer,inkLayer].forEach(item=>{
-                if(item.getCanvas().getPixelRatio()!==ratio)item.getCanvas().setPixelRatio(ratio);
+                const target=item===imageLayer?1:ratio;
+                if(item.getCanvas().getPixelRatio()!==target)item.getCanvas().setPixelRatio(target);
             });
             updateView();
         }).observe($("workspace"));
@@ -2257,6 +2348,7 @@
         laser?.clear();openBackup();
         materialPoint=null;placingMaterial=false;$("insertionMarker").hidden=true;materialPanel?.reset();
         peerFrames=[];teacherView=null;teacherViewKey='';followTeacher=false;lastPointer=null;lastPointerScreen=null;
+        pointerInput.reset();peerTexts.forEach(entry=>entry.node.destroy());peerTexts.clear();peerTextSources.clear();
         cancelAnimationFrame(peerInkFrame);peerInkFrame=0;
         peerPointerMotion.clear();
         peerDrafts.forEach(draft=>draft.node.destroy());peerDrafts.clear();
@@ -2508,6 +2600,7 @@
         try {
             await Promise.all([...records.values()].filter(record=>isMedia(record.object)).map(record=>mediaFor(record.object)));
             await Promise.all([...graphRenders]);
+            await refreshDrawingTheme();
             const values=[...records.values()].map(record=>record.object).filter(Boolean);
             const headers=values.filter(value=>value.type==='header').sort((a,b)=>a.y-b.y);
             const keepTogether=values.filter(value=>value.type!=='erase').map(M.bounds).concat(headers.map((header,index)=>{
@@ -2520,7 +2613,7 @@
             const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=M.pdfFilename(student?.display_name,room.created_at,room.title);link.click();
             setTimeout(()=>URL.revokeObjectURL(url),10000);toast('PDF zapisany.');
         }catch(error){toast(error.message);}
-        finally {Konva.autoDrawEnabled=autoDraw;exporting=false;peerDrafts.forEach(draft=>draft.node.show());uploads--;transformer.show();if(selectionIds.size)updateSelection();updateView();imageLayer.draw();layer.draw();status();poll();}
+        finally {Konva.autoDrawEnabled=autoDraw;exporting=false;await refreshDrawingTheme().catch(()=>{});peerDrafts.forEach(draft=>draft.node.show());uploads--;transformer.show();if(selectionIds.size)updateSelection();updateView();imageLayer.draw();layer.draw();status();poll();}
     }
 
     async function importLesson(data){return importBoardTasks('lessons',data);}
@@ -2549,7 +2642,7 @@
 
     function toggleGeometry(open,explicit=false){
         if(isTeacher&&!explicit)return;
-        if(open&&explicit&&window.matchMedia('(max-width:650px)').matches){
+        if(open&&explicit&&compactTools()){
             document.querySelector('.board-toolbar').classList.remove('tools-expanded');
             $("moreToolsToggle").setAttribute('aria-expanded','false');
         }
@@ -2557,6 +2650,10 @@
         $("toggleGeometry").setAttribute('aria-expanded',String(open));
         if(isTeacher&&explicit){try{localStorage.setItem('dsBoardGeometryOpen',String(open));}catch(_error){}}
         if(stage)updateView();
+    }
+
+    function compactTools(){
+        return window.matchMedia('(max-width:650px), (max-width:950px) and (max-height:500px)').matches;
     }
 
     function setGeometryDock(side){
@@ -2651,19 +2748,22 @@
             const value=optimistic.get(graphEditing.id)||records.get(graphEditing.id)?.object;
             if(!value)return;
             const editor=$("graphEditor"),scale=stage.scaleX(),width=Math.min(320,stage.width()-16);
-            editor.style.width=`${width}px`;editor.style.maxHeight=`${Math.max(40,stage.height()-workspaceTop()-16)}px`;
+            let top=workspaceTop();
+            if(compactTools()&&stage.height()-top<180){const bar=document.querySelector('.board-toolbar');top=bar.offsetTop+bar.offsetHeight+8;}
+            editor.style.width=`${width}px`;editor.style.maxHeight=`${Math.max(40,stage.height()-top-16)}px`;
             let x=stage.x()+(value.x+value.width)*scale+12,y=stage.y()+value.y*scale;
             if(x+width>stage.width()-8){x=stage.x()+value.x*scale;y=stage.y()+(value.y+value.height)*scale+12;}
             editor.style.left=`${Math.max(8,Math.min(stage.width()-width-8,x))}px`;
-            editor.style.top=`${Math.max(workspaceTop()+4,Math.min(stage.height()-editor.offsetHeight-65,y))}px`;
+            editor.style.top=`${Math.max(top+4,Math.min(stage.height()-editor.offsetHeight-65,y))}px`;
         }
     }
 
     function editingSource(key){
-        return editingText?.id===key&&!$("textEditor").hidden||editingFormula?.id===key&&!$("mathEditor").hidden;
+        return editingText?.id===key&&!$("textEditor").hidden||editingFormula?.id===key&&!$("mathEditor").hidden||peerTextSources.has(key)&&peerTextSources.get(key)===records.get(key)?.version;
     }
 
     function closeInlineEditors(){
+        live?.update({text:null});liveTextId=null;
         const keys=[editingText?.id,editingFormula?.id];
         $("textEditor").hidden=true;$("mathEditor").hidden=true;$("graphEditor").hidden=true;graphEditing=null;
         inlineDraft=false;editingText=null;editingFormula=null;textAt=null;mathAt=null;
@@ -2694,8 +2794,9 @@
         closeInlineEditors();textAt=editing?{x:editing.before.x,y:editing.before.y}:at;editingText=editing;
         focusInlineTools();
         $("boardText").value=editing?.before.text||'';$("textSize").value=editing?.before.fontSize||24;
-        $("boardText").style.color=editing?.before.color||color;
+        $("boardText").style.color=Theme.color(editing?.before.color||color,darkTheme);
         $("textEditor").hidden=false;
+        liveTextId=id();publishLiveText();
         if(editing)nodes.get(editing.id)?.hide();
         positionInlineEditors();$("boardText").focus();layer.batchDraw();
     }
@@ -2703,11 +2804,19 @@
     function submitText(event){
         event.preventDefault();if($("textEditor").hidden||!$("textForm").reportValidity())return;
         const text=$("boardText").value;if(!text.trim())return;
-        const before=editingText?.before,key=editingText?.id||id();
-        const value={type:'text',x:before?.x??textAt.x,y:before?.y??textAt.y,text,fontSize:Number($("textSize").value),
+        const before=editingText?.before,key=editingText?.id||liveTextId||id();
+        const value={...before,type:'text',x:before?.x??textAt.x,y:before?.y??textAt.y,text,fontSize:Number($("textSize").value),
             color:before?.color||color,stroke:before?.stroke||2};
         commit(key,value,before||null,editingText?.version||0);
         closeInlineEditors();setTool('select');select(key);
+    }
+
+    function publishLiveText(){
+        if(!isTeacher||$("textEditor").hidden||!$("shareLiveText").checked||!liveTextId){live?.update({text:null});return;}
+        const before=editingText?.before;
+        live?.update({text:{id:liveTextId,source_id:editingText?.id||null,base_version:editingText?.version||0,
+            object:{...before,type:'text',x:before?.x??textAt.x,y:before?.y??textAt.y,text:$("boardText").value,
+                fontSize:Math.max(12,Math.min(96,Number($("textSize").value)||24)),color:before?.color||color,stroke:before?.stroke||2}}});
     }
 
     function openFormula(at,editing=null){
@@ -2768,19 +2877,13 @@
 
     function bindControls(){
         buildMathTools();
-        const closeExtras=()=>{$("extrasPanel").hidden=true;$("toggleExtras").setAttribute('aria-expanded','false');};
-        $("toggleExtras").addEventListener('click',()=>{
-            const panel=$("extrasPanel"),open=panel.hidden;panel.hidden=!open;$("toggleExtras").setAttribute('aria-expanded',String(open));
-            if(open){
-                const mobile=window.matchMedia('(max-width:650px)').matches;
-                if(mobile){document.querySelector('.board-toolbar').classList.remove('tools-expanded');$("moreToolsToggle").setAttribute('aria-expanded','false');toggleGeometry(false);updateView();}
-                const button=$(mobile?'moreToolsToggle':'toggleExtras').getBoundingClientRect(),workspace=$("workspace").getBoundingClientRect();panel.style.top=`${button.bottom-workspace.top+8}px`;
-            }
+        setTheme(darkTheme);
+        $("toggleTheme").addEventListener('click',()=>{if(exporting)return;finishDrawing(true);setTheme(!darkTheme,true);});
+        $("drawingTools").addEventListener('click',event=>{
+            if(!event.target.closest('button')||!compactTools())return;
+            document.querySelector('.board-toolbar').classList.remove('tools-expanded');
+            $("moreToolsToggle").setAttribute('aria-expanded','false');updateView();
         });
-        $("closeExtras").addEventListener('click',closeExtras);
-        $("extrasPanel").addEventListener('click',event=>{if(event.target.closest('.extras-command'))closeExtras();});
-        document.addEventListener('pointerdown',event=>{if(!event.target.closest('#extrasPanel,#toggleExtras'))closeExtras();});
-        $("extrasPanel").addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();closeExtras();$("toggleExtras").focus();}});
         for(const [key,tool] of Object.entries(toolKeys)){
             const button=document.querySelector(`[data-tool="${tool}"]`);
             if(!button)continue;
@@ -2863,7 +2966,9 @@
         $("insertFormula").addEventListener('click',()=>openFormula(worldPoint({x:stage.width()/2,y:stage.height()/2})));
         const markInline=()=>{inlineDraft=true;if(!$("graphEditor").hidden)$("graphError").textContent='';positionInlineEditors();status();};
         for(const key of ['graphName','graphExpression','graphXStep','graphYStep','graphA','graphB','graphC','graphD'])$(key).addEventListener('input',markInline);
-        $("boardText").addEventListener('input',markInline);$("textSize").addEventListener('input',markInline);
+        for(const field of ['boardText','textSize'])$(field).addEventListener('input',()=>{markInline();publishLiveText();});
+        try{$("shareLiveText").checked=localStorage.getItem('dsBoardLiveText')==='true';}catch(_error){}
+        $("shareLiveText").addEventListener('change',()=>{try{localStorage.setItem('dsBoardLiveText',String($("shareLiveText").checked));}catch(_error){}publishLiveText();});
         $("mathInput").addEventListener('input',()=>{markInline();queueMathPreview();});
         $("mathSize").addEventListener('input',()=>{markInline();queueMathPreview();});
         $("mathForm").addEventListener('submit',submitFormula);

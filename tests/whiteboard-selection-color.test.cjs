@@ -50,6 +50,7 @@ test('graph curves, labels and asymptotes use the chosen color while old graphs 
         const labels=[];class Group{constructor(attrs={}){this.attrs=attrs;this.children=[];}add(node){this.children.push(node);}getParent(){return {id:()=> 'graph'};}getLayer(){return {batchDraw(){}};}moveToBottom(){}}
         class Item{constructor(attrs){this.attrs=attrs;}}
         const ctx={M:require('../static/whiteboard-model.js'),Konva:{Group,Rect:Item,Line:Item,Arrow:Item,Ellipse:Item,Text:Item,Image:Item},Geometry:{primitives:()=>[{kind:'line',points:[0,1,2,3]}]},
+            Theme:require('../static/whiteboard-theme.js'),darkTheme:false,exporting:false,themedNode:node=>node,
             window:{DSWhiteboardFunctions:{ensure:async()=>{},asymptotes:()=>[112],curve:()=>[[0,10,20,30]],compile:()=>({tex:'x^2'})}},functionDefinitions:()=>({}),formulaFor:async value=>{labels.push(value);return {width:100,height:20};},graphRenders:new Set(),toast:assert.fail};
         vm.createContext(ctx);vm.runInContext(code('diagramNode'),ctx);const node=ctx.diagramNode({shape:'axes',width:448,height:392,expression:'x^2',color:'#202631',...(chosen?{curveColor:chosen}:{})},{stroke:'#202631'});await Promise.all([...ctx.graphRenders]);
         const curve=node.children.find(child=>child.attrs.name==='function-curve');assert.ok(curve);assert.equal(node.children[1].attrs.stroke,'#202631');assert.equal(curve.children[0].attrs.stroke,chosen||'#7b8491');assert.equal(curve.children[1].attrs.stroke,chosen||'#702fa0');assert.equal(labels[0].color,chosen||'#702fa0');

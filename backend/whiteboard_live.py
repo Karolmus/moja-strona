@@ -47,6 +47,17 @@ def checked_frame(data, board_id, teacher):
             raise BoardError("Podgląd kreski jest zbyt długi.")
         draft = {"id": checked_key(draft.get("id")), "object": validate_object(value, board_id),
                  "complete": draft.get("complete") is True}
+    text=data.get('text')
+    if text is not None:
+        if not teacher:raise BoardError('Tylko nauczyciel może udostępniać wpisywany tekst.',403)
+        if not isinstance(text,dict) or not isinstance(text.get('object'),dict):raise BoardError('Nieprawidłowy podgląd tekstu.')
+        value=text['object'];raw=value.get('text');base=text.get('base_version',0);source=text.get('source_id')
+        if value.get('type')!='text' or not isinstance(raw,str) or len(raw)>2000 or type(base) is not int or not 0<=base<=1_000_000_000:
+            raise BoardError('Nieprawidłowy podgląd tekstu.')
+        if (source is None)!=(base==0):raise BoardError('Nieprawidłowa wersja podglądu tekstu.')
+        # Empty drafts are valid while deleting; durable text objects must remain nonempty.
+        value=validate_object({**value,'text':raw if raw.strip() else '.'},board_id);value['text']=raw
+        text={'id':checked_key(text.get('id')),'source_id':checked_key(source) if source is not None else None,'base_version':base,'object':value}
     view = data.get("view")
     if view is not None:
         if not teacher or not isinstance(view, dict):
@@ -73,7 +84,7 @@ def checked_frame(data, board_id, teacher):
             raise BoardError('Nieprawidłowy ślad lasera.')
         if type(laser.get('sequence')) is not int or not 0<=laser['sequence']<=1_000_000_000:raise BoardError('Nieprawidłowy laser.')
         laser={'id':checked_key(laser.get('id')),'sequence':laser['sequence'],'points':[number(value) for value in points],'ages':[number(age,0,1000) for age in ages]}
-    return client, {"sequence": sequence, "pointer": pointer, "draft": draft, "view": view, "cancelled": cancelled,'laser':laser,'summon':summon}
+    return client, {"sequence": sequence, "pointer": pointer, "draft": draft, "view": view, "cancelled": cancelled,'laser':laser,'summon':summon,'text':text}
 
 
 def exchange(board_id, user, data):

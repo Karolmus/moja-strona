@@ -1,7 +1,36 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const M=require('../static/whiteboard-model.js');
 const source=fs.readFileSync('static/whiteboard.js','utf8');
-function code(name){const start=source.indexOf('    function '+name+'('),rest=source.slice(start),end=rest.slice(5).search(/\n    (?:async )?function /);return rest.slice(0,end<0?undefined:end+5);}
+function code(name){let start=source.indexOf('    function '+name+'(');if(start<0)start=source.indexOf('    async function '+name+'(');assert.ok(start>=0,name);const rest=source.slice(start),end=rest.slice(5).search(/\n    (?:async )?function /);return rest.slice(0,end<0?undefined:end+5);}
+
+test('pan and pinch updates share one frame and discard updates belonging to an old board',()=>{
+    const callbacks=new Map();let sequence=0,painted=0,lastPosition=null;
+    const context={viewFrame:0,generation:1,stopped:false,exporting:false,stage:{y:0},
+        requestAnimationFrame(fn){callbacks.set(++sequence,fn);return sequence;},
+        updateView(){painted++;lastPosition=context.stage.y;}};
+    vm.createContext(context);vm.runInContext(code('requestView'),context);
+    for(let i=0;i<20;i++){context.stage.y=i;vm.runInContext('requestView();',context);}
+    assert.equal(callbacks.size,1);assert.equal(painted,0);
+    callbacks.get(1)();callbacks.clear();assert.equal(painted,1);assert.equal(lastPosition,19);assert.equal(context.viewFrame,0);
+    vm.runInContext('requestView();',context);context.generation++;callbacks.get(2)();assert.equal(painted,1);
+    context.exporting=true;vm.runInContext('requestView();',context);assert.equal(sequence,2);
+    assert.match(code('updateView'),/cancelAnimationFrame\(viewFrame\);viewFrame=0/);
+    assert.match(code('startDrawing'),/if\(viewFrame\)updateView\(\)/);
+    assert.match(code('moveDrawing'),/requestView\(\)/);assert.match(code('bindMiddlePan'),/requestView\(\)/);
+});
+
+test('offscreen original images skip layout while visible originals keep full resolution',()=>{
+    const photo={hidden:false,style:{}},node={isVisible:()=>false,rotation:()=>0,scaleX:()=>1,scaleY:()=>1,x:()=>20,y:()=>30};let masks=0;
+    const context={photos:new Map([['image',photo]]),nodes:new Map([['image',node]]),optimistic:new Map(),records:new Map([['image',{order:4,object:{type:'image',width:2000,height:1200}}]]),
+        stage:{scaleX:()=>2,x:()=>50,y:()=>60},photoMask(){masks++;}};
+    vm.createContext(context);vm.runInContext(code('updatePhoto')+'\nupdatePhoto("image");',context);
+    assert.equal(photo.hidden,true);assert.deepEqual(photo.style,{});assert.equal(masks,0);
+    node.isVisible=()=>true;vm.runInContext('updatePhoto("image");',context);
+    assert.equal(photo.hidden,false);assert.equal(photo.style.width,'2000px');assert.equal(photo.style.height,'1200px');assert.equal(photo.style.transform,'matrix(2,0,0,2,90,120)');assert.equal(masks,1);
+    assert.match(code('initializeCanvas'),/imageLayer\.getCanvas\(\)\.setPixelRatio\(1\)/);
+    assert.match(code('initializeCanvas'),/target=item===imageLayer\?1:ratio/);
+    assert.match(code('renderPdfRegion'),/maskedMedia/);
+});
 
 test('save acknowledgements reuse geometry regardless of JSON key order or position',()=>{
     const before={type:'pen',x:20,y:30,color:'#202631',stroke:2,smooth:true,points:[0,0,14,7]};

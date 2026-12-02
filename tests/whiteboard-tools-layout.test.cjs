@@ -3,7 +3,8 @@ const js=fs.readFileSync('static/whiteboard.js','utf8'),html=fs.readFileSync('ta
 function code(name){const start=js.indexOf(`    function ${name}(`),end=js.indexOf('\n    function ',start+5);assert.ok(start>=0,name);return js.slice(start,end);}
 test('basic colors are directly available and formula sheets precede the calculator inside extras',()=>{
     assert.equal((html.match(/class="quick-color"/g)||[]).length,6);
-    const tools=html.slice(html.indexOf('<aside id="extrasPanel"'),html.indexOf('</aside>',html.indexOf('<aside id="extrasPanel"')));
+    const tools=html.slice(html.indexOf('id="drawingTools"'),html.indexOf('<div class="palette"'));
+    assert.doesNotMatch(html,/id="toggleExtras"|id="extrasPanel"/);
     assert.ok(tools.indexOf('id="showSheets"')<tools.indexOf('id="insertCalculator"'));
     assert.match(tools,/id="showSheets"[^>]+><img src="static\/icons\/board\/book-marked.svg"/);
     assert.doesNotMatch(tools,/scissors/);
