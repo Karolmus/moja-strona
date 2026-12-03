@@ -8,10 +8,12 @@ import secrets
 import time
 from calendar import Calendar
 from datetime import datetime, timedelta, timezone
+from fractions import Fraction
 from zoneinfo import ZoneInfo
 
 from auth_storage import database_engine, execute, get_db, now_iso, get_user_by_id, prepare_sql
 from whiteboard_codec import encode_block, decode_block
+from whiteboard_image_maintenance import init_image_maintenance_db
 
 
 KEY = re.compile(r"^[a-zA-Z0-9_-]{8,64}$")
@@ -21,8 +23,12 @@ BOARD_WIDTH = 250 * 28
 MAX_BOARD_DATA_BYTES = 5_000_000
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
 MAX_BOARD_IMAGE_BYTES = 20 * 1024 * 1024
+CHEM_CHAINS = {'chem-chain','chem-alkene','chem-alkyne','chem-branched'}
 DIAGRAMS = {"triangle", "right-triangle", "square", "diamond", "parallelogram", "trapezoid", "right-trapezoid", "angle", "axes",
-            "number-line", "double-arrow", "cube", "cuboid", "prism", "pyramid", "cylinder", "cone", "sphere", "plane"}
+            "number-line", "double-arrow", "cube", "cuboid", "prism", "pyramid", "cylinder", "cone", "sphere", "plane", "sector",
+            'chem-benzene','chem-aromatic','chem-toluene','chem-ethylbenzene','chem-styrene','chem-naphthalene',
+            'chem-cyclopentane','chem-cyclohexane','chem-test-tube','chem-beaker','chem-erlenmeyer','chem-round-flask',
+            'chem-volumetric-flask','chem-cylinder','chem-burette','chem-pipette','chem-funnel'} | CHEM_CHAINS
 
 
 class BoardError(Exception):
@@ -68,6 +74,12 @@ def init_whiteboard_db(db):
         """CREATE TABLE IF NOT EXISTS wb_assets (
             board_id TEXT NOT NULL REFERENCES wb_boards(id) ON DELETE CASCADE,
             id TEXT NOT NULL, source_path TEXT NOT NULL, PRIMARY KEY (board_id,id))""",
+        """CREATE TABLE IF NOT EXISTS wb_exam_completions (
+            student_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            source_id TEXT NOT NULL, board_id TEXT NOT NULL REFERENCES wb_boards(id) ON DELETE CASCADE,
+            completed_on TEXT NOT NULL, marked_by INTEGER REFERENCES users(id) ON DELETE SET NULL, marked_at TEXT NOT NULL,
+            PRIMARY KEY(student_id,source_id))""",
+        'CREATE INDEX IF NOT EXISTS idx_wb_exam_board ON wb_exam_completions(board_id)',
         """CREATE TABLE IF NOT EXISTS wb_student_links (
             student_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
             token_hash TEXT NOT NULL UNIQUE,token_ciphertext TEXT NOT NULL,
@@ -100,6 +112,7 @@ def init_whiteboard_db(db):
     elif 'is_deleted' not in {row['name'] for row in db.execute('PRAGMA table_info(wb_images)')}:
         db.execute('ALTER TABLE wb_images ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0')
     db.execute('CREATE INDEX IF NOT EXISTS idx_wb_images_active ON wb_images(board_id,is_deleted)')
+    init_image_maintenance_db(db)
     if database_engine() == "postgres":
         db.execute("""CREATE OR REPLACE FUNCTION wb_cleanup_image_blob() RETURNS trigger AS $$
             BEGIN
@@ -260,7 +273,7 @@ def delete_board(board_id):
         result=execute('DELETE FROM wb_boards WHERE id=?',(checked_key(board_id),))
         if not result.rowcount:raise BoardError('Nie znaleziono tablicy.',404)
         # Explicit cleanup also supports SQLite connections without foreign-key enforcement.
-        for table in ['wb_objects','wb_chunks','wb_image_refs','wb_images','wb_assets','wb_presence']:
+        for table in ['wb_objects','wb_chunks','wb_image_refs','wb_images','wb_assets','wb_presence','wb_exam_completions']:
             execute(f'DELETE FROM {table} WHERE board_id=?',(board_id,))
         db.commit()
     except Exception:
@@ -406,6 +419,26 @@ def validate_object(value, board_id):
         if kind not in {"pen","erase"} and len(points) != 4:
             raise BoardError("Nieprawidłowy odcinek.")
         result["points"] = [number(point) for point in points]
+        if kind=='arrow' and 'vectorName' in value:
+            name=value['vectorName']
+            if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z]{1,8}(?:_[0-9]{1,2})?',name):raise BoardError('Nieprawidłowa nazwa wektora.')
+            result['vectorName']=name
+            if 'vectorCoordinates' in value:
+                coords=value['vectorCoordinates']
+                if not isinstance(coords,list) or len(coords)!=2:raise BoardError('Podaj dwie współrzędne wektora.')
+                normalized=[]
+                for coordinate in coords:
+                    if not isinstance(coordinate,str) or len(coordinate)>24:raise BoardError('Nieprawidłowe współrzędne wektora.')
+                    text=re.sub(r'\s+','',coordinate).replace(',','.').replace('−','-')
+                    scalar=r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)'
+                    if not re.fullmatch(scalar+r'(?:/'+scalar+r')?',text):raise BoardError('Wpisz liczbę lub ułamek.')
+                    try:
+                        parts=text.split('/');amount=Fraction(parts[0])/(Fraction(parts[1]) if len(parts)>1 else 1)
+                        if abs(amount)>1000000:raise ValueError()
+                    except (ValueError,ZeroDivisionError):raise BoardError('Nieprawidłowe współrzędne wektora.')
+                    normalized.append(text)
+                result['vectorCoordinates']=normalized
+        elif 'vectorCoordinates' in value:raise BoardError('Współrzędne dotyczą tylko nazwanego wektora.')
         if kind == "pen" and "smooth" in value:
             if not isinstance(value["smooth"], bool):
                 raise BoardError("Nieprawidłowy zapis pisma.")
@@ -428,6 +461,10 @@ def validate_object(value, board_id):
     else:
         result.update(width=number(value.get("width"), 1, 10000),
                       height=number(value.get("height"), 1, 10000))
+        for flag,allowed in [('diagonal',kind=='rect'),('diagonal2',kind=='rect'),('showRadius',kind=='ellipse')]:
+            if allowed and flag in value:
+                if type(value[flag]) is not bool:raise BoardError('Nieprawidłowe oznaczenie figury.')
+                result[flag]=value[flag]
         if kind == "image":
             image_id = checked_key(value.get("imageId"))
             if not execute("SELECT id FROM wb_images WHERE board_id=? AND id=?", (board_id, image_id)).fetchone() and not execute(
@@ -443,13 +480,30 @@ def validate_object(value, board_id):
             if not isinstance(value.get("shape"), str) or value["shape"] not in DIAGRAMS:
                 raise BoardError("Nieprawidłowa figura.")
             result["shape"] = value["shape"]
+            if value['shape']=='sector':
+                result['sectorAngle']=number(value.get('sectorAngle',90),1,359)
+                if 'sectorStart' in value:result['sectorStart']=number(value['sectorStart'],0,360)%360
+                if 'showAngle' in value:
+                    if type(value['showAngle']) is not bool:raise BoardError('Nieprawidłowe oznaczenie kąta.')
+                    result['showAngle']=value['showAngle']
+            elif any(key in value for key in ['sectorAngle','sectorStart','showAngle']):raise BoardError('Kąt rozwarcia dotyczy tylko wycinka koła.')
+            if value['shape'] in CHEM_CHAINS:
+                carbons=value.get('carbons',6)
+                if type(carbons) is not int or not (3 if value['shape']=='chem-branched' else 2)<=carbons<=12:
+                    raise BoardError('Łańcuch musi mieć od 2 do 12 atomów węgla (rozgałęziony co najmniej 3).')
+                result['carbons']=carbons
+            elif 'carbons' in value:raise BoardError('Długość łańcucha dotyczy tylko szablonów łańcuchowych.')
             if 'vertices' in value:
                 count={'triangle':6,'right-triangle':6,'angle':6,'diamond':8,'parallelogram':8,'trapezoid':8,'right-trapezoid':8,'plane':8}.get(value['shape'])
                 vertices=value['vertices']
                 if not count or not isinstance(vertices,list) or len(vertices)!=count:raise BoardError('Nieprawidłowe wierzchołki figury.')
                 if any(type(n) not in {int,float} or not math.isfinite(n) or not 0<=n<=1 for n in vertices):raise BoardError('Nieprawidłowe wierzchołki figury.')
                 result['vertices']=[round(n,6) for n in vertices]
-            for flag,shapes in [('showRadius',{'cylinder','cone','sphere'}),('showHeight',{'cylinder','cone'}),('diagonal',{'cube','cuboid'})]:
+            quadrilaterals={'square','diamond','parallelogram','trapezoid','right-trapezoid','plane'}
+            if 'perspective' in value:
+                if value['shape'] not in {'cube','cuboid'} or not isinstance(value['perspective'],str) or value['perspective'] not in {'left','right'}:raise BoardError('Nieprawidłowa perspektywa bryły.')
+                result['perspective']=value['perspective']
+            for flag,shapes in [('showRadius',{'cylinder','cone','sphere'}),('showHeight',{'cylinder','cone'}),('diagonal',{'cube','cuboid'}|quadrilaterals),('diagonal2',quadrilaterals)]:
                 if flag in value:
                     if type(value[flag]) is not bool or value['shape'] not in shapes:raise BoardError('Nieprawidłowe oznaczenia bryły.')
                     result[flag]=value[flag]
@@ -459,6 +513,11 @@ def validate_object(value, board_id):
                 result["dimensions"]=value["dimensions"]
             if value["shape"]=="axes":
                 result.pop("lineStyle",None)
+                for field in ['xAxisLabel','yAxisLabel']:
+                    if field in value:
+                        label=value[field]
+                        if not isinstance(label,str) or not 1<=len(label.strip())<=24 or any(ord(char)<32 for char in label):raise BoardError('Oznaczenie osi może mieć od 1 do 24 znaków.')
+                        result[field]=label.strip()
                 if 'curveColor' in value:
                     if not isinstance(value['curveColor'],str) or not COLOR.fullmatch(value['curveColor']):
                         raise BoardError('Nieprawidłowy kolor wykresu.')
@@ -682,6 +741,15 @@ def object_bounds(value):
     left=min(xs,default=0);top=min(ys,default=0)
     right=max(xs) if xs else value.get('width',max(map(len,value.get('text','').split('\n')),default=1)*value.get('fontSize',24)*.65 or 1)
     bottom=max(ys) if ys else value.get('height',len(value.get('text','').split('\n'))*value.get('fontSize',24)*1.25)
+    if value.get('vectorName') and value['type']=='arrow':
+        name=value['vectorName'];coords=value.get('vectorCoordinates');x1,y1,x2,y2=points
+        width=max(84,(len(name)+len(''.join(coords))+4)*11) if coords else max(32,len(name)*13+12)
+        height=42 if coords else 32;length=math.hypot(x2-x1,y2-y1) or 1
+        nx=-(y2-y1)/length;ny=(x2-x1)/length
+        if ny>0 or ny==0 and nx<0:nx=-nx;ny=-ny
+        distance=12+abs(nx)*width/2+abs(ny)*height/2
+        lx=(x1+x2)/2+nx*distance-width/2;ly=(y1+y2)/2+ny*distance-height/2
+        left=min(left,lx);top=min(top,ly);right=max(right,lx+width);bottom=max(bottom,ly+height)
     angle=math.radians(value.get('rotation',0));c=math.cos(angle);s=math.sin(angle)
     corners=[(value['x']+x*c-y*s,value['y']+x*s+y*c) for x,y in [(left,top),(right,top),(left,bottom),(right,bottom)]]
     return min(x for x,y in corners),min(y for x,y in corners),max(x for x,y in corners),max(y for x,y in corners)

@@ -22,6 +22,7 @@ os.environ["SECRET_KEY"] = "test-secret-key-with-sufficient-randomness"
 os.environ["CALCULATORS_ENABLED"] = "false"
 os.environ["RATE_LIMIT_ENABLED"] = "true"
 os.environ["CONTACT_FORM_MIN_SECONDS"] = "2"
+os.environ['WHITEBOARD_IMAGE_MAINTENANCE_ENABLED'] = 'false'
 
 import app as app_module  # noqa: E402
 from app import _rate_limit_buckets, app  # noqa: E402

@@ -29,3 +29,10 @@ test('teacher geometry is persistent and board branding has no experiment label'
     assert.notEqual(geometry.icon('cube'),geometry.icon('cuboid'));
     assert.ok(js.indexOf("['diagram:plane','Płaszczyzna']",js.indexOf('const solids='))<js.indexOf("['diagram:cylinder','Walec']",js.indexOf('const solids=')));
 });
+test('board branding is below the workspace with the requested signature, not in the header',()=>{
+    const html=fs.readFileSync('tablica.html','utf8'),css=fs.readFileSync('static/whiteboard.css','utf8');
+    const header=html.match(/<header class="board-header">([\s\S]*?)<\/header>/)[1];assert.doesNotMatch(header,/logo3\.png|backToAccount/);
+    assert.match(html,/<footer class="board-brand">[\s\S]*id="backToAccount"[\s\S]*Karol Musioł[\s\S]*korepetycje[\s\S]*Delta Sigma[\s\S]*<\/footer>/);
+    assert.ok(html.indexOf('<footer class="board-brand">')>html.indexOf('id="backupRecovery"'));
+    assert.match(css,/height: calc\(100dvh - var\(--board-header-height,56px\) - 36px\)/);
+});

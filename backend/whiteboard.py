@@ -16,6 +16,8 @@ from whiteboard_materials import course_catalog, import_lesson, asset_file, stud
 from whiteboard_calculator import calculate
 from whiteboard_live import exchange,forget
 from whiteboard_access import student_link, user_by_board_link
+from whiteboard_image_maintenance import register_image_maintenance
+from whiteboard_exams import exam_catalog, completed_exams, mark_completed_exam
 
 
 def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
@@ -70,6 +72,28 @@ def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
         @guard
         def access_info(user):
             return jsonify(authenticated=True,user={'id':user['id'],'role':user['role'],'display_name':user['display_name']})
+
+        @board.get('/exam-catalog')
+        @require_staff
+        def exam_list(_user):
+            return jsonify(exams=exam_catalog())
+
+        @board.get('/exam-completions')
+        @guard
+        def student_exams(user):
+            return jsonify(exams=completed_exams(owner(user,request.args)))
+
+        @board.get('/<board_id>/exams')
+        @guard
+        def board_exams(user,board_id):
+            room=authorize_board(user,board_id)
+            return jsonify(exams=completed_exams(room['owner_id'],board_id))
+
+        @board.route('/<board_id>/exams',methods=['POST','DELETE'])
+        @require_staff
+        def save_exam(user,board_id):
+            authorize_board(user,board_id)
+            return jsonify(exams=mark_completed_exam(board_id,user['id'],request.get_json(silent=True),request.method=='DELETE'))
 
         @board.post('/students/<int:student_id>/access-link')
         @require_staff
@@ -253,3 +277,4 @@ def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
 
     install("/api/boards","whiteboard",require_board)
     install("/api/admin/boards","whiteboard_admin",require_staff)
+    register_image_maintenance(app)

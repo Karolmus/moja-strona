@@ -38,6 +38,7 @@
         const dimensions=tool.endsWith(':dimensions');
         if(dimensions)tool=tool.slice(0,-11);
         const dx = end.x - start.x, dy = end.y - start.y;
+        if(tool==='diagram:sector')return sectorShape(start,end,color,stroke);
         if(tool==='circle' || tool==='diagram:square' || tool==='diagram:cube' || tool==='diagram:sphere'){
             const size=Math.max(Math.abs(dx),Math.abs(dy));
             end={x:start.x+(dx<0?-size:size),y:start.y+(dy<0?-size:size)};
@@ -46,10 +47,15 @@
             type:tool.startsWith('diagram:')?'diagram':tool==='circle'?'ellipse':tool,
             ...(tool.startsWith('diagram:')?{shape:tool.slice(8)}:{}),
             ...(dimensions?{dimensions:true}:{}),
+            ...(['diagram:cube','diagram:cuboid'].includes(tool)&&dx<0?{perspective:'left'}:{}),
             x:Math.min(start.x,end.x), y:Math.min(start.y,end.y),
             width:Math.max(1,Math.abs(end.x-start.x)), height:Math.max(1,Math.abs(end.y-start.y)), color, stroke
         };
-        return {type:tool==='vector'?'arrow':tool, x:start.x, y:start.y, points:[0,0,dx,dy], color, stroke};
+        return {type:tool==='vector'?'arrow':tool,...(tool==='vector'?{vectorName:'v'}:{}), x:start.x, y:start.y, points:[0,0,dx,dy], color, stroke};
+    }
+    function sectorShape(center,end,color,stroke,minY=0){
+        const dx=end.x-center.x,dy=end.y-center.y,r=Math.max(.5,Math.min(Math.hypot(dx,dy),center.x,boardWidth-center.x,center.y-minY,5000));
+        return {type:'diagram',shape:'sector',x:center.x-r,y:center.y-r,width:2*r,height:2*r,color,stroke,sectorAngle:90,sectorStart:(Math.atan2(dy,dx)*180/Math.PI+360)%360};
     }
     function zoomAround(position, oldScale, newScale, anchor){
         const scale = Math.max(.15, Math.min(4,newScale));
@@ -88,6 +94,10 @@
             const xs=value.points.filter((_,i)=>!(i%2)),ys=value.points.filter((_,i)=>i%2);
             const left=Math.min(...xs),top=Math.min(...ys);
             box={x:value.x+left,y:value.y+top,width:Math.max(...xs)-left,height:Math.max(...ys)-top};
+            if(value.type==='arrow'&&value.vectorName){
+                const label=vectorLabel(value),x=Math.min(box.x,value.x+label.x),y=Math.min(box.y,value.y+label.y);
+                box={x,y,width:Math.max(box.x+box.width,value.x+label.x+label.width)-x,height:Math.max(box.y+box.height,value.y+label.y+label.height)-y};
+            }
         }else{
             const lines=(value.text||'').split('\n');
             box={x:value.x,y:value.y,width:value.width||Math.max(...lines.map(s=>s.length))*value.fontSize*.65||1,
@@ -184,6 +194,25 @@
         if(!Number.isFinite(a/b)||Math.abs(a/b)>1000000)throw new Error('Sprawdź współczynniki.');
         return text;
     }
+    function vectorDetails(name,coordinates=[]){
+        name=String(name).trim();
+        if(!/^[A-Za-z]{1,8}(?:_[0-9]{1,2})?$/.test(name))throw new Error('Podaj nazwę wektora, np. v, AB lub v_1.');
+        const values=coordinates.map(value=>String(value).trim());
+        if(values.some(Boolean)&&(!values.every(Boolean)||values.length!==2))throw new Error('Uzupełnij obie współrzędne.');
+        if(values.some(value=>value.length>24))throw new Error('Współrzędna jest za długa.');
+        return {vectorName:name,...(values.some(Boolean)?{vectorCoordinates:values.map(coefficient)}:{})};
+    }
+    function vectorLabel(value){
+        const name=value.vectorName||'v',coords=value.vectorCoordinates;
+        const mathNumber=text=>{const [a,b]=text.split('/').map(n=>n.replace(/\./g,'{,}'));return b?`\\frac{${a}}{${b}}`:a;};
+        const [letters,index]=name.split('_'),symbol=letters.length>1?`\\overrightarrow{${letters}}`:`\\vec{${letters}}`;
+        const tex=symbol+(index?`_{${index}}`:'')+(coords?`=\\left(${coords.map(mathNumber).join(';\\,')}\\right)`:'');
+        const width=coords?Math.max(84,(name.length+coords.join('').length+4)*11):Math.max(32,name.length*13+12),height=coords?42:32;
+        const [x1,y1,x2,y2]=value.points,length=Math.hypot(x2-x1,y2-y1)||1;
+        let nx=-(y2-y1)/length,ny=(x2-x1)/length;if(ny>0||ny===0&&nx<0){nx=-nx;ny=-ny;}
+        const distance=12+Math.abs(nx)*width/2+Math.abs(ny)*height/2;
+        return {tex,x:(x1+x2)/2+nx*distance-width/2,y:(y1+y2)/2+ny*distance-height/2,width,height};
+    }
     function polynomial(mode,coefficients){
         const values=coefficients.slice(0,mode==='quadratic'?3:2).map(coefficient);
         if(values.length!==(mode==='quadratic'?3:2))throw new Error('Uzupełnij współczynniki.');
@@ -197,7 +226,7 @@
         return match?{mode:quadratic?'quadratic':'linear',coefficients:match.slice(1)}:{mode:'custom',coefficients:['1','0','0']};
     }
     function graphParameters(mode){
-        if(['sin','cos','tan','cot'].includes(mode))return {labels:['a','b','p','q'],defaults:['1','1','0','0'],tex:`a\\${mode}\\left(b(x-p)\\right)+q`};
+        if(['sin','cos','tan','cot'].includes(mode))return {labels:['a','b','p','q'],defaults:['1','1','0','0'],tex:`a${mode==='cot'?'\\operatorname{ctg}':'\\'+mode}\\left(b(x-p)\\right)+q`};
         return {
             linear:{labels:['a','b'],defaults:['1','0'],tex:'ax+b'},
             quadratic:{labels:['a','b','c'],defaults:['1','0','0'],tex:'ax^{2}+bx+c'},
@@ -224,7 +253,7 @@
         return mode==='exponential'?`(${base})^x`:`log(x,${base})`;
     }
     function graphPreset(expression){
-        const text=String(expression||'').replace(/\s/g,'');
+        const text=String(expression||'').replace(/\s/g,'').replace(/\bctg\b/g,'cot');
         const simple={'sin(x)':'sin','cos(x)':'cos','tan(x)':'tan','cot(x)':'cot','1/x':'homographic'}[text];
         if(simple)return {mode:simple,coefficients:graphParameters(simple).defaults};
         const trig=/^\(([^()]+)\)\*(sin|cos|tan|cot)\(\(([^()]+)\)\*\(x-\(([^()]+)\)\)\)\+\(([^()]+)\)$/.exec(text);
@@ -248,7 +277,7 @@
         return polynomialPreset(expression);
     }
     function graphDisplayExpression(expression){
-        const preset=graphPreset(expression);if(preset.mode!=='polynomial')return expression;
+        const preset=graphPreset(expression);if(preset.mode!=='polynomial')return typeof expression==='string'?expression.replace(/\bcot\b/g,'ctg'):expression;
         const values=preset.coefficients[0].split(';').map(coefficient),terms=[];
         values.forEach((value,i)=>{
             const [a,b='1']=value.split('/').map(Number),number=a/b,power=values.length-i-1;if(!number)return;
@@ -360,5 +389,5 @@
         return {x:Math.round(left/display.width*source.width),y:Math.round(top/display.height*source.height),
             width:Math.round((right-left)/display.width*source.width),height:Math.round((bottom-top)/display.height*source.height)};
     }
-    return {applyChange,sameDrawing,simplifyPoints,shape,zoomAround,displayPixelRatio,formatBytes,firstName,snap,snapDiagram,boardWidth,clampX,viewX,viewY,bounds,rotation,fitTransform,reshapeFigure,selectionRect,lineEnd,lassoIntersects,linkedSelection,polynomial,polynomialPreset,graphParameters,graphExpression,graphPreset,graphDisplayExpression,graphFunctions,withGraphFunctions,nextFunctionName,bindFunctionRefs,graphDefinitions,topBoundary,graphShape,numberLineShape,pdfPages,pdfFilename,cropPixels};
+    return {applyChange,sameDrawing,simplifyPoints,shape,sectorShape,zoomAround,displayPixelRatio,formatBytes,firstName,snap,snapDiagram,boardWidth,clampX,viewX,viewY,bounds,rotation,fitTransform,reshapeFigure,selectionRect,lineEnd,lassoIntersects,linkedSelection,vectorDetails,vectorLabel,polynomial,polynomialPreset,graphParameters,graphExpression,graphPreset,graphDisplayExpression,graphFunctions,withGraphFunctions,nextFunctionName,bindFunctionRefs,graphDefinitions,topBoundary,graphShape,numberLineShape,pdfPages,pdfFilename,cropPixels};
 });

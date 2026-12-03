@@ -1,6 +1,23 @@
 (function(){
     'use strict';
     const $=id=>document.getElementById(id);
+    function sourceCrop(source,crop,title,page){
+        const canvas=document.createElement('canvas'),width=Math.max(240,crop.width),scale=Math.max(1,width/800),padding=8*scale,lineHeight=20*scale;
+        const context=canvas.getContext('2d');context.font=`${14*scale}px Arial`;
+        const lines=[];let line='';
+        for(const word of `${title} \u00b7 str. ${page}`.split(/\s+/)){
+            const next=line?line+' '+word:word;
+            if(line&&context.measureText(next).width>width-2*padding){lines.push(line);line=word;}else line=next;
+        }
+        if(line)lines.push(line);
+        const header=Math.ceil(lines.length*lineHeight+2*padding);
+        canvas.width=width;canvas.height=header+crop.height;
+        context.fillStyle='white';context.fillRect(0,0,width,canvas.height);context.fillStyle='#526175';context.font=`${14*scale}px Arial`;context.textBaseline='top';
+        lines.forEach((text,i)=>context.fillText(text,padding,padding+i*lineHeight));
+        context.strokeStyle='#d6dee7';context.lineWidth=scale;context.beginPath();context.moveTo(0,header-scale/2);context.lineTo(width,header-scale/2);context.stroke();
+        context.drawImage(source,crop.x,crop.y,crop.width,crop.height,(width-crop.width)/2,header,crop.width,crop.height);
+        return canvas;
+    }
     function bind(options){
         let catalog,doc,loadingTask,version=0,page=1,crop=null,start=null,pdfjs;
         let sheetObserver=null,sheetQueue=[],sheetWorker=0,scrollFrame=0;
@@ -329,13 +346,15 @@
         $('cutFormula').addEventListener('click',async()=>{
             if(!crop||crop.width<10||crop.height<10)return;
             $('cutFormula').disabled=true;
+            const current=version,selected=crop,title=$('sheetSource').querySelector('[aria-selected="true"]').textContent.trim();let canvas;
             try {
-                const canvas=document.createElement('canvas');canvas.width=crop.width;canvas.height=crop.height;
-                canvas.getContext('2d').drawImage(crop.entry.canvas,crop.x,crop.y,crop.width,crop.height,0,0,crop.width,crop.height);
+                canvas=sourceCrop(selected.entry.canvas,selected,title,selected.entry.number);
                 const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+                if(current!==version)return;
                 if(!blob)throw new Error('Nie udało się wyciąć wzoru.');
                 await options.insertImage(blob);$('sheetDialog').close();
-            }catch(error){message(error.message);$('cutFormula').disabled=false;}
+            }catch(error){if(current===version){message(error.message);$('cutFormula').disabled=false;}}
+            finally{if(canvas)canvas.width=canvas.height=1;}
         });
         $('sheetDialog').addEventListener('close',()=>{
             clearTimeout(pageTimer);version++;resetSearch();clearCrop();stopSheets();clearPages();
@@ -344,5 +363,5 @@
         });
         return {pointChanged,reset(){clearStudentTasks();pointChanged();$('lessonMessage').textContent='';if($('materialSource').value!=='lesson'&&!$('lessonPanel').hidden)void loadStudentTasks();}};
     }
-    window.DSWhiteboardMaterials={bind};
+    window.DSWhiteboardMaterials={bind,sourceCrop};
 })();

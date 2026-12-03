@@ -22,7 +22,7 @@ test('pan and pinch updates share one frame and discard updates belonging to an 
 test('offscreen original images skip layout while visible originals keep full resolution',()=>{
     const photo={hidden:false,style:{}},node={isVisible:()=>false,rotation:()=>0,scaleX:()=>1,scaleY:()=>1,x:()=>20,y:()=>30};let masks=0;
     const context={photos:new Map([['image',photo]]),nodes:new Map([['image',node]]),optimistic:new Map(),records:new Map([['image',{order:4,object:{type:'image',width:2000,height:1200}}]]),
-        stage:{scaleX:()=>2,x:()=>50,y:()=>60},photoMask(){masks++;}};
+        stage:{scaleX:()=>2,x:()=>50,y:()=>60},photoMask(){masks++;},refreshPaperSurfaces(){}};
     vm.createContext(context);vm.runInContext(code('updatePhoto')+'\nupdatePhoto("image");',context);
     assert.equal(photo.hidden,true);assert.deepEqual(photo.style,{});assert.equal(masks,0);
     node.isVisible=()=>true;vm.runInContext('updatePhoto("image");',context);
@@ -30,6 +30,21 @@ test('offscreen original images skip layout while visible originals keep full re
     assert.match(code('initializeCanvas'),/imageLayer\.getCanvas\(\)\.setPixelRatio\(1\)/);
     assert.match(code('initializeCanvas'),/target=item===imageLayer\?1:ratio/);
     assert.match(code('renderPdfRegion'),/maskedMedia/);
+});
+
+test('photo contrast updates are batched and do not read image pixels or rebuild the saved ink',()=>{
+    const callbacks=[],regions=[],stage={},counts={saved:0,active:0};
+    const picture={getAttr:()=> 'image',getAbsoluteTransform:()=>({point:p=>({x:p.x+100,y:p.y+200})})};
+    const context={paperRefresh:false,stage,nodes:new Map([['photo',picture]]),optimistic:new Map(),
+        records:new Map([['photo',{object:{type:'image',width:200,height:100}}]]),darkTheme:true,
+        queueMicrotask:fn=>callbacks.push(fn),Theme:{surfaces:value=>{regions.push(value);return true;}},
+        layer:{batchDraw(){counts.saved++;}},inkLayer:{batchDraw(){counts.active++;}}};
+    vm.createContext(context);vm.runInContext(code('refreshPaperSurfaces'),context);
+    for(let i=0;i<20;i++)vm.runInContext('refreshPaperSurfaces();',context);
+    assert.equal(callbacks.length,1);assert.equal(counts.saved,0);callbacks.shift()();
+    assert.equal(counts.saved,1);assert.equal(counts.active,1);assert.equal(context.paperRefresh,false);
+    assert.equal(regions[0][0].bounds.x,100);assert.equal(regions[0][0].bounds.y,200);assert.equal(regions[0][0].bounds.width,200);
+    assert.doesNotMatch(code('refreshPaperSurfaces'),/getImageData|renderObject|shapeNode|imageFor/);
 });
 
 test('save acknowledgements reuse geometry regardless of JSON key order or position',()=>{

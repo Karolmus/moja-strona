@@ -2,7 +2,8 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const js=fs.readFileSync('static/whiteboard.js','utf8'),html=fs.readFileSync('tablica.html','utf8'),G=require('../static/whiteboard-geometry.js');
 function code(name){const start=js.indexOf(`    function ${name}(`),end=js.indexOf('\n    function ',start+5);assert.ok(start>=0,name);return js.slice(start,end);}
 test('basic colors are directly available and formula sheets precede the calculator inside extras',()=>{
-    assert.equal((html.match(/class="quick-color"/g)||[]).length,6);
+    assert.equal((html.match(/class="quick-color"/g)||[]).length,5);
+    assert.deepEqual([...html.matchAll(/class="quick-color"[^>]+aria-label="([^"]+)"/g)].map(match=>match[1]),['Czarny','Niebieski','Czerwony','Zielony','Żółty']);
     const tools=html.slice(html.indexOf('id="drawingTools"'),html.indexOf('<div class="palette"'));
     assert.doesNotMatch(html,/id="toggleExtras"|id="extrasPanel"/);
     assert.ok(tools.indexOf('id="showSheets"')<tools.indexOf('id="insertCalculator"'));
@@ -20,7 +21,7 @@ test('side docking persists locally and leaves the board content untouched',()=>
 });
 test('a vertical panel reserves side space, not its full height above new graphs',()=>{
     const geometry={offsetTop:54,offsetHeight:600,offsetWidth:178,offsetLeft:8,hidden:false},workspace={dataset:{geometryDock:'side'}};
-    const ctx={isTeacher:true,geometryDockMedia:{matches:true},document:{querySelector:()=>({offsetTop:6,offsetHeight:40})},$:id=>id==='workspace'?workspace:geometry};
+    const ctx={isTeacher:true,geometryDockMedia:{matches:true},document:{querySelector:()=>({offsetTop:6,offsetHeight:40})},$:id=>id==='workspace'?workspace:id==='chemistryToolbar'?{hidden:true}:geometry};
     vm.createContext(ctx);for(const name of ['sideGeometry','workspaceLeft','workspaceTop'])vm.runInContext(code(name),ctx);
     assert.equal(ctx.workspaceTop(),64);assert.equal(ctx.workspaceLeft(),198);
     workspace.dataset.geometryDock='top';assert.equal(ctx.workspaceTop(),672);assert.equal(ctx.workspaceLeft(),0);

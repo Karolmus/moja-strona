@@ -25,15 +25,16 @@ async function main(){
         await t.locator('#boardImages img').first().waitFor();await t.locator('#closeLessons').click();
         await t.locator('#insertCalculator').click();const calculator=t.locator('.shared-calculator');await calculator.waitFor();await idle(t);
         const keys=calculator.locator('.calculator-keys'),input=calculator.locator('.calculator-input'),result=calculator.locator('.calculator-result');
-        assert.equal(await keys.getByRole('button',{name:'%',exact:true}).count(),1);assert.equal(await keys.getByRole('button',{name:'√',exact:true}).count(),1);
+        const keyButton=key=>keys.locator(`[data-calculator-key="${key}"]`);
+        assert.equal(await keyButton('%').count(),1);assert.equal(await keyButton('√').count(),1);
         for(const name of ['x²','^','(',')'])assert.equal(await keys.getByRole('button',{name,exact:true}).count(),0);
         async function expectResult(text){await result.filter({hasText:new RegExp('^'+text.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'$')}).waitFor();await idle(t);}
         for(const [text,key,wanted] of [['81','√','9'],['10','%','0,1'],['200+10','%','220'],['200-10','%','180'],['200*10','%','20'],['200/10','%','2000'],['2+81','√','11']]){
-            await input.fill(text);await keys.getByRole('button',{name:key,exact:true}).click();await expectResult(wanted);
+            await input.fill(text);await keyButton(key).click();await expectResult(wanted);
         }
-        await input.fill('2+3');await keys.getByRole('button',{name:'=',exact:true}).click();await expectResult('5');
-        for(const name of ['×','2','='])await keys.getByRole('button',{name,exact:true}).click();await expectResult('10');
-        await keys.getByRole('button',{name:'8',exact:true}).click();await keys.getByRole('button',{name:'1',exact:true}).click();await keys.getByRole('button',{name:'√',exact:true}).click();await expectResult('9');
+        await input.fill('2+3');await keyButton('=').click();await expectResult('5');
+        for(const name of ['×','2','='])await keyButton(name).click();await expectResult('10');
+        await keyButton('8').click();await keyButton('1').click();await keyButton('√').click();await expectResult('9');
         await input.fill('1,25+0,75');await input.press('Enter');await expectResult('2');
         const s=await open(student);await s.goto(base+'/tablica.html?board='+board.id);await idle(s);await s.locator('.shared-calculator .calculator-result').filter({hasText:'2'}).waitFor();
         for(const [page,role] of [[t,'teacher'],[s,'student']]){

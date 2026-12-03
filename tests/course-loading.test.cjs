@@ -18,6 +18,7 @@ const ctx = vm.createContext({
     }}}),
   },
   loadAssignedCourse: async () => {}, getRequestedCategory: () => '',
+  refreshClassExamResults:async()=>{},
   getRequestedTestSource: () => null,
   defaultCoursePart: () => 'praca_domowa', getInitialIndex: () => 3,
   loadStudentProgress: async () => [], restoreLastStudentLocation: async () => 4,

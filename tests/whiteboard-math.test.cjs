@@ -81,7 +81,7 @@ test('long strokes remain compact with exact endpoints and paired pressure',asyn
     assert.ok(payload.pressures.every(p=>p>=.05&&p<=1));
 });
 test('every mathematical diagram has finite normalized primitives',()=>{
-    assert.equal(geometry.types.length,19);
+    assert.equal(geometry.types.length,20+require('../static/whiteboard-chemistry.js').templates.length);
     for(const type of geometry.types){
         for(const [w,h] of [[1,1],[240,180],[400,400]]){
             const items=geometry.primitives(type,w,h);

@@ -1,11 +1,11 @@
 (function(root,factory){
-    const geometry=factory();
+    const geometry=factory(typeof module==='object'&&module.exports?require('./whiteboard-chemistry.js'):root.DSWhiteboardChemistry);
     if(typeof module==='object' && module.exports) module.exports=geometry;
     else root.DSWhiteboardGeometry=geometry;
-})(typeof window==='object'?window:this,function(){
+})(typeof window==='object'?window:this,function(Chemistry){
     'use strict';
     const types=['triangle','right-triangle','square','diamond','parallelogram','trapezoid','right-trapezoid','angle','axes',
-        'number-line','double-arrow','cube','cuboid','prism','pyramid','cylinder','cone','sphere','plane'];
+        'number-line','double-arrow','cube','cuboid','prism','pyramid','cylinder','cone','sphere','plane','sector',...(Chemistry?.templates.map(item=>item.id)||[])];
     const vertexDefaults={triangle:[.5,.05,.95,.95,.05,.95],'right-triangle':[.06,.06,.06,.94,.94,.94],
         diamond:[.5,.04,.96,.5,.5,.96,.04,.5],parallelogram:[.25,.08,.96,.08,.75,.92,.04,.92],
         trapezoid:[.25,.08,.75,.08,.96,.92,.04,.92],'right-trapezoid':[.08,.08,.65,.08,.96,.92,.08,.92],
@@ -21,6 +21,7 @@
         return sign+String(Number(value.toFixed(3))).replace('.',',')+'\u03c0';
     }
     function primitives(type,w,h,options={}){
+        if(Chemistry?.has(type))return Chemistry.primitives(type,w,h,options);
         const items=[];
         const line=(points,dash=false,closed=false)=>items.push({kind:'line',points:points.map((n,i)=>n*(i%2?h:w)),dash,closed});
         const ellipse=(x,y,rx,ry,dash=false)=>items.push({kind:'ellipse',x:x*w,y:y*h,rx:rx*w,ry:ry*h,dash});
@@ -49,6 +50,11 @@
                 }
             }
         }else switch(type){
+        case 'rect': line([0,0,1,0,1,1,0,1],false,true); break;
+        case 'circle':
+            ellipse(.5,.5,.5,.5);
+            if(options.showRadius){line([.5,.5,1,.5],true);items.at(-1).dimension=true;text('r',.72,.53);items.at(-1).dimension=true;}
+            break;
         case 'triangle': line([.5,.05,.95,.95,.05,.95],false,true); break;
         case 'right-triangle': {
             line([.06,.06,.06,.94,.94,.94],false,true);
@@ -106,7 +112,7 @@
                     const value=yLabel((cy-y)/28*(options.yStep||1)),width=Math.max(40,value.length*8);
                     text(value,(cx-10-width)/w,(y-6)/h);Object.assign(items.at(-1),{width,align:'right'});
                 }
-                text('0',(cx-17)/w,(cy+9)/h);text('x',(w-12)/w,(cy+9)/h);text('y',(cx+9)/w,0);
+                text('0',(cx-17)/w,(cy+9)/h);text(options.xAxisLabel||'x',(w-Math.max(12,(options.xAxisLabel||'x').length*8))/w,(cy-24)/h);text(options.yAxisLabel||'y',Math.min(cx+9,w-(options.yAxisLabel||'y').length*8)/w,0);
                 if(Math.abs(h/56*options.yStep-1)<.00001){text('1',(cx-25)/w,0);text('-1',(cx-28)/w,(h-14)/h);}
             } else {
                 arrow([.04,.5,.96,.5]); arrow([.5,.96,.5,.04]);
@@ -115,21 +121,35 @@
                     const t=.5+i*.12; line([t,.48,t,.52]); line([.48,t,.52,t]);
                     text(String(i),t-.015,.55); text(String(-i),.42,t-.025);
                 }
-                text('0',.44,.55); text('x',.96,.55); text('y',.44,.01);
+                text('0',.44,.55); text(options.xAxisLabel||'x',Math.min(.96,1-(options.xAxisLabel||'x').length*8/w),.5-24/h); text(options.yAxisLabel||'y',Math.min(.54,1-(options.yAxisLabel||'y').length*8/w),.01);
             }
             break;
         case 'cube': case 'cuboid':
             line([.08,.32,.70,.32,.70,.93,.08,.93],false,true);
             line([.08,.32,.30,.09,.92,.09,.92,.70,.70,.93]); line([.70,.32,.92,.09]);
             line([.30,.09,.30,.70,.92,.70],true); line([.08,.93,.30,.70],true);
-            if(options.diagonal){line([.08,.93,.92,.09],true);items.at(-1).diagonal=true;}break;
+            if(options.diagonal){line([.70,.32,.30,.70],true);items.at(-1).diagonal=true;}break;
         case 'prism':
             line([.10,.90,.70,.90,.40,.30],false,true);
             line([.10,.90,.30,.70,.60,.10,.90,.70,.70,.90]); line([.40,.30,.60,.10]);
             line([.30,.70,.90,.70],true); break;
         case 'pyramid':
-            line([.12,.70,.65,.91,.92,.65]); line([.92,.65,.40,.46,.12,.70],true);
-            line([.12,.70,.52,.06,.65,.91]); line([.52,.06,.92,.65]); line([.52,.06,.40,.46],true); break;
+            line([.12,.92,.72,.92,.90,.66]);line([.90,.66,.30,.66,.12,.92],true);
+            line([.12,.92,.51,.06,.72,.92]);line([.51,.06,.90,.66]);line([.51,.06,.30,.66],true);break;
+        case 'sector': {
+            const degrees=Number.isFinite(options.sectorAngle)?Math.max(1,Math.min(359,options.sectorAngle)):90,half=degrees*Math.PI/360,start=(options.sectorStart||0)*Math.PI/180;
+            const r=Math.min(w,h)/2,cx=w/2,cy=h/2;
+            const count=Math.max(16,Math.ceil(degrees/3)),points=[cx,cy];
+            for(let i=0;i<=count;i++){const a=start+2*half*i/count;points.push(cx+r*Math.cos(a),cy+r*Math.sin(a));}
+            items.push({kind:'line',points,closed:true,sectorBoundary:true});
+            if(options.showAngle){
+                const markerRadius=r*.24,inner=[];for(let i=0;i<=count;i++){const a=start+2*half*i/count;inner.push(cx+markerRadius*Math.cos(a),cy+markerRadius*Math.sin(a));}
+                items.push({kind:'line',points:inner,dimension:true});
+                const value=String(degrees).replace('.',',')+'\u00b0',fontSize=Math.max(8,Math.min(14,r*.075)),width=fontSize*(value.length*.62+.4),labelAngle=start+half,labelRadius=markerRadius*.62;
+                items.push({kind:'text',text:value,x:cx+labelRadius*Math.cos(labelAngle)-width/2,y:cy+labelRadius*Math.sin(labelAngle)-fontSize/2,fontSize,width,align:'center',dimension:true});
+            }
+            break;
+        }
         case 'cylinder':
             ellipse(.5,.18,.4,.13); line([.1,.18,.1,.82]); line([.9,.18,.9,.82]);
             arc(.5,.82,.4,.13,0,Math.PI); arc(.5,.82,.4,.13,Math.PI,Math.PI*2,true); break;
@@ -141,6 +161,13 @@
             arc(.5,.5,.44,.15,0,Math.PI); arc(.5,.5,.44,.15,Math.PI,Math.PI*2,true); break;
         case 'plane':
             line([.20,.20,.96,.20,.80,.80,.04,.80],false,true);text('\u03b1',.16,.60);break;
+        }
+        const quad=type==='rect'?[0,0,1,0,1,1,0,1]:type==='square'?[.08,.08,.92,.08,.92,.92,.08,.92]:vertexDefaults[type]?.length===8?vertices(type,options):null;
+        if(quad)for(const [flag,a,b] of [['diagonal',0,4],['diagonal2',2,6]])if(options[flag]){
+            line([quad[a],quad[a+1],quad[b],quad[b+1]]);items.at(-1).diagonal=true;
+        }
+        if(['cube','cuboid'].includes(type)&&options.perspective==='left'){
+            for(const item of items)if(item.points)item.points=item.points.map((n,i)=>i%2?n:w-n);
         }
         if(['cylinder','cone','sphere'].includes(type)){
             const start=items.length;
@@ -157,6 +184,10 @@
         return items;
     }
     function icon(type){
+        if(type==='sector'){
+            const arc=Array.from({length:17},(_,i)=>{const a=-Math.PI/2+i*Math.PI/32;return [4+16*Math.cos(a),20+16*Math.sin(a)].join(',');}).join(' ');
+            return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="miter" aria-hidden="true"><polygon points="4,20 ${arc}"/><path d="M4 15 A5 5 0 0 1 9 20"/></svg>`;
+        }
         let items=type==='rect'?[{kind:'line',points:[2,5,22,5,22,19,2,19],closed:true}]
             :type==='circle'?[{kind:'ellipse',x:12,y:12,rx:9,ry:9}]
             :type==='number-line'?[{kind:'arrow',points:[2,12,22,12],both:true},...[7,12,17].map(x=>({kind:'line',points:[x,9,x,15]}))]

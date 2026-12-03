@@ -36,7 +36,15 @@ test('radius and height are independent, legacy annotations still render and box
 });
 test('cotangent parses ordinary and LaTeX input, and marks its actual vertical asymptotes',async()=>{
     const {compile,asymptotes}=await import('../tools/math-answers/graph-entry.js');
-    for(const input of ['cot(x)','ctg(x)',String.raw`\cot(x)`])assert.ok(Math.abs(compile(input).at(Math.PI/4)-1)<1e-10);
+    for(const input of ['cot(x)','ctg(x)',String.raw`\cot(x)`,String.raw`\operatorname{ctg}(x)`]){
+        const value=compile(input);assert.ok(Math.abs(value.at(Math.PI/4)-1)<1e-10);
+        assert.match(value.tex,/\\operatorname\{ctg\}/);assert.doesNotMatch(value.tex,/\\cot\b/);
+        assert.ok(Math.abs(compile(value.tex).at(Math.PI/4)-1)<1e-10);
+    }
+    assert.match(M.graphParameters('cot').tex,/\\operatorname\{ctg\}/);
+    assert.equal(M.graphDisplayExpression('cot(x)+cot(2*x)'),'ctg(x)+ctg(2*x)');
+    assert.equal(M.graphPreset('ctg(x)').mode,'cot');
+    assert.equal(M.graphPreset(M.graphDisplayExpression(M.graphExpression('cot',['2','1','0','3']))).mode,'cot');
     const poles=asymptotes(compile('ctg(x)'),448,.25*Math.PI);assert.ok(poles.some(x=>Math.abs(x-224)<.001));
     assert.ok(poles.some(x=>Math.abs(x-112)<.001));assert.ok(poles.some(x=>Math.abs(x-336)<.001));
 });
@@ -57,4 +65,82 @@ test('extras collect utilities and the student camera input preserves existing c
     assert.match(html,/id="phoneImageFile"[^>]*capture="environment"/);assert.doesNotMatch(panel.match(/<button[^>]*id="insertPhonePhoto"[^>]*>/)[0],/data-teacher-tool/);
     assert.match(importer,/phoneImageFile.*addEventListener\('change'/);assert.match(importer,/insertPhonePhoto.*options\.ready\(\)/);
     assert.match(html,/data-tool="laser"[^>]*><img src="static\/icons\/board\/crosshair.svg"/);
+});
+test('named vectors keep a true math label above the arrow and accept optional numeric coordinates',()=>{
+    const vector=M.shape('vector',{x:500,y:500},{x:800,y:500},'#202631',2);assert.equal(vector.vectorName,'v');
+    assert.equal(M.shape('arrow',{x:0,y:0},{x:100,y:100},'#202631',2).vectorName,undefined);
+    assert.deepEqual(M.vectorDetails(' AB ',['-1,5','2/3']),{vectorName:'AB',vectorCoordinates:['-1.5','2/3']});
+    assert.deepEqual(M.vectorDetails('v_1',['','']),{vectorName:'v_1'});
+    const label=M.vectorLabel({...vector,...M.vectorDetails('v_1',['-1,5','2/3'])});
+    assert.match(label.tex,/\\vec\{v\}_\{1\}/);assert.match(label.tex,/\\frac\{2\}\{3\}/);assert.ok(label.y+label.height<0);
+    const bounds=M.bounds(vector);assert.ok(bounds.y<500&&bounds.y+bounds.height>=500);
+    for(const points of [[0,0,300,0],[0,0,-300,0],[0,0,0,300],[0,0,0,-300],[0,0,-200,-100]]){
+        const layout=M.vectorLabel({...vector,points});assert.ok(Object.values(layout).filter(n=>typeof n==='number').every(Number.isFinite));
+    }
+    for(const name of ['','<script>','v^{2}','x'.repeat(9),'v_123'])assert.throws(()=>M.vectorDetails(name));
+    for(const coords of [['1',''],['','2'],['1/0','2'],['x','2'],['Infinity','2'],['1'.repeat(25),'2']])assert.throws(()=>M.vectorDetails('v',coords));
+});
+test('a square pyramid has a parallelogram base, a centered apex and exactly three hidden edges',()=>{
+    const parts=G.primitives('pyramid',400,300),edges=[];
+    for(const part of parts)for(let i=2;i<part.points.length;i+=2)edges.push({a:part.points.slice(i-2,i),b:part.points.slice(i,i+2),dash:part.dash});
+    assert.equal(edges.length,8);assert.equal(edges.filter(edge=>edge.dash).length,3);
+    const [a,b,c]=[parts[0].points.slice(0,2),parts[0].points.slice(2,4),parts[0].points.slice(4,6)],d=parts[1].points.slice(2,4),apex=parts[2].points.slice(2,4);
+    for(let i=0;i<2;i++)assert.ok(Math.abs(a[i]+c[i]-b[i]-d[i])<1e-8);
+    assert.equal(a[1],b[1]);assert.equal(c[1],d[1]);assert.ok(Math.abs(apex[0]-(a[0]+c[0])/2)<1e-8);
+    assert.equal(edges.filter(edge=>JSON.stringify(edge.a)===JSON.stringify(apex)||JSON.stringify(edge.b)===JSON.stringify(apex)).length,4);
+});
+test('sector boundaries remain circular at every angle and only show the angle annotation on request',()=>{
+    for(const angle of [1,30,60,90,120,180,270,359])for(const [width,height] of [[24,24],[280,280],[360,180]]){
+        const parts=G.primitives('sector',width,height,{sectorAngle:angle}),boundary=parts.find(p=>p.sectorBoundary),[cx,cy]=boundary.points;
+        const radii=[];for(let i=2;i<boundary.points.length;i+=2){const [x,y]=boundary.points.slice(i,i+2);radii.push(Math.hypot(x-cx,y-cy));assert.ok(x>=-1e-8&&x<=width+1e-8&&y>=-1e-8&&y<=height+1e-8);}
+        assert.ok(Math.max(...radii)-Math.min(...radii)<1e-8);assert.equal(boundary.closed,true);assert.ok(!parts.some(p=>p.kind==='text'));
+        const marked=G.primitives('sector',width,height,{sectorAngle:angle,showAngle:true});assert.ok(marked.some(p=>p.text===angle+'°'));
+    }
+    assert.notEqual(G.icon('sector'),G.icon('circle'));
+});
+test('sectors are drawn from a fixed center and the dragged radius, without recentering when the angle changes',()=>{
+    const center={x:1200,y:800};
+    for(const end of [{x:1380,y:800},{x:1200,y:1000},{x:1070,y:710}]){
+        const value=M.sectorShape(center,end,'#202631',2),radius=Math.hypot(end.x-center.x,end.y-center.y);
+        assert.ok(Math.abs(value.width-2*radius)<1e-8);assert.ok(Math.abs(value.x+value.width/2-center.x)<1e-8);assert.ok(Math.abs(value.y+value.height/2-center.y)<1e-8);
+        for(const angle of [30,90,180,270]){
+            const points=G.primitives('sector',value.width,value.height,{...value,sectorAngle:angle})[0].points;
+            assert.ok(Math.abs(value.x+points[0]-center.x)<1e-8);assert.ok(Math.abs(value.y+points[1]-center.y)<1e-8);
+            assert.ok(Math.abs(value.x+points[2]-end.x)<1e-8);assert.ok(Math.abs(value.y+points[3]-end.y)<1e-8);
+        }
+    }
+    const edge=M.sectorShape({x:60,y:80},{x:600,y:800},'#202631',2);assert.ok(edge.x>=0&&edge.y>=0);
+});
+test('sector angle text sits inside the small angle marker near the vertex, not in the middle of the sector',()=>{
+    for(const angle of [30,60,90,120,180,270]){
+        const parts=G.primitives('sector',400,400,{sectorAngle:angle,showAngle:true}),text=parts.find(p=>p.kind==='text'),arc=parts.find(p=>p.dimension&&p.kind==='line');
+        const distance=Math.hypot(text.x+text.width/2-200,text.y+text.fontSize/2-200);
+        assert.ok(distance<Math.hypot(arc.points[0]-200,arc.points[1]-200));assert.ok(distance<40);
+    }
+    assert.match(G.icon('sector'),/4,20/);assert.match(G.icon('sector'),/A5 5/);
+});
+test('quadrilaterals have two independent vertex-to-vertex diagonals, including custom vertices',()=>{
+    for(const shape of ['rect','square','diamond','parallelogram','trapezoid','right-trapezoid','plane']){
+        for(const [a,b] of [[false,false],[true,false],[false,true],[true,true]]){
+            const parts=G.primitives(shape,240,180,{diagonal:a,diagonal2:b});assert.equal(parts.filter(p=>p.diagonal).length,Number(a)+Number(b));
+        }
+    }
+    const vertices=[.2,.1,.8,.2,.9,.9,.1,.8],parts=G.primitives('trapezoid',200,100,{vertices,diagonal:true,diagonal2:true}).filter(p=>p.diagonal);
+    assert.deepEqual(parts[0].points,[40,10,180,90]);assert.deepEqual(parts[1].points,[160,20,20,80]);
+    assert.ok(G.primitives('circle',200,200,{showRadius:true}).some(p=>p.text==='r'));
+    assert.ok(!G.primitives('circle',200,200).some(p=>p.text==='r'));
+});
+test('space diagonals start at the upper front-right vertex and mirror with the solid perspective',()=>{
+    for(const shape of ['cube','cuboid']){
+        assert.deepEqual(G.primitives(shape,100,100,{diagonal:true}).find(p=>p.diagonal).points,[70,32,30,70]);
+        assert.deepEqual(G.primitives(shape,100,100,{diagonal:true,perspective:'left'}).find(p=>p.diagonal).points,[30,32,70,70]);
+        assert.equal(M.shape('diagram:'+shape,{x:200,y:200},{x:100,y:300},'#202631',2).perspective,'left');
+    }
+});
+test('custom axis names replace only the titles, not ticks or function formulas',()=>{
+    for(const options of [{},{xStep:1,yStep:1}]){
+        const labels=G.primitives('axes',448,280,{...options,xAxisLabel:'t (s)',yAxisLabel:'v (m/s)'}).filter(p=>p.kind==='text').map(p=>p.text);
+        assert.ok(labels.includes('t (s)'));assert.ok(labels.includes('v (m/s)'));assert.ok(!labels.includes('x')&&!labels.includes('y'));assert.ok(labels.includes('0'));
+        assert.ok(G.primitives('axes',448,280,{...options,xAxisLabel:'t (s)'}).find(p=>p.text==='t (s)').y<140);
+    }
 });

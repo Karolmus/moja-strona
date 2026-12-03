@@ -748,6 +748,65 @@ class WhiteboardTests(TestCase):
         self.assertEqual(self.post(self.change({**base,'functionName':'h','expression':'x+1'},first['id'],first['version'])).status_code,400)
         self.assertEqual(self.post(self.change({**base,'functionName':'f','expression':'2*x+1'},first['id'],first['version'])).status_code,200)
 
+    def test_chemical_templates_preserve_compact_metadata_and_reject_invalid_chain_lengths(self):
+        shapes=['chem-benzene','chem-aromatic','chem-toluene','chem-ethylbenzene','chem-styrene','chem-naphthalene','chem-chain','chem-alkene','chem-alkyne','chem-branched','chem-cyclopentane','chem-cyclohexane',
+                'chem-test-tube','chem-beaker','chem-erlenmeyer','chem-round-flask','chem-volumetric-flask','chem-cylinder','chem-burette','chem-pipette','chem-funnel']
+        for shape in shapes:
+            value={'type':'diagram','shape':shape,'width':224,'height':168,'x':30,'y':60,'color':'#202631','stroke':2}
+            if shape in {'chem-chain','chem-alkene','chem-alkyne','chem-branched'}:value['carbons']=8
+            saved=self.post(self.change(value));self.assertEqual(saved.status_code,200)
+            change=saved.get_json()['change'];self.assertEqual(change['object'],value)
+            snapshot=self.client.get(self.path,headers=self.admin).get_json();self.assertIn(change,snapshot['changes'])
+        base={'type':'diagram','shape':'chem-chain','width':224,'height':168,'x':30,'y':60,'color':'#202631','stroke':2}
+        for count in [None,True,False,0,1,13,2.5,'6',[],{}]:
+            with self.subTest(count=count):self.assertEqual(self.post(self.change({**base,'carbons':count})).status_code,400)
+        self.assertEqual(self.post(self.change({**base,'shape':'chem-branched','carbons':2})).status_code,400)
+        self.assertEqual(self.post(self.change({**base,'shape':'chem-benzene','carbons':6})).status_code,400)
+        self.assertEqual(self.post(self.change({**base,'shape':'chem-unknown'})).status_code,400)
+        self.assertEqual(self.post(self.change(base)).get_json()['change']['object']['carbons'],6)
+        path=self.own_board()
+        response=self.client.post(path+'/objects',headers=self.student,json=self.change({**base,'shape':'chem-benzene'}));self.assertEqual(response.status_code,200)
+
+    def test_isotope_notation_is_saved_as_latex_without_uploading_an_image(self):
+        path=self.own_board()
+        for tex in [r'{}^{14}_{\phantom{0}6}\mathrm{C}',r'{}^{235}_{\phantom{0}92}\mathrm{U}']:
+            value={'type':'formula','tex':tex,'fontSize':32,'width':80,'height':48,'x':30,'y':60,'color':'#202631','stroke':2}
+            response=self.client.post(path+'/objects',headers=self.student,json=self.change(value))
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.get_json()['change']['object'],value)
+            snapshot=self.client.get(path,headers=self.admin).get_json()
+            self.assertIn(response.get_json()['change'],snapshot['changes'])
+            self.assertEqual(snapshot['board']['image_bytes'],0)
+
+    def test_vectors_preserve_names_and_optional_coordinates_and_reject_invalid_annotations(self):
+        base={'type':'arrow','x':500,'y':500,'points':[0,0,280,0],'color':'#202631','stroke':2,'vectorName':'v_1'}
+        saved=self.post(self.change({**base,'vectorCoordinates':['-1,5','2/3']}))
+        self.assertEqual(saved.status_code,200);value=saved.get_json()['change']['object']
+        self.assertEqual(value,{**base,'vectorCoordinates':['-1.5','2/3']})
+        snapshot=self.client.get(self.path,headers=self.admin).get_json()
+        self.assertIn(saved.get_json()['change'],snapshot['changes'])
+        from whiteboard_storage import object_bounds
+        self.assertLess(object_bounds(value)[1],500)
+        for name in ['',True,None,'<script>','v^{2}','x'*9,'v_123']:
+            self.assertEqual(self.post(self.change({**base,'vectorName':name})).status_code,400)
+        for coords in [None,True,[],['1'],['1','2','3'],[1,2],['','2'],['1/0','2'],['1000001','0'],['x','2'],['1'*25,'2']]:
+            self.assertEqual(self.post(self.change({**base,'vectorCoordinates':coords})).status_code,400)
+        plain={k:v for k,v in base.items() if k!='vectorName'}
+        self.assertEqual(self.post(self.change({**plain,'vectorCoordinates':['1','2']})).status_code,400)
+        self.assertNotIn('vectorCoordinates',self.post(self.change(base)).get_json()['change']['object'])
+
+    def test_sector_angle_and_optional_annotation_are_validated_and_saved(self):
+        base={'type':'diagram','shape':'sector','x':500,'y':500,'width':280,'height':280,'color':'#202631','stroke':2}
+        for angle in [1,60,90.5,180,270,359]:
+            response=self.post(self.change({**base,'sectorAngle':angle,'showAngle':True}))
+            self.assertEqual(response.status_code,200);self.assertEqual(response.get_json()['change']['object'],{**base,'sectorAngle':angle,'showAngle':True})
+        self.assertEqual(self.post(self.change(base)).get_json()['change']['object']['sectorAngle'],90)
+        for angle in [0,-1,360,True,None,'90',float('inf')]:self.assertEqual(self.post(self.change({**base,'sectorAngle':angle})).status_code,400)
+        for show in [0,1,'true',None]:self.assertEqual(self.post(self.change({**base,'showAngle':show})).status_code,400)
+        self.assertEqual(self.post(self.change({**base,'shape':'triangle','showAngle':True})).status_code,400)
+        rotated=self.post(self.change({**base,'sectorAngle':120,'sectorStart':45}));self.assertEqual(rotated.status_code,200);self.assertEqual(rotated.get_json()['change']['object']['sectorStart'],45)
+        for start in [-1,361,True,'90',None]:self.assertEqual(self.post(self.change({**base,'sectorStart':start})).status_code,400)
+
     def test_new_diagram_options_and_thin_axes_are_preserved_and_validated(self):
         base={'type':'diagram','x':0,'y':0,'width':448,'height':280,'color':'#202631','stroke':12,'lineStyle':'dashed'}
         graph=self.post(self.change({**base,'shape':'axes','expression':'sin(x)','functionName':'f','xUnit':'pi','xStep':.25,'yStep':.5}))
@@ -1203,6 +1262,60 @@ class WhiteboardTests(TestCase):
         self.assertEqual(self.post(self.change({**simple,'shape':'cube','diagonal':'yes'})).status_code,400)
         cot={**simple,'shape':'axes','expression':'cot(x)','functionRefs':{}}
         self.assertEqual(self.post(self.change(cot)).status_code,200)
+
+    def test_quadrilateral_diagonals_circle_radius_and_mirrored_space_diagonal_survive_storage(self):
+        base={'x':300,'y':400,'width':180,'height':180,'color':'#202631','stroke':2}
+        values=[{'type':'rect','diagonal':True,'diagonal2':True},{'type':'ellipse','showRadius':True}]
+        values += [{'type':'diagram','shape':shape,'diagonal':True,'diagonal2':True} for shape in ['square','diamond','parallelogram','trapezoid','right-trapezoid','plane']]
+        values += [{'type':'diagram','shape':shape,'diagonal':True,'perspective':'left'} for shape in ['cube','cuboid']]
+        for value in values:
+            data={**base,**value};response=self.post(self.change(data))
+            self.assertEqual(response.status_code,200,response.get_json());self.assertEqual(response.get_json()['change']['object'],data)
+        for value in [{'type':'rect','diagonal2':'yes'},{'type':'ellipse','showRadius':1},{'type':'diagram','shape':'cube','perspective':[]},{'type':'diagram','shape':'triangle','diagonal2':True}]:
+            self.assertEqual(self.post(self.change({**base,**value})).status_code,400)
+        with app.app_context():init_auth_db()
+        stored=self.client.get(self.path,headers=self.admin).get_json()['changes']
+        self.assertEqual(len([row for row in stored if row['object']]),len(values))
+
+    def test_axis_names_are_plain_bounded_text_and_keep_the_actual_function_unchanged(self):
+        base={'type':'diagram','shape':'axes','x':280,'y':280,'width':448,'height':280,'color':'#202631','stroke':2,'expression':'x^2','xStep':1,'yStep':1,'functionRefs':{}}
+        response=self.post(self.change({**base,'xAxisLabel':'t (s)','yAxisLabel':'v (m/s)'}))
+        self.assertEqual(response.status_code,200,response.get_json());value=response.get_json()['change']['object']
+        self.assertEqual((value['xAxisLabel'],value['yAxisLabel'],value['expression']),('t (s)','v (m/s)','x^2'))
+        for bad in ['', ' ', 'x'*25, 'x\ny', [], 1]:
+            self.assertEqual(self.post(self.change({**base,'xAxisLabel':bad})).status_code,400)
+
+    def test_class_exam_completion_is_teacher_confirmed_dated_and_linked_to_the_students_board(self):
+        own=self.own_board();key=own.rsplit('/',1)[1];source='zadania/mp/2026/maj/2026_cke_p_m.json'
+        data={'source_id':source,'completed_on':'2026-01-02'}
+        self.assertEqual(self.client.post(own+'/exams',json=data,headers=self.student).status_code,403)
+        result=self.client.post(own+'/exams',json=data,headers=self.admin)
+        self.assertEqual(result.status_code,200,result.get_json());record=result.get_json()['exams'][0]
+        self.assertEqual((record['source_id'],record['board_id'],record['completed_on']),(source,key,'2026-01-02'))
+        self.assertEqual(self.client.get('/api/boards/exam-completions',headers=self.student).get_json()['exams'][0],record)
+        self.assertEqual(self.client.get(self.path+'/exams',headers=self.student).status_code,403)
+        self.assertEqual(self.client.get('/api/boards/exam-completions?owner_id='+str(self.board_owner_id),headers=self.student).status_code,403)
+        with app.app_context():
+            from auth_storage import progress_for_user
+            self.assertEqual(progress_for_user(self.student_id),[])
+        self.assertEqual(self.client.delete(own+'/exams',json=data,headers=self.admin).get_json()['exams'],[])
+
+    def test_class_exam_catalog_and_dates_are_validated_without_changing_scores_or_drawings(self):
+        self.assertEqual(self.client.get('/api/boards/exam-catalog',headers=self.student).status_code,403)
+        catalog=self.client.get('/api/boards/exam-catalog',headers=self.admin).get_json()['exams']
+        self.assertEqual(len(catalog),73);self.assertEqual(len({row['id'] for row in catalog}),73)
+        own=self.own_board();source=catalog[0]['id']
+        for invalid in [None,[],{'source_id':'../private.json','completed_on':'2026-01-02'},
+                        {'source_id':source,'completed_on':'2099-01-01'},{'source_id':source,'completed_on':'2026-02-31'},
+                        {'source_id':source,'completed_on':'2026-1-2'},{'source_id':source,'completed_on':None}]:
+            response=self.client.post(own+'/exams',json=invalid,headers=self.admin)
+            self.assertIn(response.status_code,[400,404],response.get_json())
+        data={'source_id':source,'completed_on':'2026-01-02'}
+        self.client.post(own+'/exams',json=data,headers=self.admin)
+        with app.app_context():init_auth_db()
+        self.assertEqual(len(self.client.get('/api/boards/exam-completions',headers=self.student).get_json()['exams']),1)
+        self.client.delete(own,headers=self.admin)
+        self.assertEqual(self.client.get('/api/boards/exam-completions',headers=self.student).get_json()['exams'],[])
 
     def test_advanced_calculators_have_bounded_parsing_and_exact_results(self):
         own=self.own_board()

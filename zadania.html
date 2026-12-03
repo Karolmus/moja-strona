@@ -541,6 +541,7 @@ body.guest-exam-mode .source-summary-row {
     font-size: 11px;
     font-weight: 700;
 }
+.exam-source-list .completed-in-class .exam-class-completion { margin-top:3px; font-size:11px; font-weight:600; }
 .top-row .source-summary-open { width: auto; min-height: 28px; padding: 4px 8px; }
 
 .course-source-list .source-btn span,
@@ -4657,6 +4658,7 @@ footer {
 <script src="static/course-videos.js?v=20261014-mp6-eq"></script>
 <script src="static/workspace-score.js?v=20261016"></script>
 <script src="static/mobile-exams.js?v=20261019"></script>
+<script src="static/class-exam-results.js?v=20261203"></script>
 <script>
 let tasks = [];
 let selectedLevel = "egzamin_osmoklasisty";
@@ -5520,6 +5522,7 @@ bootStudentPanel();
 async function bootStudentPanel(){
     try {
         await loadAssignedCourse();
+        void refreshClassExamResults();
         const requestedCategory = isLoggedInStudent ? getRequestedCategory() : "";
 
         if(isLoggedInStudent){
@@ -7185,6 +7188,7 @@ function examSourceResult(source){
 }
 
 function decorateExamResult(button, source){
+    if(globalThis.DSClassExamResults?.decorate(button,source))return;
     const summary = examSourceResult(source);
     if(!summary || !button) return;
     const badge = document.createElement("strong");
@@ -7194,6 +7198,13 @@ function decorateExamResult(button, source){
     button.title += ` • Wynik: ${badge.textContent}`;
     button.setAttribute("aria-label", button.title);
 }
+
+async function refreshClassExamResults(){
+    try{await window.DSClassExamResults?.refresh(loggedUser);if(selectedCategory==='egzaminy')renderSourceSelector();}
+    catch(error){console.warn('Nie udało się odświeżyć arkuszy wykonanych na zajęciach.',error);}
+}
+window.addEventListener('focus',()=>void refreshClassExamResults());
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void refreshClassExamResults();});
 
 function addSourceButton(list, sourceId, label, detail, active, titleDetail = detail, complete = false, subtitle = "", sourceKind = "", lockedReason = ""){
     const button = document.createElement("button");

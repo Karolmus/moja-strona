@@ -41,3 +41,31 @@ test('document import is lazy, uses the local PDF engine and uploads selected pa
     assert.match(source,/y:value.y\+value.height\+84/);assert.match(source,/previous\?\.destroy\(\)/);
     assert.match(board,/DSWhiteboardImport.compress\(file\)/);assert.match(board,/\['pen','erase','eraser','laser'\]\.includes\(tool\)/);
 });
+test('dropping an image forwards a snapshot of the drop point while paste and file selection keep their existing placement',async()=>{
+    const nodes=new Map(),listeners=new Map(),inserted=[],source=fs.readFileSync('static/whiteboard-import.js','utf8');let ready=true,offset=100;
+    const node=id=>{if(!nodes.has(id))nodes.set(id,{value:'',addEventListener:(type,fn)=>listeners.set(id+':'+type,fn)});return nodes.get(id);};
+    const document={getElementById:node,addEventListener:(type,fn)=>listeners.set('document:'+type,fn),querySelector:()=>null};
+    const ctx={module:{exports:{}},document};vm.runInNewContext(source,ctx);
+    ctx.module.exports.bind({ready:()=>ready,dropPoint:e=>({x:e.clientX+offset,y:e.clientY+offset}),insert:async(file,at)=>{await new Promise(r=>setImmediate(r));inserted.push({file,at});},toast:assert.fail});
+    const file={type:'image/png',name:'test.png'},event={clientX:240,clientY:360,dataTransfer:{files:[file]},preventDefault(){}};
+    listeners.get('boardCanvas:drop')(event);offset=900;await new Promise(r=>setImmediate(r));
+    assert.equal(inserted.length,1);assert.equal(inserted[0].file,file);assert.deepEqual({...inserted[0].at},{x:340,y:460});
+    listeners.get('document:paste')({target:{tagName:'DIV'},clipboardData:{items:[{kind:'file',type:'image/png',getAsFile:()=>file}]},preventDefault(){}});
+    await new Promise(r=>setImmediate(r));assert.equal(inserted[1].at,null);
+    listeners.get('imageFile:change')({target:{files:[file],value:'test.png'}});await new Promise(r=>setImmediate(r));assert.equal(inserted[2].at,null);
+    ready=false;listeners.get('boardCanvas:drop')(event);await new Promise(r=>setImmediate(r));assert.equal(inserted.length,3);
+});
+test('drop coordinates include the canvas offset, camera position, zoom and CSS display scale',()=>{
+    const source=fs.readFileSync('static/whiteboard.js','utf8'),start=source.indexOf('dropPoint:event=>{'),end=source.indexOf('\n            },',start);
+    const worldStart=source.indexOf('    function worldPoint('),worldEnd=source.indexOf('\n    function ',worldStart+5);
+    const camera={x:-1200,y:-800,scale:1},rect={left:35,top:150,width:1200,height:700};let flushed=0;
+    const ctx={stage:{container:()=>({getBoundingClientRect:()=>rect}),width:()=>1200,height:()=>700,x:()=>camera.x,y:()=>camera.y,scaleX:()=>camera.scale,scaleY:()=>camera.scale},
+        M:require('../static/whiteboard-model.js'),round:n=>Math.round(n*100)/100,boardTop:0,viewFrame:1,updateView:()=>flushed++};
+    vm.createContext(ctx);vm.runInContext(source.slice(worldStart,worldEnd),ctx);vm.runInContext('var dropPoint='+source.slice(start+'dropPoint:'.length,end)+'\n};',ctx);
+    for(const scale of [.5,1,2])for(const cssScale of [.75,1,1.5]){
+        camera.scale=scale;rect.width=1200*cssScale;rect.height=700*cssScale;
+        const point=ctx.dropPoint({clientX:35+360*cssScale,clientY:150+240*cssScale});
+        assert.deepEqual({...point},{x:1560/scale,y:1040/scale});
+    }
+    assert.equal(flushed,9);
+});

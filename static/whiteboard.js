@@ -3,6 +3,7 @@
     const $ = id => document.getElementById(id);
     const M = window.DSWhiteboardModel;
     const Geometry = window.DSWhiteboardGeometry;
+    const Chemistry=window.DSWhiteboardChemistry;
     const Theme=window.DSWhiteboardTheme;
     let darkTheme=Theme.preferred();
     document.documentElement.dataset.boardTheme=darkTheme?'dark':'light';
@@ -36,7 +37,7 @@
     let peerInkFrame=0;
     let live,peerFrames=[],lastPointer=null,lastPointerScreen=null,followTeacher=false,teacherView=null,teacherViewKey='';
     const seenSummons=new Set();
-    let teacherCursorPoint=null,pendingSummon=null;
+    let pendingSummon=null,imageDropPoint=null;
     let stage, imageLayer, layer, inkLayer, transformer, boardId = "", cursor = 0, generation = 0;
     let tool = "pen", color = "#202631", stroke = 3, selected = null, lineStyle='solid';
     let gesture = null, draft = null, pinch = null, ignoreTouch = false, spaceHeld = false;
@@ -48,7 +49,8 @@
     let roomPicker,calendar,homeworkPanel,boardBottom=0,boardBottomDirty=true,lessonStartedAt=null;
     let updateHeaderTime=()=>{};
     let graphEditing=null,graphPreviewTimer,graphPreviewSequence=0;
-    let editingBoardTitle=null;
+    let chemistryReturnGeometry=false;
+    let isotopeTimer,isotopeSequence=0,isotopePreviewUrl=null,isotopeSaving=false;
     let creatingBoard=false;
     const boardDate=new Intl.DateTimeFormat('pl-PL',{day:'numeric',month:'long',year:'numeric',timeZone:'Europe/Warsaw'});
     let fitReturn=null,libraryTimer,libraryPolling=false,libraryEpoch=0;
@@ -62,7 +64,7 @@
     let functionRefresh=false;
     let canvasRect=null;
     let materialPanel,materialPoint=null,placingMaterial=false,materialPreviousTool='pen';
-    let eraseRevision=0,erasePreview=null,batchRendering=false;
+    let eraseRevision=0,erasePreview=null,batchRendering=false,paperRefresh=false;
     const clone = value => value === null ? null : structuredClone(value);
     const round = n => Math.round(n * 100) / 100;
     const id = () => crypto.randomUUID();
@@ -148,11 +150,12 @@
         disable('boardSelect',!ownerId||switchingStudent||copyingStudentLink);
         disable('showStudentWork',!boardId||!ownerId||switchingStudent);
         disable('showHomework',!boardId||!ownerId||switchingStudent||stopped);
-        for(const key of ['insertFormula','insertCalculator','showSheets','showLessons'])disable(key,!boardId||stopped);
+        for(const key of ['insertFormula','insertCalculator','showSheets','showLessons','markBoardExam'])disable(key,!boardId||stopped);
         disable('insertDocument',!boardId||stopped);
         disable('insertPhonePhoto',!boardId||stopped);
         disable('exportPdf',!boardId||stopped);
         disable('toggleTheme',exporting);
+        disable('toggleChemistry',!boardId||stopped||exporting);
         const pdfBusy=String(exporting||restoringGeneration===generation);
         if($("exportPdf").getAttribute('aria-busy')!==pdfBusy)$("exportPdf").setAttribute('aria-busy',pdfBusy);
         disable('fitBoard',!boardId||restoringGeneration===generation);
@@ -238,6 +241,7 @@
         drawGrid();
         $("zoomValue").textContent = `${Math.round(scale*100)}%`;
         if(materialPoint)$("insertionMarker").style.transform=`translate(${stage.x()+materialPoint.x*scale-10}px,${stage.y()+materialPoint.y*scale-10}px)`;
+        if(imageDropPoint)$("imageDropTarget").style.transform=`translate(${stage.x()+imageDropPoint.x*scale}px,${stage.y()+imageDropPoint.y*scale}px)`;
         calculators.forEach((_widget,key)=>positionCalculator(key));
         const viewport={x:-stage.x()/scale,y:-stage.y()/scale,width:stage.width()/scale,height:stage.height()/scale};
         nodes.forEach((node,key)=>{
@@ -262,6 +266,23 @@
     }
 
     function themedNode(node){return Theme.paint(node,darkTheme&&!exporting);}
+
+    function refreshPaperSurfaces(){
+        if(paperRefresh)return;
+        paperRefresh=true;queueMicrotask(()=>{
+            paperRefresh=false;if(!stage)return;
+            const regions=[];
+            for(const [key,node] of nodes){
+                if(!['image','header'].includes(node.getAttr('boardType')))continue;
+                const value=optimistic.has(key)?optimistic.get(key):records.get(key)?.object;if(!value)continue;
+                const transform=node.getAbsoluteTransform(stage),points=[{x:0,y:0},{x:value.width,y:0},
+                    {x:value.width,y:value.height},{x:0,y:value.height}].map(point=>transform.point(point));
+                const xs=points.map(point=>point.x),ys=points.map(point=>point.y),x=Math.min(...xs),y=Math.min(...ys);
+                regions.push({points,bounds:{x,y,width:Math.max(...xs)-x,height:Math.max(...ys)-y}});
+            }
+            if(Theme.surfaces(regions)&&darkTheme){layer.batchDraw();inkLayer.batchDraw();}
+        });
+    }
 
     function refreshDrawingTheme(){
         const dark=darkTheme&&!exporting,labels=[];
@@ -317,8 +338,9 @@
     }
 
     function workspaceTop(){
-        const bar=document.querySelector('.board-toolbar'),geometry=$("geometryToolbar");
-        return Math.max(bar.offsetTop+bar.offsetHeight,isTeacher&&!geometry.hidden&&!sideGeometry()?geometry.offsetTop+geometry.offsetHeight:0)+18;
+        const bar=document.querySelector('.board-toolbar'),geometry=$("geometryToolbar"),chemistry=$("chemistryToolbar");
+        return Math.max(bar.offsetTop+bar.offsetHeight,isTeacher&&!geometry.hidden&&!sideGeometry()?geometry.offsetTop+geometry.offsetHeight:0,
+            !chemistry.hidden?chemistry.offsetTop+chemistry.offsetHeight:0)+18;
     }
 
     function sideGeometry(){return geometryDockMedia.matches&&$("workspace").dataset.geometryDock==='side';}
@@ -328,16 +350,18 @@
     function stopFollowing(){if(!isTeacher){followTeacher=false;$("followTeacher").setAttribute('aria-pressed','false');}}
 
     function updateSummonButton(){
-        const button=$("summonStudent"),disabled=!isTeacher||!boardId||stopped||exporting||!teacherCursorPoint||!peerFrames.some(frame=>frame.role==='student');
+        const button=$("summonStudent"),disabled=!isTeacher||!boardId||stopped||exporting||!peerFrames.some(frame=>frame.role==='student');
         if(button.disabled!==disabled)button.disabled=disabled;
     }
 
     function summonStudent(){
-        if(!isTeacher||!boardId||!teacherCursorPoint||stopped||exporting)return;
+        if(!isTeacher||!boardId||stopped||exporting)return;
         const targets=peerFrames.filter(frame=>frame.role==='student').map(frame=>frame.client_id);
         if(!targets.length)return;
         let revision=cursor;for(const record of records.values())revision=Math.max(revision,record.version);
-        live.update({summon:{id:id(),...teacherCursorPoint,targets,revision}});live.resume();
+        const top=workspaceTop(),bottom=Math.max(top,stage.height()-Math.max(70,document.querySelector('.zoom-toolbar').offsetHeight+16));
+        const center=worldPoint({x:(workspaceLeft()+stage.width())/2,y:(top+bottom)/2});
+        live.update({summon:{id:id(),...center,targets,revision}});live.resume();
     }
 
     function openStudentWork(addHistory=true){
@@ -585,8 +609,6 @@
         const pointer={x:round((x-stage.x())/stage.scaleX()),y:round((y-stage.y())/stage.scaleY()),
             tool:tool.startsWith('diagram:')?'diagram':tool,color,drawing:['draw','laser'].includes(gesture?.type)};
         lastPointer=pointer;live?.update({pointer});
-        // Retain the canvas location while the teacher moves onto the summon button.
-        if(isTeacher){teacherCursorPoint={x:M.clampX(pointer.x),y:Math.max(boardTop,pointer.y)};updateSummonButton();}
         const local=$("localBoardCursor"),eraser=tool==='erase'||tool==='eraser',pen=tool==='pen'||eraser;
         local.dataset.pointerTool=tool;
         const icon=eraser?'eraser':'pencil-cursor';
@@ -609,6 +631,7 @@
     function updatePhoto(key){
         const photo = photos.get(key), node = nodes.get(key);
         const value = optimistic.has(key) ? optimistic.get(key) : records.get(key)?.object;
+        if(['image','header'].includes(value?.type))refreshPaperSurfaces();
         if(!photo || !node || !value) return;
         const visible=node.isVisible?.()!==false;
         if(photo.hidden===visible)photo.hidden=!visible;
@@ -669,7 +692,7 @@
         selected = null;
         selectionIds.clear();selectionBox?.hide();
         transformer.nodes([]);
-        vertexHandles?.hide();$("solidSettings").hidden=true;
+        vertexHandles?.hide();$("solidSettings").hidden=true;$("shapeSettings").hidden=true;
         updateGraphScale();
         status();
     }
@@ -683,6 +706,9 @@
         $("axisXLabel").textContent=value.xUnit==='pi'?'X (π)':'X';
         $("axisXStep").value=value.xStep||1;$("axisYStep").value=value.yStep||1;
         $("axisXStep").disabled=$("axisYStep").disabled=optimistic.has(selected);
+        for(const [id,field,fallback] of [['axisXName','xAxisLabel','x'],['axisYName','yAxisLabel','y']]){
+            const input=$(id);if(document.activeElement!==input)input.value=value[field]||fallback;input.disabled=optimistic.has(selected)||stopped;
+        }
     }
 
     function select(objectId){
@@ -701,7 +727,7 @@
         const node = nodes.get(objectId), value = optimistic.has(objectId)?optimistic.get(objectId):records.get(objectId)?.object;
         updateGraphScale();
         transformer.enabledAnchors(selectionIds.size>1||!sizedTypes.has(value?.type)?[]:value?.type==='formula'
-            ||value?.type==='diagram'&&['square','cube','sphere'].includes(value.shape)
+            ||value?.type==='diagram'&&(['square','cube','sphere'].includes(value.shape)||Chemistry.has(value.shape))
             ? ['top-left','top-right','bottom-left','bottom-right']
             : ['top-left','top-center','top-right','middle-left','middle-right','bottom-left','bottom-center','bottom-right']);
         const ready=[...selectionIds].every(key=>!optimistic.has(key)&&records.get(key)?.object);
@@ -709,7 +735,7 @@
         const rect=selectionBounds();
         transformer.rotateAnchorOffset(stage.y()+rect.y*stage.scaleY()-workspaceTop()<40?-30:30);
         selectionBox.setAttrs({...rect,visible:selectionIds.size>1||selectionIds.has(placementSelection)});selectionBox.moveToTop();transformer.moveToTop();
-        updateVertexHandles();updateSolidSettings();
+        updateVertexHandles();updateSolidSettings();updateShapeSettings();
         if(['pen','line','arrow','rect','ellipse','diagram'].includes(value?.type)){
             const widths=[1,2,3,4,6,8,12];stroke=value.stroke||2;
             $("strokeWidth").value=widths.reduce((best,n,i)=>Math.abs(n-stroke)<Math.abs(widths[best]-stroke)?i:best,0);
@@ -761,16 +787,49 @@
     function updateSolidSettings(){
         const value=optimistic.get(selected)||records.get(selected)?.object,panel=$("solidSettings");
         const roundSolid=value?.type==='diagram'&&['cylinder','cone','sphere'].includes(value.shape),boxSolid=value?.type==='diagram'&&['cube','cuboid'].includes(value.shape);
-        panel.hidden=selectionIds.size!==1||!roundSolid&&!boxSolid||exporting;
+        const circle=value?.type==='ellipse',quad=value?.type==='rect'||value?.type==='diagram'&&['square','diamond','parallelogram','trapezoid','right-trapezoid','plane'].includes(value.shape);
+        panel.hidden=selectionIds.size!==1||!roundSolid&&!boxSolid&&!circle&&!quad||exporting;
         if(panel.hidden)return;
-        $("solidRadiusLabel").hidden=!roundSolid;$("solidHeightLabel").hidden=!roundSolid||value.shape==='sphere';$("solidDiagonalLabel").hidden=!boxSolid;
+        $("solidRadiusLabel").hidden=!roundSolid&&!circle;$("solidHeightLabel").hidden=!roundSolid||value.shape==='sphere';$("solidDiagonalLabel").hidden=!boxSolid&&!quad;
+        $("solidDiagonalLabel").querySelector('span').textContent=quad?'Przekątna 1':'Przekątna';$("solidDiagonal2Label").hidden=!quad;$("solidPerspectiveLabel").hidden=!boxSolid;
         $("solidRadius").checked=Boolean(value.showRadius??value.dimensions);$("solidHeight").checked=Boolean(value.showHeight??value.dimensions);$("solidDiagonal").checked=Boolean(value.diagonal);
+        $("solidDiagonal2").checked=Boolean(value.diagonal2);$("solidPerspective").checked=value.perspective==='left';
         for(const field of panel.querySelectorAll('input'))field.disabled=optimistic.has(selected)||stopped;
         positionSolidSettings();
     }
 
-    function positionSolidSettings(){
-        const panel=$("solidSettings"),node=nodes.get(selected);if(panel.hidden||!node||!stage)return;
+    function updateShapeSettings(){
+        const value=optimistic.get(selected)||records.get(selected)?.object,panel=$("shapeSettings");
+        const vector=value?.type==='arrow'&&Boolean(value.vectorName),sector=value?.type==='diagram'&&value.shape==='sector';
+        panel.hidden=selectionIds.size!==1||!vector&&!sector||exporting||Boolean(gesture);
+        if(panel.hidden)return;
+        $("vectorFields").hidden=!vector;$("sectorFields").hidden=!sector;
+        if(panel.dataset.object!==selected||!panel.contains(document.activeElement)){
+            panel.dataset.object=selected;$("shapeSettingsError").textContent='';
+            $("vectorName").value=value.vectorName||'v';$("vectorX").value=value.vectorCoordinates?.[0]||'';$("vectorY").value=value.vectorCoordinates?.[1]||'';
+            $("sectorAngle").value=value.sectorAngle??90;$("sectorShowAngle").checked=Boolean(value.showAngle);
+        }
+        for(const field of panel.querySelectorAll('input,button'))field.disabled=optimistic.has(selected)||stopped;
+        $("vectorName").required=vector;$("sectorAngle").required=sector;$("sectorAngle").disabled=!sector||optimistic.has(selected)||stopped;
+        positionSolidSettings('shapeSettings');
+    }
+
+    function submitShapeSettings(event){
+        event.preventDefault();const record=records.get(selected);if(!record?.object||optimistic.has(selected)||stopped||exporting)return;
+        try{
+            const value=clone(record.object);
+            if(value.type==='arrow'&&value.vectorName){
+                delete value.vectorCoordinates;Object.assign(value,M.vectorDetails($("vectorName").value,[$("vectorX").value,$("vectorY").value]));
+            }else if(value.type==='diagram'&&value.shape==='sector'){
+                if(!$("sectorAngle").reportValidity())return;
+                value.sectorAngle=Number($("sectorAngle").value);value.showAngle=$("sectorShowAngle").checked;
+            }else return;
+            $("shapeSettingsError").textContent='';commit(selected,value,record.object,record.version);
+        }catch(error){$("shapeSettingsError").textContent=error.message;positionSolidSettings('shapeSettings');}
+    }
+
+    function positionSolidSettings(id='solidSettings'){
+        const panel=$(id),node=nodes.get(selected);if(panel.hidden||!node||!stage)return;
         const rect=node.getClientRect(),width=panel.offsetWidth;
         panel.style.left=`${Math.max(8,Math.min(stage.width()-width-8,rect.x+rect.width/2-width/2))}px`;
         panel.style.top=`${Math.max(workspaceTop()+4,Math.min(stage.height()-panel.offsetHeight-65,rect.y+rect.height+10))}px`;
@@ -794,7 +853,7 @@
         let left=Infinity,right=-Infinity,top=Infinity;
         items.forEach(item=>{const r=M.bounds(item.before);left=Math.min(left,r.x);right=Math.max(right,r.x+r.width);top=Math.min(top,r.y);});
         gesture={type:'selection-move',start:point,last:point,items,left,right,top,box:selectionBounds(),dx:0,dy:0,parents:new Map()};
-        vertexHandles.hide();$("solidSettings").hidden=true;
+        vertexHandles.hide();$("solidSettings").hidden=true;$("shapeSettings").hidden=true;
         transformer.nodes([]);status();
         // Keep the stationary board untouched while moving the selected objects.
         if(!eraseObjects().length){
@@ -892,7 +951,7 @@
     function beginRotation(){
         if(transformer.getActiveAnchor()!=='rotater')return;
         gesture={type:'rotate',items:[...selectionIds].map(key=>({id:key,before:clone(records.get(key).object),version:records.get(key).version})),parents:new Map()};
-        vertexHandles.hide();$("solidSettings").hidden=true;
+        vertexHandles.hide();$("solidSettings").hidden=true;$("shapeSettings").hidden=true;
         selectionBox.hide();status();
         if(!eraseObjects().length){
             gesture.items.forEach(item=>{const node=nodes.get(item.id);gesture.parents.set(item.id,node.getLayer());node.moveTo(inkLayer);});
@@ -1039,7 +1098,7 @@
     function graphModeChanged(keepExpression=false){
         const mode=$("graphMode").value;
         if(keepExpression&&mode==='custom'&&$("graphMode").dataset.previousMode!=='custom'){
-            try{$("graphExpression").value=M.graphExpression($("graphMode").dataset.previousMode,['graphA','graphB','graphC','graphD'].map(key=>$(key).value));}catch(_error){}
+            try{$("graphExpression").value=M.graphDisplayExpression(M.graphExpression($("graphMode").dataset.previousMode,['graphA','graphB','graphC','graphD'].map(key=>$(key).value)));}catch(_error){}
         }
         const parameters=M.graphParameters(mode);
         $("graphA").maxLength=mode==='polynomial'?180:24;
@@ -1112,7 +1171,7 @@
             window.DSWhiteboardFunctions.ensure().then(()=>window.DSWhiteboardMath.render(`${name}(x)=${window.DSWhiteboardFunctions.compile(expression,definitions,name).tex}`,18))
                 .then(rendered=>{if(label.isConnected)label.innerHTML=rendered.svg;}).catch(()=>{});
         });
-        $("graphExpression").value=entry.expression||'';
+        $("graphExpression").value=M.graphDisplayExpression(entry.expression||'');
         const preset=M.graphPreset(entry.expression);
         $("graphMode").value=preset.mode;
         ['graphA','graphB','graphC','graphD'].forEach((key,i)=>{$(key).value=preset.coefficients[i]||'0';});
@@ -1258,12 +1317,19 @@
         calculatorKeys().forEach((key,i)=>{
             const x=12+(i%4)*57,y=122+Math.floor(i/4)*38,width=key==='='?224:53;
             group.add(new Konva.Rect({x,y,width,height:33,fill:key==='='?'#dceffc':'#f3f6f9',cornerRadius:4}));
-            group.add(new Konva.Text({x,y:y+5,width,text:key,fontFamily:'Courier New',fontStyle:'bold',fontSize:21,fill:'#202631',align:'center'}));
+            group.add(new Konva.Text({x,y,width,height:33,text:key==='C'?'AC':key,fontFamily:'Arial',fontSize:key==='C'?13:21,fill:'#202631',align:'center',verticalAlign:'middle'}));
         });
         return group;
     }
 
     function calculatorKeys(){return ['C','⌫','%','√','7','8','9','÷','4','5','6','×','1','2','3','−','±','0',',','+','='];}
+
+    function calculatorKeyAppearance(key){
+        const symbols={C:['','Wyczyść wszystko'],'⌫':['delete','Usuń cyfrę'],'%':['percent','Procent'],'√':['radical','Pierwiastek kwadratowy'],
+            '÷':['divide','Podziel'],'×':['x','Pomnóż'],'−':['minus','Odejmij'],'±':['diff','Zmień znak'],'+':['plus','Dodaj'],'=':['equal','Oblicz']};
+        const [icon,label]=symbols[key]||['',key===','?'Przecinek':key];
+        return {icon,label,text:key==='C'?'AC':key};
+    }
 
     function calculatorKeyboardKey(event){
         if(event.isComposing||event.ctrlKey||event.metaKey||event.altKey)return null;
@@ -1358,17 +1424,18 @@
             widget=document.createElement('section');widget.className='shared-calculator';widget.tabIndex=0;widget.setAttribute('aria-label','Kalkulator współdzielony');
             const header=document.createElement('div');header.className='calculator-heading';
             const close=document.createElement('button');close.className='icon-button';close.setAttribute('aria-label','Usuń kalkulator');
+            close.dataset.tooltip='Usuń kalkulator';
             const icon=document.createElement('img');icon.src='static/icons/board/x.svg';icon.alt='';close.appendChild(icon);
             close.addEventListener('click',()=>{if(optimistic.has(key)||calculatorDrafts.has(key))return;const record=records.get(key);commit(key,null,record.object,record.version);});
-            const modeButton=document.createElement('button');modeButton.className='icon-button';modeButton.setAttribute('aria-label','Wybierz funkcję kalkulatora');modeButton.title='Funkcja kalkulatora';
-            const modeIcon=document.createElement('img');modeIcon.src='static/icons/board/chevron-down.svg';modeIcon.alt='';modeButton.appendChild(modeIcon);
+            const modeButton=document.createElement('button');modeButton.className='icon-button';modeButton.setAttribute('aria-label','Wybierz funkcję kalkulatora');modeButton.dataset.tooltip='Wybierz funkcję kalkulatora';modeButton.setAttribute('aria-expanded','false');
+            const modeIcon=document.createElement('img');modeIcon.src='static/icons/board/square-function.svg';modeIcon.alt='';modeButton.appendChild(modeIcon);
             const menu=document.createElement('div');menu.className='calculator-menu';menu.hidden=true;
-            modeButton.addEventListener('click',()=>{menu.hidden=!menu.hidden;});
+            modeButton.addEventListener('click',()=>{menu.hidden=!menu.hidden;modeButton.setAttribute('aria-expanded',String(!menu.hidden));});
             Object.entries(calculatorModes()).forEach(([mode,definition])=>{
                 const button=document.createElement('button');button.textContent=definition.name;
                 button.addEventListener('click',()=>{
                     const next={...calculatorValue(key),mode,width:mode==='arithmetic'?248:300,height:mode==='arithmetic'?362:340,params:{},result:'',resultTex:''};
-                    queueCalculator(key,next,['mode','width','height','params','result','resultTex']);calculatorModeView(key,widget,next);menu.hidden=true;
+                    queueCalculator(key,next,['mode','width','height','params','result','resultTex']);calculatorModeView(key,widget,next);menu.hidden=true;modeButton.setAttribute('aria-expanded','false');
                     (mode==='arithmetic'?widget:widget.querySelector('.calculator-advanced input'))?.focus({preventScroll:true});
                 });menu.appendChild(button);
             });
@@ -1445,7 +1512,11 @@
                 if(!event.target.closest('input,button'))widget.focus({preventScroll:true});
             });
             calculatorKeys().forEach(label=>{
-                const button=document.createElement('button');button.type='button';button.textContent=label;button.setAttribute('aria-label',label==='⌫'?'Usuń cyfrę':label);
+                const appearance=calculatorKeyAppearance(label),button=document.createElement('button');button.type='button';button.dataset.calculatorKey=label;
+                button.setAttribute('aria-label',appearance.label);button.dataset.tooltip=appearance.label;
+                if(appearance.icon){
+                    const icon=document.createElement('img');icon.src=`static/icons/board/${appearance.icon}.svg`;icon.alt='';button.append(icon);
+                }else button.textContent=appearance.text;
                 button.className=label==='='?'equals':/^[0-9,]$/.test(label)?'number-key':'operation-key';
                 button.addEventListener('click',()=>{widget.focus({preventScroll:true});void press(label);});keys.appendChild(button);
             });
@@ -1531,9 +1602,27 @@
         if(value.type==='pen' && value.smooth) return themedNode(new Konva.Path({data:Ink.inkPath(value),fill:value.color,strokeEnabled:false}));
         if(value.type==='erase')return new Konva.Line({...common,points:value.points,globalCompositeOperation:'destination-out',listening:false});
         if(value.type === "pen" || value.type === "line") return themedNode(new Konva.Line({...common,points:value.points}));
-        if(value.type === "arrow") return themedNode(new Konva.Arrow({...common,fill:value.color,points:value.points,pointerLength:10,pointerWidth:9}));
-        if(value.type === "rect") return themedNode(new Konva.Rect({...common,width:value.width,height:value.height}));
-        if(value.type === "ellipse") return themedNode(new Konva.Ellipse({...common,x:value.width/2,y:value.height/2,radiusX:value.width/2,radiusY:value.height/2}));
+        if(value.type === "arrow"){
+            const arrow=new Konva.Arrow({...common,fill:value.color,points:value.points,pointerLength:10,pointerWidth:9});
+            if(!value.vectorName)return themedNode(arrow);
+            const group=new Konva.Group();group.add(arrow);const label=M.vectorLabel(value),labelColor=Theme.color(value.color,darkTheme&&!exporting);
+            const rendering=formulaFor({tex:label.tex,fontSize:18,color:labelColor}).then(image=>{
+                if(!group.getParent())return;
+                const fit=Math.min(1,label.width/image.width,label.height/image.height);
+                group.add(new Konva.Image({image,x:label.x+(label.width-image.width*fit)/2,y:label.y+(label.height-image.height*fit)/2,width:image.width*fit,height:image.height*fit,
+                    name:'graph-formula vector-label',themeTex:label.tex,themeColor:value.color}));
+                const owner=group.getParent();if(nodes.get(owner.id())===owner){
+                    owner.setAttr('worldBounds',owner.getClientRect({relativeTo:stage}));boardBottomDirty=true;
+                    if(selectionIds.has(owner.id()))updateSelection();
+                }
+                group.getLayer()?.batchDraw();
+                if(labelColor!==Theme.color(value.color,darkTheme&&!exporting))void refreshDrawingTheme().catch(()=>{});
+            }).catch(()=>toast('Nie udało się wyświetlić oznaczenia wektora.'));
+            graphRenders.add(rendering);rendering.finally(()=>graphRenders.delete(rendering));
+            return themedNode(group);
+        }
+        if(value.type === "rect") return themedNode(value.diagonal||value.diagonal2?diagramNode({...value,shape:'rect'},common):new Konva.Rect({...common,width:value.width,height:value.height}));
+        if(value.type === "ellipse") return themedNode(value.showRadius?diagramNode({...value,shape:'circle'},common):new Konva.Ellipse({...common,x:value.width/2,y:value.height/2,radiusX:value.width/2,radiusY:value.height/2}));
         if(value.type === "text") return themedNode(new Konva.Text({text:value.text,fontSize:value.fontSize,fontFamily:"Arial",fill:value.color,lineHeight:1.25}));
         if(value.type==='diagram') return themedNode(diagramNode(value,common));
         if(value.type==='calculator') return calculatorNode(value);
@@ -1575,6 +1664,7 @@
             return;
         }
         const previousKind=existing?.getAttr('boardType');
+        if(['image','header'].includes(previousKind))refreshPaperSurfaces();
         if(selected === objectId) transformer.nodes([]);
         nodes.get(objectId)?.destroy();
         nodes.delete(objectId);
@@ -1661,6 +1751,7 @@
         if(editingText?.id===key&&!$("textEditor").hidden||editingFormula?.id===key&&!$("mathEditor").hidden||graphEditing?.id===key&&!$("graphEditor").hidden)return;
         const record=records.get(key);if(!record?.object)return;
         if(record.object.type==='diagram'&&record.object.shape==='axes'){editGraphObject(key);return;}
+        if(record.object.type==='arrow'&&record.object.vectorName){editVectorObject(key);return;}
         const editing={id:key,before:clone(record.object),version:record.version};
         if(record.object.type==='text')openText(null,editing);
         else if(record.object.type==='formula')openFormula(null,editing);
@@ -1885,13 +1976,20 @@
         return null;
     }
 
-    function graphAt(screen){
+    function graphAt(screen,includeVectors=false){
         let found=null,order=-1;
         for(const [key,node] of nodes){
-            if(node.getAttr('boardType')!=='diagram'||!node.isVisible())continue;
-            const value=optimistic.get(key)||records.get(key)?.object;if(value?.shape!=='axes')continue;
+            const kind=node.getAttr('boardType');if(!node.isVisible()||kind!=='diagram'&&(!includeVectors||kind!=='arrow'))continue;
+            const value=optimistic.get(key)||records.get(key)?.object;
+            const vector=includeVectors&&kind==='arrow'&&value?.vectorName;if(!vector&&value?.shape!=='axes')continue;
             const point=node.getAbsoluteTransform().copy().invert().point(screen),next=records.get(key)?.order??Number.MAX_SAFE_INTEGER;
-            if(point.x>=0&&point.y>=0&&point.x<=value.width&&point.y<=value.height&&next>=order){found=key;order=next;}
+            let hit=point.x>=0&&point.y>=0&&point.x<=value.width&&point.y<=value.height;
+            if(vector){
+                const [x,y,bx,by]=value.points,dx=bx-x,dy=by-y,t=Math.max(0,Math.min(1,((point.x-x)*dx+(point.y-y)*dy)/(dx*dx+dy*dy||1))),label=M.vectorLabel(value);
+                hit=Math.hypot(point.x-x-t*dx,point.y-y-t*dy)<=Math.max(6/stage.scaleX(),value.stroke/2)
+                    ||point.x>=label.x&&point.x<=label.x+label.width&&point.y>=label.y&&point.y<=label.y+label.height;
+            }
+            if(hit&&next>=order){found=key;order=next;}
         }
         return found;
     }
@@ -1917,13 +2015,22 @@
 
     function editGraphObject(key){
         if(!isTeacher||!boardId||stopped||exporting||switchingStudent||!['pen','hand','select'].includes(tool))return false;
-        const record=records.get(key);if(record?.object?.type!=='diagram'||record.object.shape!=='axes')return false;
+        const record=records.get(key);if(record?.object?.type==='arrow'&&record.object.vectorName)return editVectorObject(key);
+        if(record?.object?.type!=='diagram'||record.object.shape!=='axes')return false;
         if(graphEditing?.id===key&&!$("graphEditor").hidden){$($("graphMode").value==='custom'?'graphExpression':'graphA').focus();return true;}
         if(!prepareInline())return false;
         if(optimistic.has(key)){toast('Poczekaj na zapisanie wykresu.');return false;}
         for(const [id,pending] of graphClickDrafts)if(pending.drawing.graphClick===key)settleGraphClick(id,true);
         finishDrawing(false);setTool('select');select(key);
         openGraph({id:key,before:clone(record.object),version:record.version});return true;
+    }
+
+    function editVectorObject(key){
+        if(!isTeacher||!boardId||stopped||exporting||switchingStudent||!['pen','hand','select'].includes(tool))return false;
+        const record=records.get(key);if(record?.object?.type!=='arrow'||!record.object.vectorName||!prepareInline())return false;
+        if(optimistic.has(key)){toast('Poczekaj na zapisanie wektora.');return false;}
+        for(const [id,pending] of graphClickDrafts)if(pending.drawing.graphClick===key)settleGraphClick(id,true);
+        finishDrawing(false);setTool('select');select(key);$("vectorName").focus();$("vectorName").select();return true;
     }
 
     function startDrawing(event){
@@ -1995,7 +2102,7 @@
         gesture = {type:"draw",draftId:id(),start:point,points:[0,0,0,0],samples:[[0,0,event.evt.pressure||.5]],
             rect:stage.container().getBoundingClientRect(),pointerId:event.evt.pointerId,pointerType:event.evt.pointerType,
             pressure:event.evt.pointerType==='pen',tool,color,stroke:tool==='erase'?Math.max(8,stroke*4):stroke,lineStyle,
-            graphClick:isTeacher&&tool==='pen'&&event.evt.pointerType==='mouse'?graphAt(screen):null};
+            graphClick:isTeacher&&tool==='pen'&&event.evt.pointerType==='mouse'?graphAt(screen,true):null};
         draft = new Konva.Group({x:point.x,y:point.y,listening:false});
         draft.add(shapeNode(tool==='pen'?Ink.inkObject(gesture.samples,point,color,stroke,gesture.pressure):tool==='erase'?{type:'erase',points:[0,0,0,0],color,stroke:gesture.stroke}:M.shape(tool,point,point,color,stroke)));
         // Pixel erasing must share the saved-ink canvas; other drafts redraw independently.
@@ -2041,6 +2148,7 @@
                 const shape=drawing.tool==='diagram:axes'
                     ? M.graphShape(drawing.start,drawing.last||drawing.start,drawing.color,drawing.stroke,axisStep('axisXStep'),axisStep('axisYStep'))
                     : drawing.tool==='diagram:number-line' ? M.numberLineShape(drawing.start,drawing.last||drawing.start,drawing.color,drawing.stroke,axisStep('axisXStep'))
+                    : drawing.tool==='diagram:sector'?M.sectorShape(drawing.start,drawing.last||drawing.start,drawing.color,drawing.stroke,boardTop)
                     : M.shape(drawing.tool,drawing.start,drawing.last||drawing.start,drawing.color,drawing.stroke);
                 const value={...shape,lineStyle:drawing.lineStyle};
                 drawing.value=value;
@@ -2194,9 +2302,13 @@
                 const box=nodes.get(selected)?.getClientRect();
                 if(box&&point.x>=box.x&&point.x<=box.x+box.width&&point.y>=box.y&&point.y<=box.y+box.height){editBoardObject(selected);event.preventDefault();return;}
             }
-            const key=graphAt(point);
+            const key=graphAt(point,true);
             if(tool==='pen'&&[...graphClickDrafts.values()].filter(pending=>pending.drawing.graphClick===key).length<2)return;
             if(key&&editGraphObject(key)){event.preventDefault();event.stopPropagation();}
+        });
+        stage.on('pointerdblclick',event=>{
+            if(event.evt.pointerType!=='touch'||!['hand','select'].includes(tool))return;
+            const key=graphAt(stage.getPointerPosition(),true);if(key&&editVectorObject(key))event.evt.preventDefault();
         });
         document.addEventListener('pointerdown',event=>{
             if(event.target.closest('#boardCanvas'))return;
@@ -2244,6 +2356,7 @@
             $("workspace").style.setProperty('--geometry-top',`${bar.offsetTop+bar.offsetHeight+8}px`);
         }).observe(document.querySelector('.board-toolbar'));
         new ResizeObserver(()=>{if(isTeacher&&!$("geometryToolbar").hidden)updateView();}).observe($("geometryToolbar"));
+        new ResizeObserver(()=>{if(!$("chemistryToolbar").hidden)updateView();}).observe($("chemistryToolbar"));
         new ResizeObserver(()=>{
             const height=Math.ceil(document.querySelector('.board-header').getBoundingClientRect().height);
             if(height)$("boardApp").style.setProperty('--board-header-height',`${height}px`);
@@ -2263,6 +2376,7 @@
             if(currentGeneration !== generation) return;
             if(result.reset){
                 records.clear(); nodes.forEach(node=>node.destroy()); nodes.clear();
+                Theme.surfaces([]);
                 photos.clear(); $("boardImages").replaceChildren(); deselect();
                 [...calculators.keys()].forEach(cleanupCalculator);
                 undo.length = 0; redo.length = 0;
@@ -2336,7 +2450,7 @@
         placementSelection=null;
         closeInlineEditors();
         generation++;
-        pendingSummon=null;teacherCursorPoint=null;
+        pendingSummon=null;imageDropPoint=null;$("imageDropTarget").hidden=true;
         boardBottomDirty=true;boardBottom=0;lessonStartedAt=null;
         live?.close();
         clearTimeout(pollTimer);
@@ -2355,11 +2469,12 @@
         peerCursors.forEach(cursor=>cursor.remove());peerCursors.clear();$("localBoardCursor").hidden=true;
         $("followTeacher").setAttribute('aria-pressed',String(followTeacher));
         if(next)live?.open(next);
-        toggleGeometry(false);document.querySelector('.board-toolbar').classList.remove('tools-expanded');
+        toggleChemistry(false);toggleGeometry(false);document.querySelector('.board-toolbar').classList.remove('tools-expanded');
         $("moreToolsToggle").setAttribute('aria-expanded','false');
         if(!isTeacher)setTool('hand');
         cursor = 0; lastHeartbeat = 0; emptyPolls = 0;
         records.clear(); optimistic.clear(); undo.length=0; redo.length=0;
+        Theme.surfaces([]);
         clearTimeout(inkFlushTimer);deferredInk.clear();
         nodes.forEach(node=>node.destroy()); nodes.clear();
         photos.clear(); $("boardImages").replaceChildren();
@@ -2473,13 +2588,12 @@
         if(!stopped&&!$("boardLibrary").hidden)libraryTimer=setInterval(refreshLibrary,1000);
     }
 
-    function newBoardDialog(editing=false){
-        if(!isTeacher||!ownerId||dirty()||editing&&!boardId)return;
-        editingBoardTitle=editing?boardId:null;
-        $("boardTitle").value=editing?rooms.find(room=>room.id===boardId)?.title||'':'';
-        $("boardTitleDialogHeading").textContent=editing?'Temat zajęć':'Nowe zajęcia';
-        $("saveBoardTitle").textContent=editing?'Zapisz':'Utwórz';
-        const chooseOwner=!editing&&!$("boardLibrary").hidden;
+    function newBoardDialog(){
+        if(!isTeacher||!ownerId||dirty())return;
+        $("boardTitle").value='';
+        $("boardTitleDialogHeading").textContent='Nowe zajęcia';
+        $("saveBoardTitle").textContent='Utwórz';
+        const chooseOwner=!$("boardLibrary").hidden;
         $("boardOwnerField").hidden=!chooseOwner;$("boardOwner").required=chooseOwner;
         if(chooseOwner){
             $("boardOwner").replaceChildren(...students.map(student=>new Option(student.display_name,String(student.id))));
@@ -2487,6 +2601,17 @@
         }
         $("newBoardDialog").showModal();
         $("boardTitle").select();
+    }
+
+    async function saveBoardTopic(key,title){
+        if(!isTeacher||!rooms.some(room=>room.id===key))throw new Error('Nie możesz zmienić tematu tej tablicy.');
+        const owner=ownerId;
+        const result=await request(`/api/boards/${encodeURIComponent(key)}/info`,{method:'PATCH',body:JSON.stringify({title})});
+        if(ownerId===owner){
+            rooms=rooms.map(room=>room.id===key?{...room,title:result.board.title}:room);
+            roomPicker.rooms(rooms,boardId,ownerId);
+            if(key===boardId)$("currentBoardTitle").textContent=result.board.title;
+        }
     }
 
     async function openLibraryBoard(key){
@@ -2521,11 +2646,13 @@
             const result = await request(`${endpoint()}/images`,{method:"POST",headers:{"Content-Type":file.type || "application/octet-stream"},body:file});
             if(currentGeneration !== generation||!valid()) return;
             const center = worldPoint({x:stage.width()/2,y:stage.height()/2});
-            const width = Math.min(display?.width??800,result.width,10000*result.width/result.height), height = result.height*width/result.width;
+            const dropWidth=at&&!display?Math.min(800,Math.max(160,(stage.width()-workspaceLeft()-32)/stage.scaleX()),Math.max(160,(stage.height()-workspaceTop()-70)/stage.scaleX())*result.width/result.height):800;
+            const width = Math.min(display?.width??dropWidth,result.width,10000*result.width/result.height), height = result.height*width/result.width;
             const value={type:"image",imageId:result.image_id,x:Math.max(0,Math.min(M.boardWidth-width,round(at?.x??center.x-width/2))),y:Math.max(boardTop,round(at?.y??center.y-height/2)),width:round(width),height:round(height)};
             if(value.y+height>100000)throw new Error('Brak miejsca poniżej obecnej zawartości tablicy.');
-            commit(id(),value);
+            const key=id();commit(key,value);
             setTool("select");
+            select(key);
             return value;
         } catch(error){ toast(error.message); throw error; }
         finally { uploads--; status(); }
@@ -2595,7 +2722,7 @@
         if(dirty()){toast('Poczekaj na zapisanie zmian.');return;}
         flushInk(true);
         const autoDraw=Konva.autoDrawEnabled;Konva.autoDrawEnabled=false;
-        exporting=true;uploads++;status();transformer.hide();selectionBox.hide();vertexHandles.hide();$("solidSettings").hidden=true;
+        exporting=true;uploads++;status();transformer.hide();selectionBox.hide();vertexHandles.hide();$("solidSettings").hidden=true;$("shapeSettings").hidden=true;
         peerDrafts.forEach(draft=>draft.node.hide());
         try {
             await Promise.all([...records.values()].filter(record=>isMedia(record.object)).map(record=>mediaFor(record.object)));
@@ -2642,6 +2769,7 @@
 
     function toggleGeometry(open,explicit=false){
         if(isTeacher&&!explicit)return;
+        if(open&&explicit)toggleChemistry(false,false);
         if(open&&explicit&&compactTools()){
             document.querySelector('.board-toolbar').classList.remove('tools-expanded');
             $("moreToolsToggle").setAttribute('aria-expanded','false');
@@ -2650,6 +2778,118 @@
         $("toggleGeometry").setAttribute('aria-expanded',String(open));
         if(isTeacher&&explicit){try{localStorage.setItem('dsBoardGeometryOpen',String(open));}catch(_error){}}
         if(stage)updateView();
+    }
+
+    function toggleChemistry(open,restore=true){
+        if(open&&$("toggleChemistry").hidden)return;
+        const panel=$("chemistryToolbar"),geometry=$("geometryToolbar");
+        if(open){
+            if(!boardId||stopped||exporting||!prepareInline())return;
+            finishDrawing(true);chemistryReturnGeometry=!geometry.hidden;geometry.hidden=true;
+            $("toggleGeometry").setAttribute('aria-expanded','false');
+            if(compactTools()){document.querySelector('.board-toolbar').classList.remove('tools-expanded');$("moreToolsToggle").setAttribute('aria-expanded','false');}
+        }else if(!panel.hidden){
+            if(restore&&chemistryReturnGeometry){geometry.hidden=false;$("toggleGeometry").setAttribute('aria-expanded','true');}
+            chemistryReturnGeometry=false;
+        }
+        panel.hidden=!open;$("toggleChemistry").setAttribute('aria-expanded',String(open));
+        if(!open)clearIsotopePreview();
+        else if(!$("chemistryIsotopes").hidden)refreshIsotopePreview();
+        if(stage)updateView();
+    }
+
+    function switchChemistryTab(name){
+        const panels={compounds:'chemistryCompounds',glass:'chemistryGlass',isotopes:'chemistryIsotopes'};
+        if(!panels[name])return;
+        document.querySelectorAll('[data-chemistry-tab]').forEach(button=>{
+            const active=button.dataset.chemistryTab===name;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;
+        });
+        for(const [key,panel] of Object.entries(panels))$(panel).hidden=key!==name;
+        $("chemistryToolbar").scrollTop=0;
+        if(name==='isotopes')refreshIsotopePreview();else clearIsotopePreview();
+        if(stage)updateView();
+    }
+
+    function clearIsotopePreview(){
+        clearTimeout(isotopeTimer);++isotopeSequence;
+        if(isotopePreviewUrl)URL.revokeObjectURL(isotopePreviewUrl);isotopePreviewUrl=null;
+        $("isotopePreview").replaceChildren();$("isotopePreview").removeAttribute('aria-busy');$("insertIsotope").disabled=true;
+    }
+
+    function refreshIsotopePreview(){
+        clearIsotopePreview();$("isotopeError").textContent='';
+        const atom=Chemistry.element($("isotopeSymbol").value);$("isotopeAtomic").value=atom?.atomicNumber??'';
+        let value;try{value=Chemistry.isotope($("isotopeSymbol").value,Number($("isotopeMass").value));}
+        catch(error){$("isotopeError").textContent=error.message;return;}
+        const version=isotopeSequence;$("isotopePreview").setAttribute('aria-busy','true');
+        isotopeTimer=setTimeout(async()=>{
+            try{
+                const result=await window.DSWhiteboardMath.render(value.tex,32,'#202631');
+                if(version!==isotopeSequence)return;
+                isotopePreviewUrl=URL.createObjectURL(new Blob([result.svg],{type:'image/svg+xml'}));
+                const image=document.createElement('img');image.src=isotopePreviewUrl;image.alt=`${value.symbol}, A = ${value.mass}, Z = ${value.atomicNumber}`;
+                image.width=result.width;image.height=result.height;$("isotopePreview").replaceChildren(image);$("insertIsotope").disabled=isotopeSaving;
+            }catch(error){if(version===isotopeSequence)$("isotopeError").textContent=error.message;}
+            finally{if(version===isotopeSequence)$("isotopePreview").removeAttribute('aria-busy');}
+        },180);
+    }
+
+    async function insertIsotope(event){
+        event.preventDefault();
+        if(!boardId||stopped||exporting||isotopeSaving||!prepareInline()||!$("isotopeForm").reportValidity())return;
+        let isotope;try{isotope=Chemistry.isotope($("isotopeSymbol").value,Number($("isotopeMass").value));}
+        catch(error){$("isotopeError").textContent=error.message;return;}
+        const roomGeneration=generation,version=isotopeSequence,inkColor=color;
+        isotopeSaving=true;$("insertIsotope").disabled=true;uploads++;status();
+        try{
+            const result=await window.DSWhiteboardMath.render(isotope.tex,32,inkColor);
+            if(roomGeneration!==generation||version!==isotopeSequence||stopped)return;
+            if(compactTools())toggleChemistry(false);
+            finishDrawing(true);closeInlineEditors();
+            const position=graphPosition(result.width,result.height),key=id();
+            const value={type:'formula',tex:isotope.tex,fontSize:32,color:inkColor,stroke:2,width:result.width,height:result.height,x:position.x,y:position.y};
+            commit(key,value);revealGraph(value);selectPlacement(key);
+        }catch(error){if(roomGeneration===generation)$("isotopeError").textContent=error.message;}
+        finally{isotopeSaving=false;uploads--;status();if(!$("chemistryToolbar").hidden&&!$("chemistryIsotopes").hidden)refreshIsotopePreview();}
+    }
+
+    function refreshChemistryTemplates(){
+        const input=$("chemistryCarbons"),count=Number(input.value),valid=input.checkValidity()&&Number.isInteger(count);
+        document.querySelectorAll('[data-chemical]').forEach(button=>{
+            const definition=Chemistry.templates.find(item=>item.id===button.dataset.chemical);
+            if(!definition.chain)return;
+            button.disabled=!valid||count<(definition.min||2);
+            button.firstElementChild.outerHTML=Chemistry.preview(definition.id,valid?Math.max(definition.min||2,count):6);
+        });
+    }
+
+    function insertChemical(shape){
+        if(!boardId||stopped||exporting||!prepareInline())return;
+        const definition=Chemistry.templates.find(item=>item.id===shape);if(!definition)return;
+        const carbons=Number($("chemistryCarbons").value);
+        if(definition.chain&&(!$("chemistryCarbons").reportValidity()||!Number.isInteger(carbons)||carbons<(definition.min||2)))return;
+        if(compactTools())toggleChemistry(false);
+        finishDrawing(true);closeInlineEditors();
+        const size=Chemistry.size(shape,carbons),fit=Math.min(1,Math.max(120,stage.width()-workspaceLeft()-32)/(size.width*stage.scaleX()),Math.max(100,stage.height()-workspaceTop()-90)/(size.height*stage.scaleY()));
+        const width=round(size.width*fit),height=round(size.height*fit),position=graphPosition(width,height),key=id();
+        const value={type:'diagram',shape,x:position.x,y:position.y,width,height,color,stroke:2,...(definition.chain?{carbons}:{})};
+        commit(key,value);revealGraph(value);selectPlacement(key);
+    }
+
+    function buildChemistryTools(){
+        const groups=new Map();
+        Chemistry.templates.forEach(definition=>{
+            let group=groups.get(definition.group);
+            if(!group){
+                group=document.createElement('div');group.className='chemistry-group';group.dataset.group=definition.group;group.setAttribute('role','group');group.setAttribute('aria-label',definition.group);
+                const heading=document.createElement('h3');heading.textContent=definition.group;group.append(heading);groups.set(definition.group,group);$(definition.glass?'chemistryGlass':'chemistryTemplates').append(group);
+            }
+            const button=document.createElement('button');button.type='button';button.className='chemical-template';button.dataset.chemical=definition.id;
+            button.setAttribute('aria-label',definition.name);button.dataset.tooltip=definition.name;button.innerHTML=Chemistry.preview(definition.id);
+            const label=document.createElement('span');label.textContent=definition.name;button.append(label);
+            button.addEventListener('click',()=>insertChemical(definition.id));group.append(button);
+        });
+        refreshChemistryTemplates();
     }
 
     function compactTools(){
@@ -2668,9 +2908,9 @@
     function buildMathTools(){
         const figures=[['diagram:triangle','Trójkąt'],['diagram:right-triangle','Trójkąt prostokątny'],
             ['diagram:square','Kwadrat'],['rect','Prostokąt'],['diagram:parallelogram','Równoległobok'],['diagram:diamond','Romb'],
-            ['diagram:trapezoid','Trapez równoramienny'],['diagram:right-trapezoid','Trapez prostokątny'],['circle','Okrąg'],
+            ['diagram:trapezoid','Trapez równoramienny'],['diagram:right-trapezoid','Trapez prostokątny'],['circle','Okrąg'],['diagram:sector','Wycinek koła'],
             ['diagram:angle','Kąt'],['diagram:number-line','Oś liczbowa'],['diagram:axes','Wykres funkcji'],['vector','Wektor'],['arrow','Strzałka']];
-        const solids=[['diagram:cube','Sześcian'],['diagram:cuboid','Prostopadłościan'],['diagram:pyramid','Ostrosłup'],['diagram:plane','Płaszczyzna'],
+        const solids=[['diagram:cube','Sześcian'],['diagram:cuboid','Prostopadłościan'],['diagram:pyramid','Ostrosłup prawidłowy czworokątny'],['diagram:plane','Płaszczyzna'],
             ['diagram:cylinder','Walec'],['diagram:cone','Stożek'],['diagram:sphere','Kula']];
         for(const [name,items] of [['Figury',figures],['Bryły',solids]]){
             const group=document.createElement('div');group.className='geometry-group';
@@ -2729,7 +2969,7 @@
 
     function positionInlineEditors(){
         if(!stage)return;
-        positionSolidSettings();
+        positionSolidSettings();positionSolidSettings('shapeSettings');
         for(const [name,anchor] of [['text',textAt],['math',mathAt]]){
             const editor=$(name+'Editor');if(editor.hidden||!anchor)continue;
             const scale=stage.scaleX(),textWidth=Math.min(620,Math.max(220,...$("boardText").value.split('\n').map(line=>line.length*Number($("textSize").value)*scale*.65+12)));
@@ -2812,7 +3052,7 @@
     }
 
     function publishLiveText(){
-        if(!isTeacher||$("textEditor").hidden||!$("shareLiveText").checked||!liveTextId){live?.update({text:null});return;}
+        if(!isTeacher||$("textEditor").hidden||!liveTextId){live?.update({text:null});return;}
         const before=editingText?.before;
         live?.update({text:{id:liveTextId,source_id:editingText?.id||null,base_version:editingText?.version||0,
             object:{...before,type:'text',x:before?.x??textAt.x,y:before?.y??textAt.y,text:$("boardText").value,
@@ -2877,6 +3117,7 @@
 
     function bindControls(){
         buildMathTools();
+        buildChemistryTools();
         setTheme(darkTheme);
         $("toggleTheme").addEventListener('click',()=>{if(exporting)return;finishDrawing(true);setTheme(!darkTheme,true);});
         $("drawingTools").addEventListener('click',event=>{
@@ -2907,6 +3148,20 @@
             if(button.closest('#geometryToolbar') && window.matchMedia('(max-width:650px)').matches) toggleGeometry(false);
         }));
         $("toggleGeometry").addEventListener('click',()=>toggleGeometry($("geometryToolbar").hidden,true));
+        $("toggleChemistry").addEventListener('click',()=>toggleChemistry($("chemistryToolbar").hidden));
+        $("closeChemistry").addEventListener('click',()=>toggleChemistry(false));
+        $("chemistryCarbons").addEventListener('input',refreshChemistryTemplates);
+        document.querySelectorAll('[data-chemistry-tab]').forEach(button=>{
+            button.addEventListener('click',()=>switchChemistryTab(button.dataset.chemistryTab));
+            button.addEventListener('keydown',event=>{
+                if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+                event.preventDefault();const tabs=[...document.querySelectorAll('[data-chemistry-tab]')],index=tabs.indexOf(button);
+                const next=event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+(event.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;
+                switchChemistryTab(tabs[next].dataset.chemistryTab);tabs[next].focus();
+            });
+        });
+        for(const key of ['isotopeSymbol','isotopeMass'])$(key).addEventListener('input',refreshIsotopePreview);
+        $("isotopeForm").addEventListener('submit',insertIsotope);
         $("geometryDock").addEventListener('click',()=>setGeometryDock($("workspace").dataset.geometryDock!=='side'));
         geometryDockMedia.addEventListener('change',()=>{if(stage)updateView();});
         $("graphForm").addEventListener('submit',submitGraph);
@@ -2941,7 +3196,7 @@
         roomPicker=window.DSWhiteboardRoomPicker.bind({student:student=>creatingBoard?newStudentBoard(student):switchStudent(student),
             board:async key=>{try{await loadBoard(key);}catch(error){toast(error.message);}},
             quickNew:newStudentBoard,
-            newBoard:()=>newBoardDialog(),renameBoard:()=>newBoardDialog(true),
+            newBoard:()=>newBoardDialog(),saveTopic:saveBoardTopic,canRename:()=>isTeacher&&!switchingStudent&&!stopped,error:message=>toast(message),
             deleteBoard:()=>deleteCurrentBoard().catch(error=>toast(error.message))});
         ['axisXStep','axisYStep'].forEach(field=>$(field).addEventListener('change',()=>{
             if(!isTeacher||!$(field).checkValidity())return;
@@ -2950,6 +3205,15 @@
                 commit(selected,{...record.object,xStep:axisStep('axisXStep'),yStep:axisStep('axisYStep')},record.object,record.version);
             }
         }));
+        for(const [id,field] of [['axisXName','xAxisLabel'],['axisYName','yAxisLabel']])$(id).addEventListener('change',()=>{
+            const input=$(id),record=records.get(selected);if(!isTeacher||record?.object?.shape!=='axes'||optimistic.has(selected)||stopped||!input.reportValidity())return;
+            const label=input.value.trim();if(!label){input.setCustomValidity('Podaj oznaczenie osi.');input.reportValidity();return;}
+            input.setCustomValidity('');commit(selected,{...record.object,[field]:label},record.object,record.version);
+        });
+        for(const id of ['axisXName','axisYName'])$(id).addEventListener('input',()=>$(id).setCustomValidity(''));
+        window.DSWhiteboardExams.bind({request,endpoint,ready:()=>isTeacher&&Boolean(boardId)&&!stopped,
+            level:()=>students.find(student=>student.id===ownerId)?.level,
+            createdAt:()=>rooms.find(room=>room.id===boardId)?.created_at});
         $("insertCalculator").addEventListener('click',()=>{
             const center=worldPoint({x:stage.width()/2,y:stage.height()/2});
             const key=id();commit(key,{type:'calculator',x:round(center.x-124),y:Math.max(boardTop,round(center.y-181)),width:248,height:362,color:'#202631',stroke:2,expression:'',result:''});
@@ -2967,8 +3231,6 @@
         const markInline=()=>{inlineDraft=true;if(!$("graphEditor").hidden)$("graphError").textContent='';positionInlineEditors();status();};
         for(const key of ['graphName','graphExpression','graphXStep','graphYStep','graphA','graphB','graphC','graphD'])$(key).addEventListener('input',markInline);
         for(const field of ['boardText','textSize'])$(field).addEventListener('input',()=>{markInline();publishLiveText();});
-        try{$("shareLiveText").checked=localStorage.getItem('dsBoardLiveText')==='true';}catch(_error){}
-        $("shareLiveText").addEventListener('change',()=>{try{localStorage.setItem('dsBoardLiveText',String($("shareLiveText").checked));}catch(_error){}publishLiveText();});
         $("mathInput").addEventListener('input',()=>{markInline();queueMathPreview();});
         $("mathSize").addEventListener('input',()=>{markInline();queueMathPreview();});
         $("mathForm").addEventListener('submit',submitFormula);
@@ -2992,7 +3254,6 @@
             color=next.toLowerCase();
             document.querySelectorAll("[data-color]").forEach(button=>button.setAttribute("aria-pressed",String(button.dataset.color===color)));
             $("customColor").value=color;
-            $("currentColor").style.background=color;
             positionLocalPointer();
             if(apply)recolorSelection(color);
         };
@@ -3012,10 +3273,16 @@
             positionLocalPointer();
         });
         $("strokeWidth").addEventListener('change',()=>resizeSelection(stroke));
-        for(const [field,flag] of [['solidRadius','showRadius'],['solidHeight','showHeight'],['solidDiagonal','diagonal']])$(field).addEventListener('change',()=>{
+        for(const [field,flag] of [['solidRadius','showRadius'],['solidHeight','showHeight'],['solidDiagonal','diagonal'],['solidDiagonal2','diagonal2']])$(field).addEventListener('change',()=>{
             const record=records.get(selected);if(!record?.object||optimistic.has(selected)||stopped)return;
             commit(selected,{...record.object,[flag]:$(field).checked},record.object,record.version);
         });
+        $("solidPerspective").addEventListener('change',()=>{
+            const record=records.get(selected);if(!record?.object||optimistic.has(selected)||stopped)return;
+            commit(selected,{...record.object,perspective:$("solidPerspective").checked?'left':'right'},record.object,record.version);
+        });
+        $("shapeSettings").addEventListener('submit',submitShapeSettings);
+        $("sectorShowAngle").addEventListener('change',()=>$("shapeSettings").requestSubmit());
         $("undoBoard").addEventListener("click",()=>historyAction(false));
         $("redoBoard").addEventListener("click",()=>historyAction(true));
         $("redoBoard").setAttribute('aria-keyshortcuts','Control+Y Meta+Y Control+Shift+Z Meta+Shift+Z');
@@ -3076,18 +3343,26 @@
             event.preventDefault();
             const submit=event.submitter; submit.disabled=true;
             try {
-                const editing=editingBoardTitle;
                 const target=$("boardOwnerField").hidden?ownerId:Number($("boardOwner").value);
-                const result=await request(editing?`/api/boards/${encodeURIComponent(editing)}/info`:"/api/boards",{method:editing?'PATCH':"POST",body:JSON.stringify({title:$("boardTitle").value,...(editing?{}:{owner_id:target})})});
-                if(!editing)ownerId=result.board.owner_id;
+                const result=await request('/api/boards',{method:'POST',body:JSON.stringify({title:$("boardTitle").value,owner_id:target})});
+                ownerId=result.board.owner_id;
                 await refreshRooms(); $("newBoardDialog").close();
-                if(editing){roomPicker.rooms(rooms,boardId,ownerId);$("currentBoardTitle").textContent=result.board.title;}
-                else await loadBoard(result.board.id);
+                await loadBoard(result.board.id);
             } catch(error){toast(error.message);}
             finally {submit.disabled=false;}
         });
         window.DSWhiteboardImport.bind({insert:insertImage,token:()=>generation,
             ready:()=>Boolean(boardId&&!stopped&&!dirty()&&!switchingStudent&&!$("boardApp").hidden&&!$("workspace").hidden&&!exporting),
+            dropPoint:event=>{
+                if(viewFrame)updateView();
+                const rect=stage.container().getBoundingClientRect();
+                return worldPoint({x:(event.clientX-rect.left)*stage.width()/rect.width,y:(event.clientY-rect.top)*stage.height()/rect.height});
+            },
+            previewDrop:point=>{
+                imageDropPoint=point;
+                const marker=$("imageDropTarget");marker.hidden=!point;
+                if(point)marker.style.transform=`translate(${stage.x()+point.x*stage.scaleX()}px,${stage.y()+point.y*stage.scaleX()}px)`;
+            },
             busy:value=>{uploads+=value?1:-1;status();},toast,
             viewport:()=>({width:stage.width()-workspaceLeft(),height:stage.height()-workspaceTop()-70}),
             position:size=>({x:(M.boardWidth-size.width)/2,y:nodes.size?contentBounds().y+contentBounds().height+84:boardTop}),
@@ -3108,7 +3383,7 @@
             if((event.ctrlKey||event.metaKey) && event.key.toLowerCase()==="z"){event.preventDefault();historyAction(event.shiftKey);}
             if((event.ctrlKey||event.metaKey) && !event.altKey && event.key.toLowerCase()==="y"){event.preventDefault();historyAction(true);}
             if(event.key==="Delete" || event.key==="Backspace"){event.preventDefault();deleteSelected();}
-            if(event.key==="Escape"){finishDrawing(false);deselect();toggleGeometry(false);}
+            if(event.key==="Escape"){finishDrawing(false);deselect();toggleChemistry(false);toggleGeometry(false);}
             if(!event.ctrlKey&&!event.metaKey&&!event.altKey){
                 if(event.key.toLowerCase()==='p'){
                     event.preventDefault();if(!event.repeat)summonStudent();return;

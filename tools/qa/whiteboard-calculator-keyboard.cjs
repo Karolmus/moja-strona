@@ -18,6 +18,12 @@ async function main(){
     try{
         const t=await open(teacher),s=await open(student);await s.locator('#boardCanvas').focus();
         await t.locator('#insertCalculator').click();const calc=t.locator('.shared-calculator').first(),peer=s.locator('.shared-calculator').first();await calc.waitFor();await peer.waitFor();await idle(t);
+        assert.match(await calc.locator('.calculator-input').evaluate(e=>getComputedStyle(e).fontFamily),/Courier New/);
+        assert.match(await calc.locator('.calculator-result').evaluate(e=>getComputedStyle(e).fontFamily),/Courier New/);
+        assert.doesNotMatch(await calc.locator('.number-key').first().evaluate(e=>getComputedStyle(e).fontFamily),/Courier|monospace/);
+        assert.equal(await calc.locator('.calculator-keys button').count(),21);assert.equal(await calc.locator('.calculator-keys img').count(),9);
+        await calc.locator('.calculator-keys img').evaluateAll(images=>Promise.all(images.map(image=>image.decode())));
+        assert.equal(await calc.locator('[data-calculator-key="C"]').textContent(),'AC');
         assert.equal(await calc.evaluate(el=>document.activeElement===el),true);assert.equal(await s.locator('#boardCanvas').evaluate(el=>document.activeElement===el),true);
         for(const key of ['Numpad1','Numpad2','NumpadAdd','Numpad3','NumpadEnter'])await keypad(t,key);await result(calc,'15');await idle(t);await result(peer,'15');
         await t.keyboard.type('12.5/2=');await result(calc,'6,25');
@@ -40,7 +46,10 @@ async function main(){
         await t.locator('#insertCalculator').click();const second=t.locator('.shared-calculator').nth(1);await second.waitFor();await idle(t);await t.keyboard.type('9-1=');await result(second,'8');assert.equal(await calc.locator('.calculator-result').textContent(),'5');
         await calc.focus();await t.keyboard.type('6=');await result(calc,'6');assert.equal(await second.locator('.calculator-result').textContent(),'8');
         await t.locator('#boardCanvas').focus();await t.keyboard.press('z');assert.equal(await t.locator('[data-tool="line"]').getAttribute('aria-pressed'),'true');
-        await calc.focus();await t.screenshot({path:path.join(out,'whiteboard-calculator-keyboard.png'),scale:'css'});await idle(t);await t.reload();await idle(t);
+        await calc.focus();await t.screenshot({path:path.join(out,'whiteboard-calculator-keyboard.png'),scale:'css'});
+        await calc.screenshot({path:path.join(out,'whiteboard-calculator-buttons-light.png'),scale:'css'});
+        await t.locator('#toggleTheme').click();await calc.screenshot({path:path.join(out,'whiteboard-calculator-buttons-dark.png'),scale:'css'});await t.locator('#toggleTheme').click();
+        await idle(t);await t.reload();await idle(t);
         const stored=t.locator('.shared-calculator');await stored.first().waitFor();assert.deepEqual((await stored.locator('.calculator-result').allTextContents()).sort(),['6','8']);
         assert.deepEqual(errors,[]);console.log(JSON.stringify({autoFocusForLocalCalculatorOnly:true,numpad:true,numberRow:true,decimalCommaAndPoint:true,enterAndEquals:true,percent:true,pointerThenKeyboard:true,caretAndSelection:true,selectAll:true,boardShortcutsIsolated:true,studentKeyboardAndSharing:true,advancedNumpadEnter:true,multipleCalculatorsIndependent:true,reloadPreservesResults:true,errors},null,2));
     }catch(error){const page=contexts[0]?.pages()[0];if(page){console.error(await page.evaluate(()=>({active:document.activeElement?.outerHTML.slice(0,200),calcs:[...document.querySelectorAll('.shared-calculator')].map(el=>({expression:el.querySelector('.calculator-input').value,result:el.querySelector('.calculator-result').textContent}))})));await page.screenshot({path:path.join(out,'whiteboard-calculator-keyboard-debug.png'),scale:'css'});}throw error;

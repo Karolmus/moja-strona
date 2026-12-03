@@ -71,3 +71,19 @@ test('a stationary selection click never snaps or writes an off-grid graph',()=>
     vm.createContext(ctx);vm.runInContext(code('renderSelectionMove'),ctx);ctx.renderSelectionMove();assert.equal(snapped,0);assert.equal(ctx.gesture.dx,0);assert.equal(ctx.gesture.dy,0);assert.equal(position.x,3720);
     ctx.gesture.last.x+=14;ctx.renderSelectionMove();assert.equal(snapped,1);assert.notEqual(ctx.gesture.dx,0);
 });
+test('double-clicking a vector opens its name and coordinates without writing or removing unrelated taps',()=>{
+    for(const tool of ['pen','hand','select']){
+        const calls=[],ctx={isTeacher:true,boardId:'test',stopped:false,exporting:false,switchingStudent:false,tool,records:new Map([['vector',{object:{type:'arrow',vectorName:'v'}}]]),optimistic:new Map(),prepareInline:()=>true,
+            graphClickDrafts:new Map([['tap',{drawing:{graphClick:'vector'}}],['other',{drawing:{graphClick:'plot'}}]]),settleGraphClick:(...args)=>calls.push(['settle',...args]),finishDrawing:save=>calls.push(['finish',save]),setTool:tool=>calls.push(['tool',tool]),select:key=>calls.push(['select',key]),$:()=>({focus:()=>calls.push(['focus']),select:()=>calls.push(['text-selection'])})};
+        vm.createContext(ctx);vm.runInContext(code('editVectorObject'),ctx);assert.equal(ctx.editVectorObject('vector'),true);
+        assert.deepEqual(calls,[['settle','tap',true],['finish',false],['tool','select'],['select','vector'],['focus'],['text-selection']]);
+        ctx.tool='eraser';calls.length=0;assert.equal(ctx.editVectorObject('vector'),false);assert.equal(calls.length,0);
+    }
+});
+test('vector double-click hit testing follows the actual arrow and label instead of the whole enclosing rectangle',()=>{
+    const value={type:'arrow',vectorName:'v',points:[0,0,200,100],stroke:2},node={getAttr:()=> 'arrow',isVisible:()=>true,getAbsoluteTransform:()=>({copy(){return this;},invert(){return this;},point:p=>p})};
+    const ctx={nodes:new Map([['vector',node]]),records:new Map([['vector',{object:value,order:1}]]),optimistic:new Map(),M,stage:{scaleX:()=>1}};
+    vm.createContext(ctx);vm.runInContext(code('graphAt'),ctx);
+    assert.equal(ctx.graphAt({x:100,y:50},true),'vector');assert.equal(ctx.graphAt({x:20,y:90},true),null);assert.equal(ctx.graphAt({x:100,y:50}),null);
+    const label=M.vectorLabel(value);assert.equal(ctx.graphAt({x:label.x+label.width/2,y:label.y+label.height/2},true),'vector');
+});

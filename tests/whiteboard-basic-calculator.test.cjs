@@ -28,5 +28,23 @@ test('PDF calculator renders the full width equals key inside its existing bound
     const context={Konva:{Group,Rect:Item,Text:Item},calculatorKeys:ctx.calculatorKeys};vm.createContext(context);vm.runInContext(js.slice(start,end),context);
     context.calculatorNode({width:248,height:362,expression:'10/100',result:'0,1'});
     const equals=nodes.find(node=>node.text==='=');assert.equal(equals.x,12);assert.equal(equals.width,224);
+    assert.equal(nodes.find(node=>node.text==='7').fontFamily,'Arial');assert.equal(nodes.find(node=>node.text==='AC').fontSize,13);
+    assert.equal(nodes.find(node=>node.text==='0,1').fontFamily,'Courier New');
     for(const node of nodes.filter(node=>node.height===33))assert.ok(node.y+node.height<=362);
+});
+test('calculator buttons use distinct accessible labels and consistent licensed vector icons without changing their commands',()=>{
+    const start=js.indexOf('    function calculatorKeyAppearance('),end=js.indexOf('\n    function ',start+5);
+    vm.runInContext(js.slice(start,end),ctx);
+    for(const key of ctx.calculatorKeys()){
+        const appearance=ctx.calculatorKeyAppearance(key);assert.ok(appearance.label);
+        if(appearance.icon){
+            const svg=fs.readFileSync(`static/icons/board/${appearance.icon}.svg`,'utf8');
+            assert.match(svg,/license lucide/);assert.match(svg,/viewBox="0 0 24 24"/);assert.doesNotMatch(svg,/<script|onload=|<image/);
+        }else assert.equal(appearance.text,key==='C'?'AC':key);
+    }
+    assert.equal(ctx.calculatorKeyAppearance('⌫').label,'Usuń cyfrę');assert.equal(ctx.calculatorKeyAppearance('√').icon,'radical');
+    assert.equal(ctx.calculatorKeyAppearance('=').icon,'equal');assert.equal(ctx.calculatorKeyAppearance('±').icon,'diff');
+    const css=fs.readFileSync('static/whiteboard.css','utf8');
+    assert.match(css,/\.calculator-input,\.calculator-result,\.calculator-advanced-fields input \{ font-family:"Courier New",Courier,monospace; \}/);
+    const keys=css.match(/\.calculator-keys button \{[^}]+\}/)[0];assert.match(keys,/font-family:Arial,Helvetica,sans-serif/);assert.doesNotMatch(keys,/Courier/);
 });

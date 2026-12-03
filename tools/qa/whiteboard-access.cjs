@@ -31,7 +31,7 @@ async function main(){
         assert.equal(await guest.locator('#boardLibraryList a').count(),0);
         await t.locator('[data-today="true"] .board-calendar-create').click();await t.locator('#chooseBoardStudent').waitFor();
         assert.equal(await t.locator('#newBoardDialog').isVisible(),false);await t.locator(`[data-student="${pupil.id}"]`).click();await t.waitForFunction(()=>!!new URL(location.href).searchParams.get('board'));await idle(t);
-        await t.locator('#boardSelect').click();await t.locator('#pickerRenameBoard').click();await t.locator('#boardTitle').fill('Funkcja kwadratowa');await t.locator('#saveBoardTitle').click();await t.locator('#newBoardDialog').waitFor({state:'hidden'});
+        await t.locator('#boardSelect').click();await t.locator('#pickerRenameBoard').click();await t.locator('.board-topic-editor input').fill('Funkcja kwadratowa');await t.locator('.board-topic-editor input').press('Enter');await t.locator('.board-topic-editor').waitFor({state:'hidden'});
         assert.equal(await copy(),url);assert.equal(await copy(),url);
         assert.equal(await t.locator('#geometryToolbar').isVisible(),true);
         for(const key of ['w','d','z']){await t.locator('#boardCanvas').focus();await t.keyboard.press(key);assert.equal(await t.locator('#geometryToolbar').isVisible(),true);}
@@ -52,7 +52,7 @@ async function main(){
         await guest.locator('[data-tool="pen"]').click();await guest.mouse.move(80,350);await guest.mouse.down();await guest.mouse.move(200,390,{steps:10});await guest.mouse.up();await idle(guest);
         assert.equal((await api(student,'/api/boards/'+board.id)).changes.filter(c=>c.object?.type==='pen').length,2);
         const beforeRename=await api(teacher,'/api/boards/'+board.id),view=await t.evaluate(()=>({position:Konva.stages[0].position(),scale:Konva.stages[0].scaleX()}));
-        await t.locator('#boardSelect').click();await t.locator('#pickerRenameBoard').click();await t.locator('#newBoardDialog').waitFor();await t.locator('#boardTitle').fill('Funkcja kwadratowa i nierówności');await t.locator('#saveBoardTitle').click();await t.locator('#newBoardDialog').waitFor({state:'hidden'});
+        await t.locator('#boardSelect').click();await t.locator('#pickerRenameBoard').click();await t.locator('.board-topic-editor input').fill('Funkcja kwadratowa i nierówności');await t.locator('.board-topic-editor input').press('Enter');await t.locator('.board-topic-editor').waitFor({state:'hidden'});
         await guest.waitForFunction(()=>document.querySelector('#currentBoardTitle').textContent==='Funkcja kwadratowa i nierówności');
         const afterRename=await api(teacher,'/api/boards/'+board.id);assert.deepEqual(afterRename.changes,beforeRename.changes);assert.equal(afterRename.board.created_at,board.created_at);assert.equal(afterRename.board.revision,beforeRename.board.revision);
         const savedSize=await t.evaluate(size=>DSWhiteboardModel.formatBytes(size),afterRename.board.total_bytes);
@@ -65,7 +65,7 @@ async function main(){
         await guest.waitForFunction(()=>document.querySelectorAll('#boardLibraryList a').length===2);
         const newest=new URL(t.url()).searchParams.get('board');
         assert.deepEqual(await guest.locator('#boardLibraryList a').evaluateAll(rows=>rows.map(row=>row.dataset.board)),[newest,board.id]);
-        await t.locator('#boardSelect').click();await teacherOption.click();await idle(t);await t.locator('#boardSelect').click();await t.locator('#pickerRenameBoard').click();await t.locator('#boardTitle').fill('Funkcja kwadratowa - równania i nierówności');await t.locator('#saveBoardTitle').click();await t.locator('#newBoardDialog').waitFor({state:'hidden'});
+        await t.locator('#boardSelect').click();await teacherOption.click();await idle(t);await t.locator('#boardSelect').click();await t.locator('#pickerRenameBoard').click();await t.locator('.board-topic-editor input').fill('Funkcja kwadratowa - równania i nierówności');await t.locator('.board-topic-editor input').press('Enter');await t.locator('.board-topic-editor').waitFor({state:'hidden'});
         await firstRow.locator('strong').filter({hasText:'równania i nierówności'}).waitFor();assert.equal(await firstRow.locator('time,small').count(),0);
         assert.deepEqual(await guest.locator('#boardLibraryList a').evaluateAll(rows=>rows.map(row=>row.dataset.board)),[newest,board.id]);
         await guest.screenshot({path:path.join(out,'whiteboard-student-permanent-link-20261129.png')});
@@ -91,7 +91,7 @@ async function main(){
         for(const width of [320,390,650,651,768,900,1000,1280,1440,1920]){
             await t.setViewportSize({width,height:900});await t.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
             const layout=await t.evaluate(()=>{
-                const header=document.querySelector('.board-header').getBoundingClientRect(),keys=['backToAccount','studentList','copyStudentLink','boardSelect','newBoard','shareBoard','exportPdf','participants'];
+                const header=document.querySelector('.board-header').getBoundingClientRect(),keys=['studentList','copyStudentLink','boardSelect','newBoard','shareBoard','exportPdf','participants'];
                 const boxes=keys.map(id=>{const r=document.getElementById(id).getBoundingClientRect();return{id,x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height};});
                 const overlaps=[];for(let i=0;i<boxes.length;i++)for(let j=i+1;j<boxes.length;j++){const a=boxes[i],b=boxes[j];if(Math.min(a.right,b.right)-Math.max(a.x,b.x)>1&&Math.min(a.bottom,b.bottom)-Math.max(a.y,b.y)>1)overlaps.push([a.id,b.id]);}
                 const copy=document.querySelector('#copyStudentLink');

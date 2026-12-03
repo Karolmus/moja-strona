@@ -197,9 +197,9 @@
         });
         dialog.addEventListener('cancel',event=>{event.preventDefault();void close();});
         $('cancelPdfImport').addEventListener('click',()=>void close());
-        async function insert(file){
+        async function insert(file,at=null){
             if(!file||!options.ready())return;
-            try{if(file.type==='application/pdf'||/\.pdf$/i.test(file.name||''))await open(file);else await options.insert(file);}
+            try{if(file.type==='application/pdf'||/\.pdf$/i.test(file.name||''))await open(file);else return await options.insert(file,at);}
             catch(error){options.toast(error.message);}
         }
         $('insertDocument').addEventListener('click',()=>{if(options.ready())$('imageFile').click();});
@@ -211,8 +211,24 @@
             const item=[...(event.clipboardData?.items||[])].find(item=>item.kind==='file'&&(item.type.startsWith('image/')||item.type==='application/pdf'));
             if(item){event.preventDefault();void insert(item.getAsFile());}
         });
-        $('boardCanvas').addEventListener('dragover',event=>event.preventDefault());
-        $('boardCanvas').addEventListener('drop',event=>{event.preventDefault();void insert(event.dataTransfer.files[0]);});
+        let dropping=false;
+        $('boardCanvas').addEventListener('dragover',event=>{
+            event.preventDefault();
+            if(!options.ready()){if(event.dataTransfer)event.dataTransfer.dropEffect='none';return;}
+            if(event.dataTransfer)event.dataTransfer.dropEffect='copy';
+            options.previewDrop?.(options.dropPoint(event));
+        });
+        $('boardCanvas').addEventListener('dragleave',event=>{
+            if(!dropping&&!$('boardCanvas').contains(event.relatedTarget))options.previewDrop?.(null);
+        });
+        $('boardCanvas').addEventListener('drop',event=>{
+            event.preventDefault();if(!options.ready()){options.previewDrop?.(null);return;}
+            const file=event.dataTransfer.files?.[0]||[...(event.dataTransfer.items||[])].find(item=>item.kind==='file')?.getAsFile();
+            if(!file){options.previewDrop?.(null);options.toast('Przeciągnięty obraz nie zawiera pliku. Skopiuj go i wklej na tablicę.');return;}
+            const at=options.dropPoint(event),current=options.token?.();dropping=true;options.previewDrop?.(at);
+            void insert(file,at).finally(()=>{dropping=false;if(current===options.token?.())options.previewDrop?.(null);});
+        });
+        document.addEventListener('dragend',()=>{if(!dropping)options.previewDrop?.(null);});
         return {close};
     }
     return {pages,selectionText,pageSize,compress,compressedCanvas,bind};

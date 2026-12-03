@@ -55,3 +55,45 @@ test('failed creation keeps the current student, board and available tabs unchan
     assert.equal(ctx.ownerId,1);assert.equal(ctx.boardId,'old');assert.equal(ctx.rooms,oldRooms);assert.equal(ctx.switchingStudent,false);
     assert.ok(calls.some(call=>call[0]==='toast'&&call[1]==='Brak połączenia.'));
 });
+test('lesson tabs edit the topic inline by double click or F2, only for teachers',()=>{
+    for(const allowed of [true,false]){
+        const elements=new Map();
+        const node=()=>({hidden:false,handlers:{},dataset:{},children:[],addEventListener(key,handler){this.handlers[key]=handler;},setAttribute(){},appendChild(item){this.children.push(item);item.parentElement=this;},remove(){this.parentElement.children=this.parentElement.children.filter(item=>item!==this);},focus(){},select(){},scrollIntoView(){}});
+        const wrapper=node(),tab={...node(),dataset:{boardTab:'older-board'},disabled:false,children:[{textContent:'Older topic'}],parentElement:wrapper};
+        const element=id=>{if(!elements.has(id))elements.set(id,node());return elements.get(id);};
+        element('boardTabs').querySelectorAll=()=>[tab];
+        const ctx={window:{},Intl,Date,document:{getElementById:element,createElement:node,addEventListener(){}}};
+        vm.createContext(ctx);vm.runInContext(pickerSource,ctx);
+        ctx.window.DSWhiteboardRoomPicker.bind({canRename:()=>allowed});
+        const event={target:{closest:selector=>selector==='[data-board-tab]'?tab:null},preventDefault(){},stopPropagation(){}};
+        element('boardTabs').handlers.dblclick(event);
+        assert.equal(wrapper.children.length,allowed?1:0);
+        if(allowed){assert.equal(wrapper.children[0].children[0].value,'Older topic');wrapper.children[0].handlers.keydown({...event,key:'Escape'});}
+        element('boardTabs').handlers.keydown({...event,key:'F2'});
+        assert.equal(wrapper.children.length,allowed?1:0);
+        if(allowed)wrapper.children[0].handlers.keydown({...event,key:'Escape'});
+        tab.disabled=true;element('boardTabs').handlers.dblclick(event);assert.equal(wrapper.children.length,0);
+    }
+});
+function topicSave(overrides={}){
+    const calls=[],fields={currentBoardTitle:{textContent:'Current topic'}},ctx={isTeacher:true,ownerId:1,boardId:'current',rooms:[{id:'current',title:'Current topic'},{id:'older',title:'Older topic'}],
+        request:async(path,options)=>{calls.push([path,options.method,JSON.parse(options.body)]);return {board:{title:'New topic'}};},
+        roomPicker:{rooms:()=>calls.push(['render'])},$:id=>fields[id],...overrides};
+    const start=source.indexOf('    async function saveBoardTopic('),end=source.indexOf('\n    async function openLibraryBoard',start);
+    vm.createContext(ctx);vm.runInContext(source.slice(start,end),ctx);return {ctx,calls,fields};
+}
+test('inline topic save updates the exact board without altering another open lesson',async()=>{
+    const {ctx,calls,fields}=topicSave();await ctx.saveBoardTopic('older','New topic');
+    assert.deepEqual(calls[0],['/api/boards/older/info','PATCH',{title:'New topic'}]);
+    assert.equal(ctx.rooms[1].title,'New topic');assert.equal(fields.currentBoardTitle.textContent,'Current topic');
+    await ctx.saveBoardTopic('current','New topic');assert.equal(fields.currentBoardTitle.textContent,'New topic');
+    assert.doesNotMatch(source,/editingBoardTitle/);
+});
+test('inline topic save rejects students and unknown boards and does not overwrite a changed owner',async()=>{
+    for(const [changes,key] of [[{isTeacher:false},'older'],[{},'unknown']]){
+        const {ctx,calls}=topicSave(changes);await assert.rejects(ctx.saveBoardTopic(key,'New topic'));assert.equal(calls.length,0);
+    }
+    let release;const {ctx,calls}=topicSave({request:()=>new Promise(resolve=>{release=resolve;})});
+    const saving=ctx.saveBoardTopic('older','New topic');ctx.ownerId=2;ctx.rooms=[{id:'other-student',title:'Other student topic'}];
+    release({board:{title:'New topic'}});await saving;assert.equal(ctx.rooms[0].title,'Other student topic');assert.equal(calls.length,0);
+});

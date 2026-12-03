@@ -30,7 +30,7 @@ function latexInput(value){
   while(i<text.length){
     if(text.startsWith('\\frac',i)){i+=5;const a=group(),b=group();result+=`((${a})/(${b}))`;}
     else if(text.startsWith('\\sqrt',i)){i+=5;let root='sqrt';if(text.startsWith('[3]',i)){i+=3;root='cbrt';}result+=`${root}(${group()})`;}
-    else if(text.startsWith('\\operatorname',i)){i+=13;const name=group();if(!Object.hasOwn(functions,name))throw new Error('Nieobsługiwana funkcja.');result+=name;}
+    else if(text.startsWith('\\operatorname',i)){i+=13;const parsed=group(),name=parsed==='ctg'?'cot':parsed;if(!Object.hasOwn(functions,name))throw new Error('Nieobsługiwana funkcja.');result+=name;}
     else if(text[i]==='{')result+=`(${group()})`;
     else if(text[i]==='}'||text[i]==='\\')throw new Error('Sprawdź wzór funkcji.');
     else result+=text[i++];
@@ -102,7 +102,7 @@ export function compile(value,definitions={},ownName=null,stack=[],context={memo
   }
   for(const [name,arg] of calls)if(arg)for(const [a,b] of dependencies[name].tangents)tangents.push([a*arg[0],a*arg[1]+b]);
   const compiled=root.compile();
-  const result={expression,tex:root.toTex({parenthesis:'auto',implicit:'hide'}),tangents,at(x,budget={remaining:128}){
+  const result={expression,tex:root.toTex({parenthesis:'auto',implicit:'hide'}).replace(/\\cot\b/g,'\\operatorname{ctg}'),tangents,at(x,budget={remaining:128}){
     if(--budget.remaining<0)return NaN;
     const scope={};
     for(const [name,referenced] of Object.entries(dependencies))scope[name]=arg=>referenced.at(arg,budget);

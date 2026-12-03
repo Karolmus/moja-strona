@@ -29,11 +29,12 @@ test('summons wait for a finished stroke and required content revision, while th
     f.ctx.gesture=null;f.apply();assert.equal(f.updates(),0);f.ctx.cursor=5;f.apply();assert.equal(f.updates(),1);
     f.send([command('new',5)]);assert.equal(f.updates(),1);
 });
-test('the teacher summons to the cached canvas point after moving onto the button',()=>{
-    const sent=[],ctx={isTeacher:true,boardId:'board-001',teacherCursorPoint:{x:123,y:456},stopped:false,exporting:false,lastPointer:null,
+test('the teacher summons to the center of the visible work area, regardless of cursor position',()=>{
+    const sent=[],ctx={isTeacher:true,boardId:'board-001',stopped:false,exporting:false,lastPointer:null,
         peerFrames:[{role:'student',client_id:'student-client-001'},{role:'admin',client_id:'admin-client-001'}],cursor:7,records:new Map([['ink',{version:9}]]),id:()=> 'summon-001',
+        workspaceTop:()=>100,workspaceLeft:()=>80,stage:{height:()=>800,width:()=>1200},document:{querySelector:()=>({offsetHeight:44})},worldPoint:p=>({x:(p.x+5000)/2,y:(p.y+1000)/2}),
         live:{update:value=>sent.push(value),resume(){}}};
     vm.createContext(ctx);vm.runInContext(code('summonStudent')+'\nsummonStudent();',ctx);
-    assert.equal(sent.length,1);assert.equal(sent[0].summon.x,123);assert.equal(sent[0].summon.y,456);assert.equal(sent[0].summon.revision,9);
+    assert.equal(sent.length,1);assert.equal(sent[0].summon.x,2820);assert.equal(sent[0].summon.y,707.5);assert.equal(sent[0].summon.revision,9);
     assert.deepEqual(Array.from(sent[0].summon.targets),['student-client-001']);
 });
