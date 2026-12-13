@@ -1,8 +1,12 @@
 """Bounded, ephemeral collaboration frames for the single-worker app server."""
 
 import copy
+import json
+import re
+import secrets
 import threading
 import time
+import zlib
 
 from whiteboard_storage import BoardError, checked_key, number, COLOR, validate_object
 
@@ -11,9 +15,23 @@ MAX_CLIENTS = 12
 MAX_ROOMS = 128
 MAX_PREVIEW_POINTS = 512
 SUMMON_TTL = 5
+PARTS = ('draft','text','view')
 _rooms = {}
 _lock = threading.Lock()
 TOOLS = {"pen", "hand", "select", "eraser", "erase", "line", "arrow", "rect", "circle", "ellipse", "text", "laser"}
+
+
+def compact_draft(draft):
+    value=draft['object'];points=value.get('points',[])
+    if value['type'] not in {'pen','erase'} or len(points)<64:return draft
+    # Coordinates are already validated to hundredths; integer deltas lose no input precision.
+    integers=[round(point*100) for point in points]
+    packed={key:item for key,item in value.items() if key not in {'points','pressures'}}
+    packed['pointsDelta']=[point-(integers[i-2] if i>=2 else 0) for i,point in enumerate(integers)]
+    if 'pressures' in value:packed['pressureInts']=[round(p*100) for p in value['pressures']]
+    candidate={**draft,'object':packed}
+    size=lambda item:len(zlib.compress(json.dumps(item,separators=(',',':')).encode(),1))
+    return candidate if size(candidate)<size(draft) else draft
 
 
 def forget(board_id):
@@ -89,6 +107,14 @@ def checked_frame(data, board_id, teacher):
 
 def exchange(board_id, user, data):
     client, frame = checked_frame(data, board_id, user["role"] in {"admin", "teacher"})
+    compact = type(data.get('protocol')) is int and data['protocol'] == 2
+    known = data.get('known', {}) if compact else {}
+    if not isinstance(known, dict) or len(known) > MAX_CLIENTS:
+        raise BoardError('Nieprawidłowe potwierdzenie podglądu.')
+    for key, versions in known.items():
+        checked_key(key)
+        if not isinstance(versions,dict) or 'token' not in versions or set(versions)-{'token',*PARTS} or any(not isinstance(token,str) or not re.fullmatch(r'[0-9a-f]{16}',token) for token in versions.values()):
+            raise BoardError('Nieprawidłowe potwierdzenie podglądu.')
     now = time.monotonic()
     with _lock:
         for key in list(_rooms):
@@ -111,7 +137,8 @@ def exchange(board_id, user, data):
         if not previous or frame["sequence"] > previous["sequence"]:
             changed_laser=not previous or frame['laser']!=previous.get('laser')
             changed_summon=not previous or (frame['summon'] or {}).get('id')!=(previous.get('summon') or {}).get('id')
-            room[client] = {**frame, "seen": now,
+            parts={field:previous['_parts'][field] if previous and frame[field]==previous[field] else secrets.token_hex(8) for field in PARTS}
+            room[client] = {**frame, "seen": now, '_token':secrets.token_hex(8), '_parts':parts,
                             'laser_at':now if changed_laser else previous.get('laser_at',now),
                             'summon_at':now if changed_summon else previous.get('summon_at',now),
                             "updated": now if not previous or frame["sequence"]>previous["sequence"] else previous["updated"],
@@ -121,12 +148,22 @@ def exchange(board_id, user, data):
         frames=[]
         for key,peer in room.items():
             if key==client:continue
-            result={'client_id':key,**{field:value for field,value in copy.deepcopy(peer).items() if field not in {'seen','laser_at','summon_at'}}}
-            if result.get('summon'):
+            versions=known.get(key,{})
+            unchanged = compact and versions.get('token') == peer['_token']
+            if unchanged:
+                result={'client_id':key,'token':peer['_token'],'unchanged':True}
+            else:
+                result={'client_id':key,**{field:copy.deepcopy(value) for field,value in peer.items()
+                    if field not in {'seen','laser_at','summon_at','_token','_parts'} and not(compact and field in PARTS and versions.get(field)==peer['_parts'][field])}}
+                if compact:
+                    result.update(token=peer['_token'],parts=peer['_parts'].copy())
+                    if any(field not in result for field in PARTS):result['partial']=True
+                    if result.get('draft'):result['draft']=compact_draft(result['draft'])
+            if peer.get('summon'):
                 age=round((now-peer['summon_at'])*1000)
                 if age>=SUMMON_TTL*1000:result['summon']=None
                 else:result['summon_age']=max(0,age)
-            if result.get('laser'):
+            if peer.get('laser'):
                 age=round((now-peer['laser_at'])*1000)
                 if age>=1000:result['laser']=None
                 else:result['laser_age']=max(0,age)

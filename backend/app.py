@@ -397,7 +397,7 @@ def add_cors_headers(response):
         response.headers["Access-Control-Allow-Credentials"] = "true"
         response.headers.add("Vary", "Origin")
 
-    response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Board-Access"
+    response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Board-Access, If-None-Match"
     response.headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "SAMEORIGIN" if request.path == '/admin.html' else "DENY"
@@ -405,7 +405,8 @@ def add_cors_headers(response):
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
 
-    if request.path.startswith("/api/") and not request.path.startswith("/api/course-assets/"):
+    private_board_image = request.endpoint in {'whiteboard.download','whiteboard_admin.download'} and response.status_code in {200,304}
+    if request.path.startswith("/api/") and not request.path.startswith("/api/course-assets/") and not private_board_image:
         response.headers["Cache-Control"] = "no-store, max-age=0"
 
     accepts_gzip = "gzip" in request.headers.get("Accept-Encoding", "").lower()

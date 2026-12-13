@@ -24,6 +24,55 @@ test('live previews are bounded and keep endpoints and pressure aligned without 
     assert.deepEqual(result.points.slice(0,2),value.points.slice(0,2));assert.deepEqual(result.points.slice(-2),value.points.slice(-2));
     assert.equal(result.pressures.at(-1),value.pressures.at(-1));assert.deepEqual(value,before);
 });
+function versionedFrame(){return {client_id:'peer-client-001',token:'a'.repeat(16),parts:{draft:'b'.repeat(16),text:'c'.repeat(16),view:'d'.repeat(16)},
+    pointer:{x:1,y:2,drawing:true},draft:{id:'stroke-001',complete:false,object:{points:[0,0,20,30],pressures:[.2,.7]}},
+    text:{object:{text:'Wpisywany tekst'}},view:{x:0,y:0,width:500,height:300},laser:{id:'laser-001'},summon:{id:'summon-001'},role:'teacher',name:'Jan Nowak'};}
+test('compact snapshots retain identical ink, text and view while a pointer changes, without acknowledging missing data',()=>{
+    const cache=live.snapshots(),frame=versionedFrame();
+    assert.deepEqual(cache.known(),{});assert.deepEqual(cache.receive({protocol:2,frames:[frame]}),[frame]);
+    assert.deepEqual(cache.known(),{[frame.client_id]:{token:frame.token,...frame.parts}});
+    const packet={client_id:frame.client_id,token:'1'.repeat(16),parts:frame.parts,partial:true,pointer:{x:5,y:8,drawing:false}};
+    const [updated]=cache.receive({protocol:2,frames:[packet]});
+    assert.equal(updated.draft,frame.draft);assert.equal(updated.text,frame.text);assert.equal(updated.view,frame.view);
+    assert.deepEqual(updated.pointer,packet.pointer);assert.equal(updated.token,packet.token);
+    const stopped={...packet,token:'2'.repeat(16),parts:{...frame.parts,draft:'3'.repeat(16)},draft:null};
+    assert.equal(cache.receive({protocol:2,frames:[stopped]})[0].draft,null);
+});
+test('unchanged snapshots still expire laser and summon events and remove disconnected peers',()=>{
+    const cache=live.snapshots(),frame=versionedFrame();cache.receive({protocol:2,frames:[frame]});
+    const [expired]=cache.receive({protocol:2,frames:[{client_id:frame.client_id,token:frame.token,unchanged:true,laser:null,summon:null}]});
+    assert.equal(expired.laser,null);assert.equal(expired.summon,null);assert.equal(expired.draft,frame.draft);
+    assert.equal(cache.receive({protocol:2,frames:[{client_id:frame.client_id,token:frame.token,unchanged:true}]})[0].laser,null);
+    assert.deepEqual(cache.receive({protocol:2,frames:[]}),[]);assert.deepEqual(cache.known(),{});
+});
+test('integer delta transport restores every positive/negative coordinate and pressure to the validated hundredth',()=>{
+    const cache=live.snapshots(),frame=versionedFrame(),points=[0,0,-12.34,56.78,-12.34,-90.12,0,.01,10000,-10000];
+    const integers=points.map(value=>Math.round(value*100)),pressures=[.05,.2,.77,1,.5];
+    frame.draft.object={type:'pen',pointsDelta:integers.map((value,i)=>value-(i>=2?integers[i-2]:0)),pressureInts:pressures.map(value=>Math.round(value*100))};
+    const decoded=cache.receive({protocol:2,frames:[frame]})[0].draft.object;
+    assert.deepEqual(decoded.points,points);assert.deepEqual(decoded.pressures,pressures);assert.equal(decoded.pointsDelta,undefined);
+    assert.ok(frame.draft.object.pointsDelta,'The received wire packet must not be mutated');
+    assert.throws(()=>cache.receive({protocol:2,frames:[{...frame,draft:{object:{pointsDelta:[0,.5]}}}]}));assert.deepEqual(cache.known(),{});
+});
+test('missing snapshot versions trigger a full resync and legacy servers remain compatible',()=>{
+    for(const packet of [{client_id:'peer-client-001',token:'a'.repeat(16),unchanged:true},
+        {client_id:'peer-client-001',token:'a'.repeat(16),partial:true,parts:{}},
+        {client_id:'peer-client-001',token:'invalid'}]){
+        const cache=live.snapshots();assert.throws(()=>cache.receive({protocol:2,frames:[packet]}));assert.deepEqual(cache.known(),{});
+    }
+    const cache=live.snapshots(),frame=versionedFrame();cache.receive({protocol:2,frames:[frame]});cache.clear();assert.deepEqual(cache.known(),{});
+    assert.deepEqual(cache.receive({frames:[{pointer:{x:2,y:3}}]}),[{pointer:{x:2,y:3}}]);assert.deepEqual(cache.known(),{});
+});
+test('compact collaboration keeps the existing cursor cadence and clears acknowledgements when switching boards',async()=>{
+    const timer=clock(),calls=[],seen=[],frame=versionedFrame();
+    const session=live.connect({clock:timer,isHidden:()=>false,clientId:'test-client',onFrames:value=>seen.push(value),onRevision(){},request:async(path,options)=>{
+        const body=JSON.parse(options.body);calls.push({path,body,at:timer.now()});
+        return {protocol:2,frames:[calls.length===1?frame:{client_id:frame.client_id,token:frame.token,unchanged:true}],revision:0};}});
+    session.open('first-board');await new Promise(r=>setImmediate(r));await timer.advance(240);
+    assert.deepEqual(calls.map(call=>call.at),[0,80,160,240]);assert.deepEqual(calls[0].body.known,{});
+    assert.equal(calls[1].body.known[frame.client_id].token,frame.token);assert.equal(seen.at(-1)[0].draft,frame.draft);
+    session.open('other-board');await new Promise(r=>setImmediate(r));assert.deepEqual(calls.at(-1).body.known,{});session.close();
+});
 test('late responses from a previous room are ignored and leaving a board stops live requests',async()=>{
     const timer=clock(),pending=[],frames=[],revisions=[];
     const session=live.connect({clock:timer,isHidden:()=>false,clientId:'test-client',onFrames:value=>frames.push(value),onRevision:value=>revisions.push(value),request:(path,options)=>new Promise(resolve=>pending.push({path,body:JSON.parse(options.body),resolve}))});

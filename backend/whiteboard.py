@@ -208,7 +208,9 @@ def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
         @guard
         def live(user, board_id):
             room = authorize_board(user,board_id)
-            return jsonify(frames=exchange(board_id,user,request.get_json(silent=True)),revision=room["revision"])
+            data=request.get_json(silent=True)
+            frames=exchange(board_id,user,data)
+            return jsonify(frames=frames,revision=room["revision"],**({'protocol':2} if type(data.get('protocol')) is int and data['protocol']==2 else {}))
 
         @board.post("/<board_id>/lessons")
         @require_staff
@@ -260,17 +262,20 @@ def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
         def download(user, board_id, image_id):
             authorize_board(user,board_id)
             image_id = checked_key(image_id)
-            image = execute("""SELECT i.mime,COALESCE(b.data,i.data) AS data FROM wb_images i
+            image = execute("""SELECT i.mime,i.blob_id,COALESCE(b.data,i.data) AS data FROM wb_images i
                 LEFT JOIN wb_image_blobs b ON b.id=i.blob_id WHERE i.board_id=? AND i.id=?""",(board_id,image_id)).fetchone()
             if image:
                 response = Response(bytes(image["data"]), mimetype=image["mime"])
+                response.set_etag(image['blob_id'] or hashlib.sha256(response.get_data()).hexdigest())
+                response.make_conditional(request)
             else:
                 asset = execute("SELECT source_path FROM wb_assets WHERE board_id=? AND id=?",(board_id,image_id)).fetchone()
                 if not asset:
                     raise BoardError("Nie znaleziono zdjęcia.", 404)
                 response = send_file(asset_file(asset["source_path"]))
             response.headers["Content-Security-Policy"] = "default-src 'none'"
-            response.headers["Cache-Control"] = "private, no-store"
+            response.headers["Cache-Control"] = "private, no-cache"
+            response.vary.update(['Authorization','X-Board-Access','Cookie'])
             return response
 
         app.register_blueprint(board)

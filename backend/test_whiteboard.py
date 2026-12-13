@@ -615,7 +615,16 @@ class WhiteboardTests(TestCase):
         downloaded=self.client.get(path,headers=self.admin)
         self.assertEqual(downloaded.data,raw)
         self.assertEqual(downloaded.mimetype,"image/png")
-        self.assertIn("no-store",downloaded.headers["Cache-Control"])
+        self.assertEqual(downloaded.headers["Cache-Control"],"private, no-cache")
+        self.assertIn('Authorization',downloaded.vary)
+        self.assertIn('X-Board-Access',downloaded.vary)
+        etag=downloaded.headers['ETag']
+        cached=self.client.get(path,headers={**self.admin,'If-None-Match':etag})
+        self.assertEqual(cached.status_code,304)
+        self.assertEqual(cached.data,b'')
+        self.assertEqual(cached.headers['Cache-Control'],'private, no-cache')
+        self.assertEqual(self.client.get(path,headers={'If-None-Match':etag}).status_code,401)
+        self.assertEqual(self.client.get(path,headers={**self.student,'If-None-Match':etag}).status_code,403)
         self.assertEqual(self.post(self.change({"type":"image","x":0,"y":0,"width":256,"height":256,"imageId":image["image_id"]})).status_code,200)
 
     def test_invalid_and_oversized_images_are_rejected_without_raising_global_limits(self):
@@ -971,6 +980,66 @@ class WhiteboardTests(TestCase):
         saved=self.client.get(path,headers=self.student).get_json()
         self.assertEqual(saved['changes'],[]);self.assertEqual(saved['board']['storage_bytes'],0)
         self.assertEqual(saved['board']['revision'],0)
+
+    def test_compact_live_frames_omit_acknowledged_payload_without_changing_legacy_responses(self):
+        path=self.own_board()
+        value={**self.value(),'smooth':True,'pressure':True,'points':[v for i in range(512) for v in (i,i%31)],'pressures':[.5]*512}
+        sender={'client_id':'compact-teacher-001','sequence':1,'pointer':{'x':1,'y':2,'tool':'pen','color':'#202631'},
+                'draft':{'id':'compact-stroke-001','object':value,'complete':True},'view':{'x':0,'y':0,'width':500,'height':300}}
+        self.client.post(path+'/live',json=sender,headers=self.admin)
+        reader={'client_id':'compact-student-001','sequence':1,'protocol':2}
+        full=self.client.post(path+'/live',json=reader,headers=self.student).get_json()
+        frame=full['frames'][0];self.assertEqual(full['protocol'],2)
+        packed=frame['draft']['object'];coordinates=[]
+        for i,delta in enumerate(packed['pointsDelta']):coordinates.append(delta+(coordinates[i-2] if i>=2 else 0))
+        self.assertEqual([v/100 for v in coordinates],value['points']);self.assertEqual([v/100 for v in packed['pressureInts']],value['pressures'])
+        known={frame['client_id']:{'token':frame['token'],**frame['parts']}}
+        compact=self.client.post(path+'/live',json={**reader,'known':known},headers=self.student)
+        self.assertTrue(compact.get_json()['frames'][0]['unchanged'])
+        self.assertNotIn('draft',compact.get_json()['frames'][0]);self.assertLess(len(compact.data),len(json.dumps(full))*.1)
+        self.client.post(path+'/live',json={**sender,'sequence':2,'pointer':{**sender['pointer'],'x':99}},headers=self.admin)
+        moving=self.client.post(path+'/live',json={**reader,'known':known},headers=self.student).get_json()['frames'][0]
+        self.assertTrue(moving['partial']);self.assertEqual(moving['pointer']['x'],99);self.assertNotIn('draft',moving)
+        self.assertNotEqual(moving['token'],frame['token']);self.assertEqual(moving['parts']['draft'],frame['parts']['draft'])
+        legacy=self.client.post(path+'/live',json={'client_id':'compact-legacy-001','sequence':1},headers=self.student).get_json()
+        self.assertNotIn('protocol',legacy);teacher=next(f for f in legacy['frames'] if f['client_id']==sender['client_id'])
+        self.assertEqual(teacher['draft']['object'],value);self.assertNotIn('parts',teacher)
+
+    def test_compact_live_expiration_and_server_resets_cannot_resurrect_stale_events(self):
+        from whiteboard_live import forget
+        path=self.own_board();key=path.rsplit('/',1)[1]
+        sender={'client_id':'compact-teacher-001','sequence':1,'laser':{'id':'laser-event-001','sequence':1,'points':[0,0,1,1],'ages':[20,0]},
+                'summon':{'id':'summon-event-001','x':1,'y':2,'targets':['compact-student-001'],'revision':0}}
+        reader={'client_id':'compact-student-001','sequence':1,'protocol':2}
+        with patch('whiteboard_live.time.monotonic',return_value=100):
+            self.client.post(path+'/live',json=sender,headers=self.admin)
+            frame=self.client.post(path+'/live',json=reader,headers=self.student).get_json()['frames'][0]
+        known={frame['client_id']:{'token':frame['token'],**frame['parts']}}
+        with patch('whiteboard_live.time.monotonic',return_value=106):
+            expired=self.client.post(path+'/live',json={**reader,'known':known},headers=self.student).get_json()['frames'][0]
+            self.assertTrue(expired['unchanged']);self.assertIsNone(expired['laser']);self.assertIsNone(expired['summon'])
+            forget(key);self.client.post(path+'/live',json=sender,headers=self.admin)
+            renewed=self.client.post(path+'/live',json={**reader,'known':known},headers=self.student).get_json()['frames'][0]
+            self.assertNotEqual(renewed['token'],frame['token']);self.assertNotIn('partial',renewed);self.assertEqual(renewed['summon'],sender['summon'])
+        with patch('whiteboard_live.time.monotonic',return_value=120):
+            self.assertEqual(self.client.post(path+'/live',json={**reader,'known':known},headers=self.student).get_json()['frames'],[])
+
+    def test_compact_acknowledgements_are_bounded_and_do_not_bypass_board_access(self):
+        path=self.own_board();reader={'client_id':'compact-student-001','sequence':1,'protocol':2}
+        for known in [[],{'invalid':'a'*16},{'valid-client-001':{'token':True}},
+                      {'valid-client-001':{'token':'a'*16,'unknown':'b'*16}},
+                      {f'valid-client-{i:03}':{'token':'a'*16} for i in range(13) }]:
+            with self.subTest(known=known):self.assertEqual(self.client.post(path+'/live',json={**reader,'known':known},headers=self.student).status_code,400)
+        self.assertEqual(self.client.post(self.path+'/live',json=reader,headers=self.student).status_code,403)
+
+    def test_image_validator_changes_when_archival_compression_replaces_content_under_the_same_image_id(self):
+        raw=self.image();image_id=self.client.post(self.path+'/images',data=raw,headers=self.admin).get_json()['image_id']
+        target=self.path+'/images/'+image_id;before=self.client.get(target,headers=self.admin);replacement=self.image(large=True)
+        with app.app_context():
+            from auth_storage import execute,get_db
+            execute('UPDATE wb_images SET blob_id=NULL,data=?,size=? WHERE board_id=? AND id=?',(replacement,len(replacement),self.board['id'],image_id));get_db().commit()
+        after=self.client.get(target,headers={**self.admin,'If-None-Match':before.headers['ETag']})
+        self.assertEqual(after.status_code,200);self.assertEqual(after.data,replacement);self.assertNotEqual(after.headers['ETag'],before.headers['ETag'])
 
     def test_live_frames_are_private_bounded_and_student_cannot_control_teacher_view(self):
         payload={"client_id":"student-live-001","sequence":1}

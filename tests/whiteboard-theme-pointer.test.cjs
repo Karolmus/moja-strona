@@ -12,7 +12,9 @@ test('custom dark colors stay readable while literal CSS fills and the chosen li
     assert.equal(T.color('#102030',false),'#102030');assert.equal(T.color('transparent',true),'transparent');
     assert.notEqual(T.color('#111111',true),'#111111');assert.equal(T.color('#ffffff',true),'#ffffff');
     assert.equal(T.preferred({getItem:()=> 'dark'},{matches:false}),true);assert.equal(T.preferred({getItem:()=> 'light'},{matches:true}),false);
-    assert.equal(T.preferred({getItem(){throw Error('blocked');}},{matches:true}),true);
+    assert.equal(T.preferred({getItem(){throw Error('blocked');}},{matches:true}),false);
+    assert.equal(T.preferred({getItem:()=>null},{matches:true}),false);
+    assert.equal(T.preferred({getItem:()=>null},{matches:false}),false);
 });
 const paper=(x,y,width,height)=>({bounds:{x,y,width,height},points:[{x,y},{x:x+width,y},{x:x+width,y:y+height},{x,y:y+height}]});
 function inkShape(x=110,y=110,width=40,height=20){

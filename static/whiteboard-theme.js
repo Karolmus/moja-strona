@@ -88,9 +88,9 @@
         }
         node.getChildren?.().forEach(child=>paint(child,dark));return node;
     }
-    function preferred(storage,media){
+    function preferred(storage){
         try{const saved=(storage??localStorage).getItem('dsBoardTheme');if(saved==='dark'||saved==='light')return saved==='dark';}catch(_error){}
-        return (media??window.matchMedia('(prefers-color-scheme: dark)')).matches;
+        return false;
     }
     return {color,set,paint,preferred,surfaces};
 });
