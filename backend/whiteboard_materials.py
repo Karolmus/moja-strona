@@ -1,4 +1,4 @@
-"""Only teacher-selected course images are exposed through a student's board."""
+"""Only teacher-selected lesson and exam images are exposed through a student's board."""
 import hashlib
 import json
 import math
@@ -8,8 +8,10 @@ import re
 from PIL import Image
 from auth_storage import execute, get_db, progress_for_user, review_tasks_for_user
 from whiteboard_storage import BoardError, MAX_OBJECTS, BOARD_WIDTH, board_by_id, board_records, save_object, number as checked_number
+from whiteboard_exams import exam_catalog
 
 ROOT = Path(__file__).resolve().parents[1] / "zadania" / "kurs"
+EXAM_ROOT = ROOT.parent
 SECTIONS = {"zadania", "praca_domowa", "zadania_powtorkowe"}
 GRID_SIZE = 28
 TASK_WIDTH = 40 * GRID_SIZE
@@ -17,12 +19,54 @@ TASK_GAP = 18 * GRID_SIZE
 
 
 def asset_file(source):
-    if not isinstance(source,str) or not re.fullmatch(r"(?:mp|eo)/lekcja_\d+/[\w. -]+\.(?:png|webp|jpg|jpeg)",source):
+    if not isinstance(source,str):
         raise BoardError("Nieprawidłowy materiał.")
-    path = (ROOT/source).resolve()
-    if not path.is_relative_to(ROOT.resolve()) or not path.is_file():
+    exam=source.startswith('exams/')
+    pattern=r"exams/(?:mp|mr|eo)/\d{4}/[\w-]+/[\w. -]+\.(?:png|webp|jpg|jpeg)" if exam else r"(?:mp|eo)/lekcja_\d+/[\w. -]+\.(?:png|webp|jpg|jpeg)"
+    if not re.fullmatch(pattern,source):
+        raise BoardError("Nieprawidłowy materiał.")
+    root=EXAM_ROOT if exam else ROOT
+    path = (root/(source.removeprefix('exams/') if exam else source)).resolve()
+    if exam and path.is_relative_to(root.resolve()) and path.with_suffix('.webp').is_file():
+        path=path.with_suffix('.webp').resolve()
+    if not path.is_relative_to(root.resolve()) or not path.is_file():
         raise BoardError("Nie znaleziono materiału.",404)
     return path
+
+
+def exam_tasks(source):
+    if not isinstance(source,str):raise BoardError('Wybierz arkusz.')
+    entry=next((entry for entry in exam_catalog() if entry['id']==source),None)
+    if not entry:raise BoardError('Nie znaleziono arkusza.',404)
+    try:
+        tasks=json.loads((EXAM_ROOT.parent/source).read_text(encoding='utf-8'))
+    except (OSError,ValueError):
+        raise BoardError('Nie udało się odczytać arkusza.',404) from None
+    if not isinstance(tasks,list) or any(not isinstance(task,dict) or not isinstance(task.get('file'),str) for task in tasks):
+        raise BoardError('Nieprawidłowe zadania arkusza.')
+    return entry,tasks
+
+
+def exam_selection(source):
+    _,tasks=exam_tasks(source)
+    return [{'file':task['file'],'label':'Zadanie '+task['file'].split('_',1)[0]} for task in tasks]
+
+
+def import_exam(board_id,data):
+    if not isinstance(data,dict):raise BoardError('Wybierz arkusz.')
+    entry,tasks=exam_tasks(data.get('source_id'))
+    if data.get('from_file') is not None or data.get('to_file') is not None:
+        files=[task['file'] for task in tasks]
+        if data.get('from_file') not in files or data.get('to_file') not in files:
+            raise BoardError('Wybierz zakres zadań.')
+        start,end=files.index(data['from_file']),files.index(data['to_file'])
+        if start>end:raise BoardError('Koniec zakresu nie może poprzedzać początku.')
+        tasks=tasks[start:end+1]
+    course=Path(entry['id']).parts[1]
+    prepared=[(course,entry['year'],'egzaminy',{
+        **task,'title':f"Zadanie {task['file'].split('_',1)[0]} · {entry['detail']}",
+    }) for task in tasks]
+    return append_tasks(board_id,prepared,data.get('at'),exam_source=entry['id'])
 
 
 def lesson_tasks(course,number):
@@ -145,7 +189,7 @@ def import_student_tasks(board_id,data):
     return append_tasks(board_id,[(entry["course"],entry["lesson"],entry["section"],entry["task"]) for entry in chosen],data.get("at"))
 
 
-def append_tasks(board_id,tasks,at=None,update_title=False):
+def append_tasks(board_id,tasks,at=None,update_title=False,exam_source=None):
     board=board_by_id(board_id)
     current=board_records(board_id)
     existing={row["id"] for row in current}
@@ -164,17 +208,21 @@ def append_tasks(board_id,tasks,at=None,update_title=False):
         if x<0 or x+TASK_WIDTH>BOARD_WIDTH or y<0:raise BoardError('Punkt wstawienia musi mieścić się w granicach tablicy.')
     planned=[]
     for course,number,section,task in tasks:
-        title_id=hashlib.sha256(f"{section}:{course}:{number}:{task.get('file')}:title".encode()).hexdigest()[:32]
+        scope=f"exam:{exam_source}" if exam_source else f"{section}:{course}:{number}"
+        title_id=hashlib.sha256(f"{scope}:{task.get('file')}:title".encode()).hexdigest()[:32]
         if title_id in existing:continue
         files=list(dict.fromkeys(name for name in [task.get("contextFile"),task.get("file")] if name))
         entries=[]
         for filename in files:
-            source=f"{course}/lekcja_{number}/{filename}"
+            source=f"exams/{Path(exam_source).parent.relative_to('zadania')}/{filename}" if exam_source else f"{course}/lekcja_{number}/{filename}"
             path=asset_file(source)
             with Image.open(path) as image:
                 width,height=image.size
             image_id=hashlib.sha256(source.encode()).hexdigest()[:32]
-            identity=f"{section}:{source}" if filename==task.get("file") else f"{section}:{course}:{number}:{task.get('file')}:context:{source}"
+            if filename==task.get('file'):
+                identity=f"{scope}:{source}" if exam_source else f"{section}:{source}"
+            else:
+                identity=f"{scope}:{task.get('file')}:context:{source}"
             object_id=hashlib.sha256(identity.encode()).hexdigest()[:32]
             if object_id not in existing:
                 entries.append((object_id,image_id,source,width,height))
@@ -194,7 +242,7 @@ def append_tasks(board_id,tasks,at=None,update_title=False):
             y+=display_height+GRID_SIZE
         y=round(y+TASK_GAP-GRID_SIZE,2)
     if len(current)+len(planned)>MAX_OBJECTS or board["revision"]+len(planned)>200000 or y>99000:
-        raise BoardError("Brak miejsca na całą lekcję. Utwórz nową tablicę.",409)
+        raise BoardError("Brak miejsca na wybrane zadania. Utwórz nową tablicę.",409)
     # Preflight all files before writing; asset references preserve the original bytes.
     changes=[]
     try:

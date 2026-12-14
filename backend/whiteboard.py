@@ -12,7 +12,7 @@ from whiteboard_storage import (
     BoardError, MAX_IMAGE_BYTES, authorize_board, changes_since, checked_key, checked_owner,
     create_board, rename_board, save_homework, delete_board, heartbeat, list_boards, calendar_boards, save_object, store_image, participants, move_objects, style_objects, storage_usage,
 )
-from whiteboard_materials import course_catalog, import_lesson, asset_file, student_tasks, import_student_tasks, lesson_selection
+from whiteboard_materials import course_catalog, import_lesson, asset_file, student_tasks, import_student_tasks, lesson_selection, exam_selection, import_exam
 from whiteboard_calculator import calculate
 from whiteboard_live import exchange,forget
 from whiteboard_access import student_link, user_by_board_link
@@ -135,6 +135,11 @@ def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
             if not raw.isascii() or not raw.isdigit() or len(raw)>3:raise BoardError('Wybierz lekcję.')
             return jsonify(tasks=lesson_selection(request.args.get('course'),int(raw),request.args.get('section')))
 
+        @board.get('/exam-tasks')
+        @require_staff
+        def exam_range(_user):
+            return jsonify(tasks=exam_selection(request.args.get('source_id')))
+
         @board.get("/<board_id>")
         @guard
         def room(user, board_id):
@@ -217,6 +222,12 @@ def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
         def material(user, board_id):
             authorize_board(user,board_id)
             return jsonify(import_lesson(board_id,request.get_json(silent=True)))
+
+        @board.post('/<board_id>/exam-tasks')
+        @require_staff
+        def exam_material(user,board_id):
+            authorize_board(user,board_id)
+            return jsonify(import_exam(board_id,request.get_json(silent=True)))
 
         @board.get("/<board_id>/student-tasks")
         @require_staff

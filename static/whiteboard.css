@@ -173,6 +173,7 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
 .tool-group { display: flex; align-items: center; gap: 3px; padding: 0 5px; border-right: 1px solid #e3e7ee; }
 .tool-group:last-child { border-right: 0; }
 .primary-tools { flex: 0 0 auto; gap: 3px; padding: 0 11px 0 2px; margin-right: 7px; border-right: 2px solid #cbd3df; }
+.primary-tools .history-tools { padding:0; border-right:0; }
 #moreTools { display:contents; }
 #moreToolsToggle { display:none; }
 .stroke-slider { display:grid; grid-template-columns:90px 20px; align-items:center; gap:0 5px; }
@@ -764,6 +765,7 @@ body.site-notices-visible #boardApp[data-view="library"] { height:calc(100dvh - 
     .board-toolbar .primary-tools { gap:8px; }
     .board-toolbar.tools-expanded { max-height:min(340px,calc(100% - 120px)); overflow-y:auto; overscroll-behavior:contain; align-items:flex-start; }
     .tools-expanded .primary-tools { flex:1 1 0; min-width:0; max-width:calc(100% - 52px); }
+    .tools-expanded .primary-tools .history-tools { gap:8px; }
     .tools-expanded #moreTools { gap:12px; padding-top:12px; }
     .tools-expanded #moreTools .tool-group { gap:8px; padding:4px 0; border-right:0; }
     .tools-expanded #moreTools .palette { flex:1 1 100%; justify-content:flex-start; padding-block:10px; border-block:1px solid #e3e7ee; }
@@ -809,6 +811,7 @@ body.site-notices-visible #boardApp[data-view="library"] { height:calc(100dvh - 
 }
 @media (min-width:651px) and (max-width:950px) and (max-height:500px) {
     .board-header { grid-template-columns:minmax(0,1fr) auto auto; gap:4px 8px; padding:4px 8px; }
+    .board-student-panel,.board-tabs-panel { margin-inline:-8px; padding-inline:8px; }
     .board-header-left { flex-wrap:nowrap; }
     .board-header-left .board-picker { order:initial; flex:1 1 auto; max-width:260px; }
     .board-header .board-library-back { width:44px; min-height:44px; padding:0; }
@@ -826,6 +829,7 @@ body.site-notices-visible #boardApp[data-view="library"] { height:calc(100dvh - 
     .tools-expanded #moreToolsToggle { margin-left:auto; }
     .tools-expanded #moreToolsToggle img { transform:rotate(180deg); }
     .tools-expanded .primary-tools { flex:1 1 0; max-width:calc(100% - 52px); }
+    .tools-expanded .primary-tools .history-tools { gap:8px; }
     .tools-expanded .color-picker { flex-wrap:wrap; }
     .stroke-slider input { height:44px; }
     .geometry-dock { display:none; }

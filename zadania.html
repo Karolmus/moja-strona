@@ -4936,6 +4936,44 @@ const TASK_SOURCES = [
         detail: "Optymalizacja I"
     },
     {
+        path: "zadania/kurs/mp/test_lekcje_7_10/test_lekcje_7_10.json",
+        category: "kurs",
+        level: "matura_podstawowa",
+        label: "Test 7-10 (A)",
+        detail: "60 minut",
+        kind: "test",
+        manualTestFinish: true,
+        proofSubmissionNotice: "Pełne rozwiązania zadań otwartych wyślij na Discordzie.",
+        difficultyRating: 5,
+        unlocksNextSources: 0
+    },
+    {
+        path: "zadania/kurs/mp/test_lekcje_7_10_b/test_lekcje_7_10_b.json",
+        category: "kurs",
+        level: "matura_podstawowa",
+        label: "Test 7-10 (B)",
+        detail: "60 minut",
+        kind: "test",
+        optional: true,
+        manualTestFinish: true,
+        proofSubmissionNotice: "Pełne rozwiązania zadań otwartych wyślij na Discordzie.",
+        difficultyRating: 5
+    },
+    {
+        path: "zadania/kurs/mp/lekcja_11/lekcja_11_nierownosci.json",
+        category: "kurs",
+        level: "matura_podstawowa",
+        label: "Lekcja 11",
+        detail: "Nierówności"
+    },
+    {
+        path: "zadania/kurs/mp/lekcja_12/lekcja_12_wartosc_bezwzgledna.json",
+        category: "kurs",
+        level: "matura_podstawowa",
+        label: "Lekcja 12",
+        detail: "Wartość bezwzględna"
+    },
+    {
         path: "zadania/kurs/eo/lekcja_1/lekcja_1_odczytywanie_danych_i_procenty.json",
         category: "kurs",
         level: "egzamin_osmoklasisty",
@@ -6243,29 +6281,27 @@ function isCourseSourceVisible(source){
 function preloadUnlockedCourseSources(){
     if(unlockedCourseSourcesPreloadPromise) return unlockedCourseSourcesPreloadPromise;
 
-    const sources = TASK_SOURCES
-        .map(getSourceMeta)
-        .filter(source =>
-            source.category === "kurs" &&
-            source.level === selectedLevel &&
-            !source.optional &&
-            isCourseSourceVisible(source) &&
-            !isTaskSourceLoaded(source.id)
-        );
-
-    if(!sources.length) return Promise.resolve();
-
-    unlockedCourseSourcesPreloadPromise = Promise.all(sources.map(async source => {
-        try {
-            await ensureTaskSourceLoaded(source.id);
-        } catch(error) {
-            console.warn("Nie udało się wczytać odblokowanej lekcji.", source.id, error);
+    const level = selectedLevel;
+    const attempted = new Set();
+    unlockedCourseSourcesPreloadPromise = (async () => {
+        // Loading a completed checkpoint may expose another already-completed stage.
+        while(selectedLevel === level){
+            const sources = TASK_SOURCES.map(getSourceMeta).filter(source =>
+                source.category === "kurs" && source.level === level && !source.optional &&
+                !attempted.has(source.id) && isCourseSourceVisible(source) && !isTaskSourceLoaded(source.id)
+            );
+            if(!sources.length) break;
+            sources.forEach(source => attempted.add(source.id));
+            await Promise.all(sources.map(async source => {
+                try {
+                    await ensureTaskSourceLoaded(source.id);
+                } catch(error) {
+                    console.warn("Nie udało się wczytać odblokowanej lekcji.", source.id, error);
+                }
+            }));
         }
-    })).then(() => {
-        if(isCourseCategory()){
-            renderSourceSelector();
-        }
-    }).finally(() => {
+        if(selectedLevel === level && isCourseCategory()) renderSourceSelector();
+    })().finally(() => {
         unlockedCourseSourcesPreloadPromise = null;
     });
 

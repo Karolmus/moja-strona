@@ -1,0 +1,353 @@
+[
+  {
+    "file": "1.webp",
+    "taskNumber": "1",
+    "title": "Zadanie 1",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "powtórka z lekcji 7-10",
+    "tags": [
+      "kurs",
+      "test 7-10"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "type": "closed",
+    "options": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "answer": "C",
+    "activityType": "test",
+    "theme": "checkpoint-blue"
+  },
+  {
+    "file": "2.webp",
+    "taskNumber": "2",
+    "title": "Zadanie 2",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "powtórka z lekcji 7-10",
+    "tags": [
+      "kurs",
+      "test 7-10"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "type": "closed",
+    "options": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "answer": "B",
+    "activityType": "test",
+    "theme": "checkpoint-blue"
+  },
+  {
+    "file": "3.webp",
+    "taskNumber": "3",
+    "title": "Zadanie 3",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "powtórka z lekcji 7-10",
+    "tags": [
+      "kurs",
+      "test 7-10"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "type": "closed",
+    "options": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "answer": "A",
+    "activityType": "test",
+    "theme": "checkpoint-blue"
+  },
+  {
+    "file": "4.webp",
+    "taskNumber": "4",
+    "title": "Zadanie 4",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "powtórka z lekcji 7-10",
+    "tags": [
+      "kurs",
+      "test 7-10"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "type": "closed",
+    "options": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "answer": "D",
+    "activityType": "test",
+    "theme": "checkpoint-blue"
+  },
+  {
+    "file": "5.webp",
+    "taskNumber": "5",
+    "title": "Zadanie 5",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "powtórka z lekcji 7-10",
+    "tags": [
+      "kurs",
+      "test 7-10"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "type": "closed",
+    "options": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "answer": "B",
+    "activityType": "test",
+    "theme": "checkpoint-blue"
+  },
+  {
+    "file": "6.webp",
+    "taskNumber": "6",
+    "title": "Zadanie 6",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "powtórka z lekcji 7-10",
+    "tags": [
+      "kurs",
+      "test 7-10"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "type": "closed",
+    "options": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "answer": "A",
+    "activityType": "test",
+    "theme": "checkpoint-blue"
+  },
+  {
+    "file": "7.webp",
+    "taskNumber": "7",
+    "title": "Zadanie 7",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "powtórka z lekcji 7-10",
+    "tags": [
+      "kurs",
+      "test 7-10"
+    ],
+    "difficulty": 2,
+    "maxPoints": 2,
+    "type": "input",
+    "inputs": [
+      {
+        "label": "Postać ogólna",
+        "prompt": "Postać ogólna",
+        "answer": "1/2*x^2+2*x-6",
+        "math": false,
+        "mathTools": [
+          "fraction",
+          "square"
+        ],
+        "inputMode": "text"
+      },
+      {
+        "label": "Miejsca zerowe",
+        "prompt": "Miejsca zerowe",
+        "answer": "{-6;2}",
+        "math": false,
+        "mathTools": [
+          "fraction",
+          "paren-left",
+          "paren-right",
+          "bracket-left",
+          "bracket-right",
+          "infinity",
+          "union"
+        ],
+        "control": "interval",
+        "inputMode": "text"
+      }
+    ],
+    "inputColumns": 2,
+    "activityType": "test",
+    "theme": "checkpoint-blue",
+    "teacherGraded": true
+  },
+  {
+    "file": "8.webp",
+    "taskNumber": "8",
+    "title": "Zadanie 8",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "powtórka z lekcji 7-10",
+    "tags": [
+      "kurs",
+      "test 7-10"
+    ],
+    "difficulty": 2,
+    "maxPoints": 2,
+    "type": "input",
+    "inputs": [
+      {
+        "label": "Wzór funkcji",
+        "prompt": "Wzór funkcji",
+        "answer": "-2*x+5",
+        "math": false,
+        "mathTools": [
+          "fraction",
+          "square"
+        ],
+        "inputMode": "text"
+      },
+      {
+        "label": "Miejsce zerowe",
+        "prompt": "Miejsce zerowe",
+        "answer": "5/2",
+        "math": true,
+        "mathTools": [
+          "fraction"
+        ]
+      }
+    ],
+    "inputColumns": 2,
+    "activityType": "test",
+    "theme": "checkpoint-blue",
+    "teacherGraded": true
+  },
+  {
+    "file": "9.webp",
+    "taskNumber": "9",
+    "title": "Zadanie 9",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "powtórka z lekcji 7-10",
+    "tags": [
+      "kurs",
+      "test 7-10"
+    ],
+    "difficulty": 2,
+    "maxPoints": 2,
+    "type": "input",
+    "inputs": [
+      {
+        "label": "Postać ogólna",
+        "prompt": "Postać ogólna",
+        "answer": "-2*x^2-4*x+6",
+        "math": false,
+        "mathTools": [
+          "fraction",
+          "square"
+        ],
+        "inputMode": "text"
+      },
+      {
+        "label": "Miejsca zerowe",
+        "prompt": "Miejsca zerowe",
+        "answer": "{-3;1}",
+        "math": false,
+        "mathTools": [
+          "fraction",
+          "paren-left",
+          "paren-right",
+          "bracket-left",
+          "bracket-right",
+          "infinity",
+          "union"
+        ],
+        "control": "interval",
+        "inputMode": "text"
+      }
+    ],
+    "inputColumns": 2,
+    "activityType": "test",
+    "theme": "checkpoint-blue",
+    "teacherGraded": true
+  },
+  {
+    "file": "10.webp",
+    "taskNumber": "10",
+    "title": "Zadanie 10",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "powtórka z lekcji 7-10",
+    "tags": [
+      "kurs",
+      "test 7-10"
+    ],
+    "difficulty": 2,
+    "maxPoints": 3,
+    "type": "input",
+    "inputs": [
+      {
+        "label": "Długość x",
+        "prompt": "Długość x (metry)",
+        "answer": "8",
+        "math": true,
+        "mathTools": [
+          "fraction"
+        ],
+        "suffix": "m",
+        "suffixAliases": []
+      },
+      {
+        "label": "Długość y",
+        "prompt": "Długość y (metry)",
+        "answer": "3",
+        "math": true,
+        "mathTools": [
+          "fraction"
+        ],
+        "suffix": "m",
+        "suffixAliases": []
+      },
+      {
+        "label": "Długość 3y",
+        "prompt": "Długość 3y (metry)",
+        "answer": "9",
+        "math": true,
+        "mathTools": [
+          "fraction"
+        ],
+        "suffix": "m",
+        "suffixAliases": []
+      },
+      {
+        "label": "Największe łączne pole",
+        "prompt": "Największe łączne pole (metry kwadratowe)",
+        "answer": "96",
+        "math": true,
+        "mathTools": [
+          "fraction"
+        ],
+        "suffix": "m²",
+        "suffixAliases": [
+          "m2",
+          "m^2"
+        ]
+      }
+    ],
+    "inputColumns": 2,
+    "activityType": "test",
+    "theme": "checkpoint-blue",
+    "teacherGraded": true
+  }
+]

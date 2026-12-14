@@ -1,0 +1,348 @@
+[
+  {
+    "file": "1.webp",
+    "taskNumber": "1",
+    "title": "Zadanie 1",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "powtórka z lekcji 7-10",
+    "tags": [
+      "kurs",
+      "test 7-10"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "type": "closed",
+    "options": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "answer": "D",
+    "activityType": "test",
+    "theme": "checkpoint-blue"
+  },
+  {
+    "file": "2.webp",
+    "taskNumber": "2",
+    "title": "Zadanie 2",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "powtórka z lekcji 7-10",
+    "tags": [
+      "kurs",
+      "test 7-10"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "type": "closed",
+    "options": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "answer": "D",
+    "activityType": "test",
+    "theme": "checkpoint-blue"
+  },
+  {
+    "file": "3.webp",
+    "taskNumber": "3",
+    "title": "Zadanie 3",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "powtórka z lekcji 7-10",
+    "tags": [
+      "kurs",
+      "test 7-10"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "type": "closed",
+    "options": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "answer": "C",
+    "activityType": "test",
+    "theme": "checkpoint-blue"
+  },
+  {
+    "file": "4.webp",
+    "taskNumber": "4",
+    "title": "Zadanie 4",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "powtórka z lekcji 7-10",
+    "tags": [
+      "kurs",
+      "test 7-10"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "type": "closed",
+    "options": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "answer": "A",
+    "activityType": "test",
+    "theme": "checkpoint-blue"
+  },
+  {
+    "file": "5.webp",
+    "taskNumber": "5",
+    "title": "Zadanie 5",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "powtórka z lekcji 7-10",
+    "tags": [
+      "kurs",
+      "test 7-10"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "type": "closed",
+    "options": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "answer": "B",
+    "activityType": "test",
+    "theme": "checkpoint-blue"
+  },
+  {
+    "file": "6.webp",
+    "taskNumber": "6",
+    "title": "Zadanie 6",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "powtórka z lekcji 7-10",
+    "tags": [
+      "kurs",
+      "test 7-10"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "type": "closed",
+    "options": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "answer": "B",
+    "activityType": "test",
+    "theme": "checkpoint-blue"
+  },
+  {
+    "file": "7.webp",
+    "taskNumber": "7",
+    "title": "Zadanie 7",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "powtórka z lekcji 7-10",
+    "tags": [
+      "kurs",
+      "test 7-10"
+    ],
+    "difficulty": 2,
+    "maxPoints": 2,
+    "type": "input",
+    "inputs": [
+      {
+        "label": "y_min",
+        "prompt": "y_min",
+        "answer": "-5",
+        "math": true,
+        "mathTools": [
+          "fraction"
+        ]
+      },
+      {
+        "label": "x dla którego zachodzi y_min",
+        "prompt": "x dla którego zachodzi y_min",
+        "answer": "2",
+        "math": true,
+        "mathTools": [
+          "fraction"
+        ]
+      },
+      {
+        "label": "y_max",
+        "prompt": "y_max",
+        "answer": "13",
+        "math": true,
+        "mathTools": [
+          "fraction"
+        ]
+      },
+      {
+        "label": "x dla którego zachodzi y_max",
+        "prompt": "x dla którego zachodzi y_max",
+        "answer": "5",
+        "math": true,
+        "mathTools": [
+          "fraction"
+        ]
+      }
+    ],
+    "inputColumns": 2,
+    "activityType": "test",
+    "theme": "checkpoint-blue",
+    "teacherGraded": true
+  },
+  {
+    "file": "8.webp",
+    "taskNumber": "8",
+    "title": "Zadanie 8",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "powtórka z lekcji 7-10",
+    "tags": [
+      "kurs",
+      "test 7-10"
+    ],
+    "difficulty": 2,
+    "maxPoints": 2,
+    "type": "input",
+    "inputs": [
+      {
+        "label": "Dziedzina",
+        "prompt": "Dziedzina",
+        "answer": "R \\ {-3;2}",
+        "math": false,
+        "mathTools": [
+          "fraction",
+          "paren-left",
+          "paren-right",
+          "bracket-left",
+          "bracket-right",
+          "infinity",
+          "union"
+        ],
+        "control": "interval",
+        "inputMode": "text"
+      },
+      {
+        "label": "Punkt przecięcia",
+        "prompt": "Punkt przecięcia",
+        "answer": "(3,2/3)",
+        "math": false,
+        "mathTools": [
+          "fraction"
+        ],
+        "control": "point",
+        "inputMode": "text",
+        "placeholder": "(x, y)"
+      }
+    ],
+    "inputColumns": 2,
+    "activityType": "test",
+    "theme": "checkpoint-blue",
+    "teacherGraded": true
+  },
+  {
+    "file": "9.webp",
+    "taskNumber": "9",
+    "title": "Zadanie 9",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "powtórka z lekcji 7-10",
+    "tags": [
+      "kurs",
+      "test 7-10"
+    ],
+    "difficulty": 2,
+    "maxPoints": 2,
+    "type": "input",
+    "inputs": [
+      {
+        "label": "Wartości parametru m",
+        "prompt": "Wartości parametru m",
+        "answer": "(9;inf)",
+        "math": false,
+        "mathTools": [
+          "fraction",
+          "paren-left",
+          "paren-right",
+          "bracket-left",
+          "bracket-right",
+          "infinity",
+          "union"
+        ],
+        "control": "interval",
+        "inputMode": "text"
+      }
+    ],
+    "inputColumns": 1,
+    "activityType": "test",
+    "theme": "checkpoint-blue",
+    "teacherGraded": true
+  },
+  {
+    "file": "10.webp",
+    "taskNumber": "10",
+    "title": "Zadanie 10",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "powtórka z lekcji 7-10",
+    "tags": [
+      "kurs",
+      "test 7-10"
+    ],
+    "difficulty": 2,
+    "maxPoints": 3,
+    "type": "input",
+    "inputs": [
+      {
+        "label": "Szerokość plakatu",
+        "prompt": "Szerokość plakatu (centymetry)",
+        "answer": "28",
+        "math": true,
+        "mathTools": [
+          "fraction"
+        ],
+        "suffix": "cm",
+        "suffixAliases": []
+      },
+      {
+        "label": "Wysokość plakatu",
+        "prompt": "Wysokość plakatu (centymetry)",
+        "answer": "32",
+        "math": true,
+        "mathTools": [
+          "fraction"
+        ],
+        "suffix": "cm",
+        "suffixAliases": []
+      },
+      {
+        "label": "Największe pole wydruku",
+        "prompt": "Największe pole wydruku (centymetry kwadratowe)",
+        "answer": "484",
+        "math": true,
+        "mathTools": [
+          "fraction"
+        ],
+        "suffix": "cm²",
+        "suffixAliases": [
+          "cm2",
+          "cm^2"
+        ]
+      }
+    ],
+    "inputColumns": 3,
+    "activityType": "test",
+    "theme": "checkpoint-blue",
+    "teacherGraded": true
+  }
+]

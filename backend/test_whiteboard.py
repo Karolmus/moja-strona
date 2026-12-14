@@ -1254,6 +1254,102 @@ class WhiteboardTests(TestCase):
         for update in [{'course':'../mp'},{'lesson':False},{'section':[]},{'lesson':999}]:
             self.assertEqual(self.client.post(own+'/lessons',headers=self.admin,json={**data,**update}).status_code,400)
 
+    def test_exam_import_preserves_originals_shared_context_groups_spacing_and_retries(self):
+        from whiteboard_materials import EXAM_ROOT, exam_tasks
+        own=self.own_board();source='zadania/mp/2025/maj/2025_cke_p_m.json'
+        _,tasks=exam_tasks(source)
+        chosen=[task for task in tasks if task['file'].startswith(('14.1_','14.2_'))]
+        self.assertEqual(len(chosen),2)
+        data={'source_id':source,'from_file':chosen[0]['file'],'to_file':chosen[1]['file'],'at':{'x':280,'y':560}}
+        response=self.client.post(own+'/exam-tasks',headers=self.admin,json=data)
+        self.assertEqual(response.status_code,200,response.get_json());result=response.get_json()
+        headers=[c['object'] for c in result['changes'] if c['object']['type']=='header']
+        images=[c['object'] for c in result['changes'] if c['object']['type']=='image']
+        self.assertEqual((len(headers),len(images),result['count']),(2,4,4))
+        self.assertEqual((headers[0]['x'],headers[0]['y']),(280,560))
+        self.assertTrue(headers[0]['title'].startswith('Zadanie 14.1 · 2025 · maj'))
+        for header in headers:
+            group=[value for value in images if value['groupId']==header['groupId']]
+            self.assertEqual(len(group),2)
+            self.assertTrue(all(value['width']==40*28 for value in group))
+        self.assertEqual(images[0]['imageId'],images[2]['imageId'])
+        self.assertNotEqual(result['changes'][1]['id'],result['changes'][4]['id'])
+        self.assertAlmostEqual(headers[1]['y']-(images[1]['y']+images[1]['height']),18*28,places=2)
+        for image in images:
+            downloaded=self.client.get(own+'/images/'+image['imageId'],headers=self.student)
+            self.assertEqual(downloaded.status_code,200)
+            self.assertEqual(downloaded.mimetype,'image/webp')
+            expected='14_2025_cke_p_m.webp' if image['imageId']==images[0]['imageId'] else ('14.1_2025_cke_p_m.webp' if image is images[1] else '14.2_2025_cke_p_m.webp')
+            self.assertEqual(downloaded.data,(EXAM_ROOT/'mp/2025/maj'/expected).read_bytes())
+            downloaded.close()
+            self.assertEqual(self.client.get(self.path+'/images/'+image['imageId'],headers=self.student).status_code,403)
+        retry=self.client.post(own+'/exam-tasks',headers=self.admin,json=data).get_json()
+        self.assertEqual((retry['count'],retry['changes']),(0,[]))
+        with app.app_context():
+            from auth_storage import execute
+            key=own.rsplit('/',1)[1]
+            self.assertEqual(execute('SELECT COUNT(*) AS n FROM wb_images WHERE board_id=?',(key,)).fetchone()['n'],0)
+            self.assertEqual(execute('SELECT COUNT(*) AS n FROM wb_assets WHERE board_id=?',(key,)).fetchone()['n'],3)
+        self.assertEqual(self.client.get('/api/boards/exam-completions',headers=self.student).get_json()['exams'],[])
+
+    def test_exam_task_ranges_and_import_are_available_only_to_assigned_staff(self):
+        own=self.own_board();source='zadania/mp/2026/maj/2026_cke_p_m.json'
+        query='/api/boards/exam-tasks?source_id='+source
+        self.assertEqual(self.client.get(query).status_code,401)
+        self.assertEqual(self.client.get(query,headers=self.student).status_code,403)
+        rows=self.client.get(query,headers=self.admin).get_json()['tasks']
+        self.assertEqual((rows[0]['label'],rows[0]['file']),('Zadanie 1','1_2026_cke_p_m.webp'))
+        from teaching import assign_student_teachers
+        with app.app_context():
+            tutors=[create_user('exam-import-'+secrets.token_hex(4),'Nauczyciel','test-password',role='teacher') for _ in range(2)]
+            assign_student_teachers(self.student_id,[tutors[0]['id']])
+            auth=[{'Authorization':'Bearer '+app_module.create_auth_token(tutor)} for tutor in tutors]
+        data={'source_id':source,'from_file':rows[0]['file'],'to_file':rows[0]['file']}
+        self.assertEqual(self.client.post(own+'/exam-tasks',headers=self.student,json=data).status_code,403)
+        self.assertEqual(self.client.post(own+'/exam-tasks',headers=auth[1],json=data).status_code,403)
+        result=self.client.post(own+'/exam-tasks',headers=auth[0],json=data)
+        self.assertEqual(result.status_code,200,result.get_json())
+        self.assertEqual(len(result.get_json()['changes']),2)
+
+    def test_exam_import_validates_catalog_range_and_placement_without_partial_writes(self):
+        own=self.own_board();source='zadania/mp/2026/maj/2026_cke_p_m.json'
+        rows=self.client.get('/api/boards/exam-tasks?source_id='+source,headers=self.admin).get_json()['tasks']
+        data={'source_id':source,'from_file':rows[0]['file'],'to_file':rows[1]['file']}
+        invalid=[None,[],{'source_id':False},{'source_id':[]},{'source_id':'zadania/kurs/mp/lekcja_9/lekcja_9_funkcja_kwadratowa.json'},
+                 {'source_id':'../private.json'},{**data,'from_file':rows[1]['file'],'to_file':rows[0]['file']},
+                 {**data,'from_file':'../x.webp'},{'source_id':source,'from_file':rows[0]['file']},
+                 {**data,'at':{'x':-1,'y':0}},{**data,'at':{'x':0,'y':-1}}]
+        for body in invalid:
+            response=self.client.post(own+'/exam-tasks',headers=self.admin,json=body)
+            self.assertIn(response.status_code,[400,404],response.get_json())
+        from whiteboard_storage import BoardError
+        from whiteboard_materials import asset_file
+        visited=[]
+        def missing_second(path):
+            visited.append(path)
+            if len(visited)>1:raise BoardError('Brak pliku.',404)
+            return asset_file(path)
+        with patch('whiteboard_materials.asset_file',side_effect=missing_second):
+            self.assertEqual(self.client.post(own+'/exam-tasks',headers=self.admin,json=data).status_code,404)
+        self.assertEqual(self.client.get(own,headers=self.admin).get_json()['changes'],[])
+        with app.app_context():
+            from auth_storage import execute
+            self.assertEqual(execute('SELECT COUNT(*) AS n FROM wb_assets WHERE board_id=?',(own.rsplit('/',1)[1],)).fetchone()['n'],0)
+
+    def test_every_exam_catalog_task_and_context_resolves_to_an_allowed_local_image(self):
+        from whiteboard_exams import exam_catalog
+        from whiteboard_materials import asset_file, exam_tasks
+        from pathlib import Path
+        for exam in exam_catalog():
+            _,tasks=exam_tasks(exam['id'])
+            for task in tasks:
+                for file in {task['file'],task.get('contextFile')} - {None}:
+                    path=asset_file(f"exams/{Path(exam['id']).parent.relative_to('zadania')}/{file}")
+                    self.assertTrue(path.is_file(),path)
+        from whiteboard_storage import BoardError
+        for source in ['exams/../private.png','exams/mp/2026/maj/../../private.png','exams/mp/2026/maj/x.svg','exams/kurs/mp/lekcja_1/1.png']:
+            with self.assertRaises(BoardError):asset_file(source)
+
     def test_scoped_graphs_reuse_names_and_explicit_links_cannot_cross_boards(self):
         base={'type':'diagram','shape':'axes','x':0,'y':0,'width':448,'height':392,'color':'#202631','stroke':2,'xStep':1,'yStep':1,'functionName':'f','functionRefs':{}}
         rows=[]

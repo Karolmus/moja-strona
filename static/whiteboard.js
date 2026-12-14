@@ -3220,6 +3220,7 @@
             calculators.get(key)?.focus({preventScroll:true});
         });
         materialPanel=window.DSWhiteboardMaterials.bind({request,importLesson,insertImage,endpoint,
+            importExam:data=>importBoardTasks('exam-tasks',data),
             owner:()=>ownerId,point:()=>materialPoint,importTasks:data=>importBoardTasks('student-tasks',data),
             choosePoint:()=>{if(!prepareInline())return false;materialPreviousTool=tool;placingMaterial=true;setTool('hand');$("lessonPanel").hidden=true;$("showLessons").setAttribute('aria-expanded','false');stage.container().style.cursor='crosshair';return true;},
             resetPoint:()=>{if(placingMaterial)setTool(materialPreviousTool);materialPoint=null;placingMaterial=false;$("insertionMarker").hidden=true;}});

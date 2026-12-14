@@ -1562,6 +1562,34 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(graded.status_code, 200)
         self.assertEqual(graded.get_json()["progress"]["earned_points"], 3)
 
+    def test_new_mp_lessons_and_tests_keep_homework_access_and_teacher_assessment(self):
+        with app.app_context():
+            student=create_user('new-mp-homework','MP','test-password')
+            other=create_user('new-mp-eo','EO','test-password',level='egzamin_osmoklasisty')
+            admin=create_user('new-mp-admin','Admin','test-password',role='admin')
+            sh,oh,ah=({'Authorization':'Bearer '+app_module.create_auth_token(user)} for user in (student,other,admin))
+        for directory,stem,count,homework_count in [('lekcja_11','lekcja_11_nierownosci',24,12),('lekcja_12','lekcja_12_wartosc_bezwzgledna',25,11)]:
+            root='/api/course-assets/mp/'+directory+'/'
+            self.assertEqual(self.client.get(root+stem+'.json').status_code,401)
+            self.assertEqual(self.client.get(root+stem+'.json',headers=oh).status_code,403)
+            homework=self.client.get(root+stem+'.json',headers=sh).get_json()
+            self.assertEqual(len(homework),homework_count);self.assertTrue(all(task['coursePart']!='zadania' for task in homework))
+            with self.client.get(root+stem+'.json',headers=ah) as response:self.assertEqual(len(response.get_json()),count)
+            self.assertEqual(self.client.get(root+'1.webp',headers=sh).status_code,403)
+            self.assertEqual(self.client.get(root+stem+'.pdf',headers=sh).status_code,403)
+            with self.client.get(root+'zd1.webp',headers=sh) as response:self.assertEqual(response.status_code,200)
+        for directory in ['test_lekcje_7_10','test_lekcje_7_10_b']:
+            source=f'zadania/kurs/mp/{directory}/{directory}.json'
+            tasks=self.client.get('/api/course-assets/'+source.removeprefix('zadania/kurs/'),headers=sh).get_json()
+            self.assertEqual(len(tasks),10)
+            task=tasks[6];body={'source_id':source,'task_id':source+':'+task['file'],'file':task['file'],
+                'result':'good','earned_points':2,'max_points':2,'submitted_answer':'Wynik; rozwiązanie wysłane na Discordzie.'}
+            response=self.client.post('/api/progress',headers=sh,json=body)
+            self.assertEqual(response.status_code,201,response.get_json());pending=response.get_json()['progress']
+            self.assertTrue(pending['teacher_review_pending']);self.assertIsNone(pending['earned_points'])
+            graded=self.client.patch(f"/api/admin/progress/{pending['id']}/score",headers=ah,json={'earned_points':1})
+            self.assertEqual(graded.status_code,200,graded.get_json());self.assertEqual(graded.get_json()['progress']['earned_points'],1)
+
     def test_solution_video_is_persisted_as_zero_without_a_wrong_answer(self):
         with app.app_context():
             student = create_user("video@example.test", "Video", "bezpieczne-haslo")

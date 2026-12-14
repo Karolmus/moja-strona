@@ -41,7 +41,7 @@ test('EO shows A, B and C once while only available tests may start; other cours
   assert.deepEqual(Array.from(ctx.getAvailableSources(),ctx.courseTestVariant),['Test 1-6 (A)','Test 1-6 (B)','Test 1-6 (C)']);
   assert.deepEqual(Array.from(ctx.getAvailableSources(),source => source.difficultyRating),[5,5,8]);
   ctx.selectedLevel = 'matura_podstawowa';
-  assert.deepEqual(Array.from(ctx.getSourcePickerSources(),ctx.courseTestVariant),['Test 1-6 (A)']);
+  assert.deepEqual(Array.from(ctx.getSourcePickerSources(),ctx.courseTestVariant),['Test 1-6 (A)','Test 7-10 (A)','Test 7-10 (B)']);
   ctx.selectedCategory = 'egzaminy';
   const exams = ctx.getSourcePickerSources();
   assert(exams.length > 1);

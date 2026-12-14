@@ -42,7 +42,7 @@ function fixture() {
   return {context, items, results, server, button, status, classes, calls};
 }
 
-test('MP 1-6 declares proof delivery and manual completion without changing other tests', () => {
+test('MP tests require manual completion and 1-6 keeps its proof delivery notice', () => {
   const array = html.match(/const TASK_SOURCES = (\[[\s\S]*?\n\]);/)[1];
   const sources = vm.runInNewContext(array);
   const source = sources.find(item=>item.path===sourceId);
@@ -53,7 +53,8 @@ test('MP 1-6 declares proof delivery and manual completion without changing othe
   const meta=normalization.getSourceMeta(source);
   assert.equal(meta.manualTestFinish, true);
   assert.equal(meta.proofSubmissionNotice, source.proofSubmissionNotice);
-  assert.equal(sources.filter(item=>item.manualTestFinish).length, 1);
+  assert.deepEqual(Array.from(sources.filter(item=>item.manualTestFinish),item=>item.label),
+    ['Test 1-6 (A)','Test 7-10 (A)','Test 7-10 (B)']);
   assert.match(html, /sourceMeta\.manualTestFinish === true/);
   assert.match(html, /testModeNotice\.textContent = \[[\s\S]*?proofSubmissionNotice/);
   assert.match(html, /if\(currentTask\?\.manualTestFinish && isLastTestTask\(\)\)\{\s*void finishCurrentTest\(\);\s*return;/);

@@ -10,7 +10,7 @@
 <link rel="icon" href="img/logo3.png">
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="nav.css?v=20261129-teacher-session">
-<link rel="stylesheet" href="static/whiteboard.css?v=20261203-final-panels">
+<link rel="stylesheet" href="static/whiteboard.css?v=20261213-history-tools">
 <script src="static/security.js?v=20260914-remember" defer></script>
 <script src="static/auth.js?v=20261129-teacher-session" defer></script>
 <script src="static/whiteboard-access.js?v=20261129-student-links" defer></script>
@@ -31,14 +31,14 @@
 <script src="static/whiteboard-eraser.js?v=20261129-rotate-presets" defer></script>
 <script src="static/whiteboard-math.js?v=20261128-math" defer></script>
 <script src="static/whiteboard-sheet-search.js?v=20261202" defer></script>
-<script src="static/whiteboard-materials.js?v=20261203-crop-source" defer></script>
+<script src="static/whiteboard-materials.js?v=20261213-exam-import" defer></script>
 <script src="static/whiteboard-import.js?v=20261203-drop-preview" defer></script>
 <script src="static/whiteboard-room-picker.js?v=20261203-inline-topic" defer></script>
 <script src="static/whiteboard-calendar.js?v=20261201-homework" defer></script>
 <script src="static/whiteboard-homework.js?v=20261201-homework" defer></script>
 <script src="static/whiteboard-exams.js?v=20261203" defer></script>
 <script src="static/whiteboard-pdf.js?v=20261128-async" defer></script>
-<script src="static/whiteboard.js?v=20261203-paper-ink" defer></script>
+<script src="static/whiteboard.js?v=20261213-exam-import" defer></script>
 </head>
 <body>
 <div id="accessGate" class="access-gate" role="status">Sprawdzanie dostępu...</div>
@@ -104,6 +104,10 @@
                 <button class="icon-button" data-tool="hand" aria-label="Przesuń tablicę" data-tooltip="Przesuń tablicę" aria-pressed="false"><img src="static/icons/board/hand.svg" alt=""></button>
                 <button class="icon-button mobile-extra" data-tool="select" aria-label="Zaznacz" data-tooltip="Zaznacz" aria-pressed="false"><img src="static/icons/board/mouse-pointer-2.svg" alt=""></button>
                 <button class="icon-button" data-tool="pen" aria-label="Pisak" data-tooltip="Pisak" aria-pressed="true"><img src="static/icons/board/pencil.svg" alt=""></button>
+                <div class="tool-group history-tools mobile-extra" role="group" aria-label="Historia zmian">
+                    <button class="icon-button" id="undoBoard" aria-label="Cofnij" data-tooltip="Cofnij" disabled><img src="static/icons/board/undo-2.svg" alt=""></button>
+                    <button class="icon-button" id="redoBoard" aria-label="Ponów" data-tooltip="Ponów" disabled><img src="static/icons/board/redo-2.svg" alt=""></button>
+                </div>
                 <button class="icon-button mobile-extra" data-tool="line" aria-label="Linia" data-tooltip="Linia" aria-pressed="false"><img src="static/icons/board/minus.svg" alt=""></button>
                 <button class="icon-button mobile-extra" data-tool="laser" aria-label="Laser" data-tooltip="Laser" aria-pressed="false"><img src="static/icons/board/crosshair.svg" alt=""></button>
                 <button class="icon-button mobile-extra" data-line-style="solid" aria-label="Linia ciągła" data-tooltip="Linia ciągła" aria-pressed="true"><span class="line-sample solid"></span></button>
@@ -130,7 +134,7 @@
             <div class="tool-group" id="drawingTools" role="group" aria-label="Dodatki">
                 <button type="button" id="showSheets" data-teacher-tool class="icon-button" aria-label="Tablice wzorów" data-tooltip="Tablice wzorów"><img src="static/icons/board/book-marked.svg" alt=""></button>
                 <button type="button" id="insertCalculator" class="icon-button" aria-label="Kalkulator" data-tooltip="Kalkulator"><img src="static/icons/board/calculator.svg" alt=""></button>
-                <button type="button" id="showLessons" data-teacher-tool class="icon-button" aria-label="Lekcje MP i EO" data-tooltip="Lekcje MP i EO" aria-expanded="false" hidden><img src="static/icons/board/book-open.svg" alt=""></button>
+                <button type="button" id="showLessons" data-teacher-tool class="icon-button" aria-label="Lekcje i arkusze" data-tooltip="Lekcje i arkusze" aria-expanded="false" hidden><img src="static/icons/board/book-open.svg" alt=""></button>
                 <button type="button" id="markBoardExam" data-teacher-tool class="icon-button" aria-label="Arkusz wykonany na zajęciach" data-tooltip="Arkusz wykonany na zajęciach" hidden><img src="static/icons/board/clipboard-list.svg" alt=""><span class="tool-badge" aria-hidden="true">CKE</span></button>
                 <button type="button" id="insertPhonePhoto" class="icon-button" aria-label="Dodaj zdjęcie z telefonu" data-tooltip="Dodaj zdjęcie z telefonu"><img src="static/icons/board/camera.svg" alt=""></button>
                 <button type="button" id="insertDocument" class="icon-button" aria-label="Wstaw PDF" data-tooltip="Wstaw PDF"><img src="static/icons/board/file-down.svg" alt=""></button>
@@ -148,9 +152,7 @@
                 <button class="swatch" style="background:#7b8491" data-color="#7b8491" aria-label="Szary" aria-pressed="false" data-tooltip="Szary"></button>
                 <input type="color" id="customColor" value="#202631" aria-label="Inny kolor" title="Inny kolor">
             </div>
-            <div class="tool-group history-tools">
-                <button class="icon-button" id="undoBoard" aria-label="Cofnij" data-tooltip="Cofnij" disabled><img src="static/icons/board/undo-2.svg" alt=""></button>
-                <button class="icon-button" id="redoBoard" aria-label="Ponów" data-tooltip="Ponów" disabled><img src="static/icons/board/redo-2.svg" alt=""></button>
+            <div class="tool-group selection-tools">
                 <button class="icon-button" id="deleteObject" aria-label="Usuń zaznaczenie" data-tooltip="Usuń zaznaczenie" disabled><img src="static/icons/board/trash-2.svg" alt=""></button>
             </div>
             <div class="tool-group authoring-tools">
@@ -252,14 +254,19 @@
                 </form>
             </div>
         </section>
-        <aside id="lessonPanel" class="lesson-panel" aria-label="Materiały z lekcji" hidden>
-            <div class="panel-heading"><strong>Zadania</strong><button class="icon-button" id="closeLessons" aria-label="Zamknij lekcje"><img src="static/icons/board/x.svg" alt=""></button></div>
-            <label for="materialSource">Źródło</label><select id="materialSource"><option value="lesson">Lekcja</option><option value="review">Do omówienia</option><option value="incorrect">Błędne</option></select>
+        <aside id="lessonPanel" class="lesson-panel" aria-label="Lekcje i arkusze" hidden>
+            <div class="panel-heading"><strong>Zadania</strong><button class="icon-button" id="closeLessons" aria-label="Zamknij zadania"><img src="static/icons/board/x.svg" alt=""></button></div>
+            <label for="materialSource">Źródło</label><select id="materialSource"><option value="lesson">Lekcja</option><option value="exam">Arkusz maturalny</option><option value="review">Do omówienia</option><option value="incorrect">Błędne</option></select>
             <div id="lessonFields">
             <label for="lessonCourse">Kurs</label><select id="lessonCourse"><option value="mp">Matura podstawowa</option><option value="eo">Egzamin ósmoklasisty</option></select>
             <label for="lessonNumber">Lekcja</label><select id="lessonNumber"></select>
             <label for="lessonSection">Część</label><select id="lessonSection"><option value="zadania">Część główna</option><option value="praca_domowa">Praca domowa</option><option value="zadania_powtorkowe">Powtórka</option></select>
             <div class="lesson-range"><label>Od zadania<select id="lessonFrom" aria-label="Od zadania"></select></label><label>Do zadania<select id="lessonTo" aria-label="Do zadania"></select></label></div>
+            </div>
+            <div id="examFields" hidden>
+                <label for="examLevel">Poziom</label><select id="examLevel"><option value="matura_podstawowa">Matura podstawowa</option><option value="matura_rozszerzona">Matura rozszerzona</option></select>
+                <label for="examSource">Arkusz</label><select id="examSource"></select>
+                <div class="lesson-range"><label>Od zadania<select id="examFrom" aria-label="Od zadania arkusza"></select></label><label>Do zadania<select id="examTo" aria-label="Do zadania arkusza"></select></label></div>
             </div>
             <div id="studentTaskList" class="student-task-list" hidden></div>
             <div class="material-position"><button type="button" id="chooseMaterialPoint" class="secondary" aria-pressed="false">Punkt wstawienia</button><output id="materialPointLabel">Automatycznie</output><button type="button" id="resetMaterialPoint" class="icon-button" aria-label="Przywróć automatyczny punkt wstawienia"><img src="static/icons/board/x.svg" alt=""></button></div>
