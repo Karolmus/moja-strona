@@ -150,7 +150,7 @@
         disable('boardSelect',!ownerId||switchingStudent||copyingStudentLink);
         disable('showStudentWork',!boardId||!ownerId||switchingStudent);
         disable('showHomework',!boardId||!ownerId||switchingStudent||stopped);
-        for(const key of ['insertFormula','insertCalculator','showSheets','showLessons','markBoardExam'])disable(key,!boardId||stopped);
+        for(const key of ['insertFormula','insertCalculator','showSheets','showLessons','showExams','markBoardExam'])disable(key,!boardId||stopped);
         disable('insertDocument',!boardId||stopped);
         disable('insertPhonePhoto',!boardId||stopped);
         disable('exportPdf',!boardId||stopped);
@@ -788,9 +788,10 @@
         const value=optimistic.get(selected)||records.get(selected)?.object,panel=$("solidSettings");
         const roundSolid=value?.type==='diagram'&&['cylinder','cone','sphere'].includes(value.shape),boxSolid=value?.type==='diagram'&&['cube','cuboid'].includes(value.shape);
         const circle=value?.type==='ellipse',quad=value?.type==='rect'||value?.type==='diagram'&&['square','diamond','parallelogram','trapezoid','right-trapezoid','plane'].includes(value.shape);
-        panel.hidden=selectionIds.size!==1||!roundSolid&&!boxSolid&&!circle&&!quad||exporting;
+        const heightFigure=value?.type==='rect'||value?.type==='diagram'&&Geometry.heightShapes.includes(value.shape);
+        panel.hidden=selectionIds.size!==1||!roundSolid&&!boxSolid&&!circle&&!quad&&!heightFigure||exporting;
         if(panel.hidden)return;
-        $("solidRadiusLabel").hidden=!roundSolid&&!circle;$("solidHeightLabel").hidden=!roundSolid||value.shape==='sphere';$("solidDiagonalLabel").hidden=!boxSolid&&!quad;
+        $("solidRadiusLabel").hidden=!roundSolid&&!circle;$("solidHeightLabel").hidden=!heightFigure&&(!roundSolid||value.shape==='sphere');$("solidDiagonalLabel").hidden=!boxSolid&&!quad;
         $("solidDiagonalLabel").querySelector('span').textContent=quad?'Przekątna 1':'Przekątna';$("solidDiagonal2Label").hidden=!quad;$("solidPerspectiveLabel").hidden=!boxSolid;
         $("solidRadius").checked=Boolean(value.showRadius??value.dimensions);$("solidHeight").checked=Boolean(value.showHeight??value.dimensions);$("solidDiagonal").checked=Boolean(value.diagonal);
         $("solidDiagonal2").checked=Boolean(value.diagonal2);$("solidPerspective").checked=value.perspective==='left';
@@ -1553,7 +1554,7 @@
         if(value.width<8 || value.height<8) return group;
         if(value.shape==='axes')group.add(new Konva.Rect({width:value.width,height:value.height,fill:'transparent'}));
         Geometry.primitives(value.shape,value.width,value.height,value).forEach(item=>{
-            const attrs={...common,...(item.dimension?{strokeWidth:1.5}:{}),dash:item.dash ? [5,4] : common.dash};
+            const attrs={...common,...(item.dimension?{strokeWidth:1.5}:{}),dash:item.dash ? [5,4] : item.dimension?[]:common.dash};
             if(item.kind==='line') group.add(new Konva.Line({...attrs,points:item.points,closed:!!item.closed,
                 ...(item.arc?{name:'angle-arc',strokeScaleEnabled:false}:{})}));
             if(item.kind==='arrow') group.add(new Konva.Arrow({...attrs,points:item.points,fill:value.color,
@@ -1621,7 +1622,7 @@
             graphRenders.add(rendering);rendering.finally(()=>graphRenders.delete(rendering));
             return themedNode(group);
         }
-        if(value.type === "rect") return themedNode(value.diagonal||value.diagonal2?diagramNode({...value,shape:'rect'},common):new Konva.Rect({...common,width:value.width,height:value.height}));
+        if(value.type === "rect") return themedNode(value.diagonal||value.diagonal2||value.showHeight?diagramNode({...value,shape:'rect'},common):new Konva.Rect({...common,width:value.width,height:value.height}));
         if(value.type === "ellipse") return themedNode(value.showRadius?diagramNode({...value,shape:'circle'},common):new Konva.Ellipse({...common,x:value.width/2,y:value.height/2,radiusX:value.width/2,radiusY:value.height/2}));
         if(value.type === "text") return themedNode(new Konva.Text({text:value.text,fontSize:value.fontSize,fontFamily:"Arial",fill:value.color,lineHeight:1.25}));
         if(value.type==='diagram') return themedNode(diagramNode(value,common));
@@ -2040,7 +2041,7 @@
         if(placingMaterial){
             const point=worldPoint();materialPoint={x:Math.min(M.boardWidth-840,M.snap(point.x)),y:Math.max(0,M.snap(point.y))};
             placingMaterial=false;setTool(materialPreviousTool);$("insertionMarker").hidden=false;
-            materialPanel?.pointChanged();$("lessonPanel").hidden=false;$("showLessons").setAttribute('aria-expanded','true');updateView();return;
+            materialPanel?.pointChanged();materialPanel?.setOpen(true);updateView();return;
         }
         if(!$("mathEditor").hidden||!$("textEditor").hidden)return;
         if(gesture?.type==='draw' && gesture.pointerType==='pen' && event.evt.pointerType==='touch') return;
@@ -3190,7 +3191,7 @@
         $("moreToolsToggle").addEventListener('click',()=>{
             const open=document.querySelector('.board-toolbar').classList.toggle('tools-expanded');
             $("moreToolsToggle").setAttribute('aria-expanded',String(open));
-            if(!open){toggleGeometry(false);$("lessonPanel").hidden=true;$("showLessons").setAttribute('aria-expanded','false');}
+            if(!open){toggleGeometry(false);materialPanel?.setOpen(false);}
             updateView();
         });
         roomPicker=window.DSWhiteboardRoomPicker.bind({student:student=>creatingBoard?newStudentBoard(student):switchStudent(student),
@@ -3222,7 +3223,7 @@
         materialPanel=window.DSWhiteboardMaterials.bind({request,importLesson,insertImage,endpoint,
             importExam:data=>importBoardTasks('exam-tasks',data),
             owner:()=>ownerId,point:()=>materialPoint,importTasks:data=>importBoardTasks('student-tasks',data),
-            choosePoint:()=>{if(!prepareInline())return false;materialPreviousTool=tool;placingMaterial=true;setTool('hand');$("lessonPanel").hidden=true;$("showLessons").setAttribute('aria-expanded','false');stage.container().style.cursor='crosshair';return true;},
+            choosePoint:()=>{if(!prepareInline())return false;materialPreviousTool=tool;placingMaterial=true;setTool('hand');materialPanel.setOpen(false);stage.container().style.cursor='crosshair';return true;},
             resetPoint:()=>{if(placingMaterial)setTool(materialPreviousTool);materialPoint=null;placingMaterial=false;$("insertionMarker").hidden=true;}});
         document.querySelectorAll('[data-line-style]').forEach(button=>button.addEventListener('click',()=>{
             lineStyle=button.dataset.lineStyle;

@@ -31,14 +31,21 @@
         let sheetSource='wzory_matura.pdf';
         const message=text=>{$('sheetMessage').textContent=text;};
         function setReady(ready){sourceReady=ready;$('loadLesson').disabled=importBusy||!ready;}
-        async function lessons(){
-            const panel=$('lessonPanel');panel.hidden=!panel.hidden;
-            $('showLessons').setAttribute('aria-expanded',String(!panel.hidden));
-            if(panel.hidden)return;
+        function setOpen(open){
+            $('lessonPanel').hidden=!open;
+            const exam=$('materialSource').value==='exam';
+            $('showLessons').setAttribute('aria-expanded',String(open&&!exam));
+            $('showExams').setAttribute('aria-expanded',String(open&&exam));
+        }
+        async function materials(source){
+            const open=$('lessonPanel').hidden||$('materialSource').value!==source;
+            $('materialSource').value=source;setOpen(open);
+            if(!open)return;
             await prepareSource();
         }
         async function prepareSource(){
             const source=$('materialSource').value;
+            setOpen(!$('lessonPanel').hidden);
             lessonVersion++;examVersion++;clearStudentTasks();setReady(false);$('lessonMessage').textContent='';
             $('lessonFields').hidden=source!=='lesson';$('examFields').hidden=source!=='exam';
             $('studentTaskList').hidden=source==='lesson'||source==='exam';
@@ -106,8 +113,9 @@
                 $('examTo').selectedIndex=result.tasks.length-1;setReady(Boolean(result.tasks.length));
             }catch(error){if(version===examVersion)$('lessonMessage').textContent=error.message;}
         }
-        $('showLessons').addEventListener('click',lessons);
-        $('closeLessons').addEventListener('click',()=>{$('lessonPanel').hidden=true;$('showLessons').setAttribute('aria-expanded','false');});
+        $('showLessons').addEventListener('click',()=>materials('lesson'));
+        $('showExams').addEventListener('click',()=>materials('exam'));
+        $('closeLessons').addEventListener('click',()=>setOpen(false));
         $('lessonCourse').addEventListener('change',()=>{if(catalog)fillLessons();else void prepareSource();});$('lessonNumber').addEventListener('change',fillSections);
         $('lessonSection').addEventListener('change',fillRange);
         $('examLevel').addEventListener('change',loadExams);$('examSource').addEventListener('change',fillExamRange);
@@ -400,7 +408,7 @@
             const previous=loadingTask;loadingTask=doc=null;cleanup=cleanup.then(()=>previous?.destroy()).catch(()=>{});
             $('sheetCrop').setAttribute('aria-pressed','false');$('sheetPages').dataset.cropping='false';
         });
-        return {pointChanged,reset(){clearStudentTasks();pointChanged();$('lessonMessage').textContent='';if(!$('lessonPanel').hidden)void prepareSource();}};
+        return {pointChanged,setOpen,reset(){clearStudentTasks();pointChanged();$('lessonMessage').textContent='';if(!$('lessonPanel').hidden)void prepareSource();}};
     }
     window.DSWhiteboardMaterials={bind,sourceCrop};
 })();

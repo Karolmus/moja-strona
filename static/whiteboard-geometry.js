@@ -11,6 +11,29 @@
         trapezoid:[.25,.08,.75,.08,.96,.92,.04,.92],'right-trapezoid':[.08,.08,.65,.08,.96,.92,.08,.92],
         angle:[.92,.88,.08,.88,.67,.08],plane:[.20,.20,.96,.20,.80,.80,.04,.80]};
     const vertices=(type,options={})=>vertexDefaults[type]?(options.vertices||vertexDefaults[type]).slice():null;
+    const heightShapes=['rect','square','triangle','right-triangle','diamond','parallelogram','trapezoid','right-trapezoid','plane'];
+    function altitude(type,w,h,options={}){
+        if(!heightShapes.includes(type))return null;
+        if(type==='rect'||type==='square'){
+            const inset=type==='square'?.08:0;
+            return {start:[w/2,inset*h],foot:[w/2,(1-inset)*h],base:[inset*w,(1-inset)*h,(1-inset)*w,(1-inset)*h]};
+        }
+        const points=vertices(type,options).map((n,i)=>n*(i%2?h:w)),count=points.length/2;
+        const project=(a,b,start)=>{
+            const dx=b[0]-a[0],dy=b[1]-a[1],length=dx*dx+dy*dy;
+            if(length<1e-8)return null;
+            const t=((start[0]-a[0])*dx+(start[1]-a[1])*dy)/length,foot=[a[0]+t*dx,a[1]+t*dy];
+            if(t<-.000001||t>1.000001||Math.hypot(start[0]-foot[0],start[1]-foot[1])<.001)return null;
+            return {start,foot,base:[...a,...b],offset:Math.abs(t-.5)};
+        };
+        const candidates=(a,b)=>Array.from({length:count},(_,i)=>i).filter(i=>i!==a&&i!==b)
+            .map(i=>project(points.slice(2*a,2*a+2),points.slice(2*b,2*b+2),points.slice(2*i,2*i+2)))
+            .filter(Boolean).sort((a,b)=>a.offset-b.offset);
+        // Prefer the lower edge; an obtuse/deformed figure may need a different base.
+        let result=candidates(count-1,count-2)[0];
+        for(let i=0;!result&&i<count;i++)result=candidates(i,(i+1)%count)[0];
+        return result||null;
+    }
     function piLabel(value){
         if(!value)return '0';
         const sign=value<0?'-':'';value=Math.abs(value);
@@ -166,6 +189,20 @@
         if(quad)for(const [flag,a,b] of [['diagonal',0,4],['diagonal2',2,6]])if(options[flag]){
             line([quad[a],quad[a+1],quad[b],quad[b+1]]);items.at(-1).diagonal=true;
         }
+        if(options.showHeight&&heightShapes.includes(type)){
+            const height=altitude(type,w,h,options);
+            if(height){
+                const {start,foot,base}=height,dx=start[0]-foot[0],dy=start[1]-foot[1],length=Math.hypot(dx,dy),baseLength=Math.hypot(base[2]-base[0],base[3]-base[1]);
+                const ux=dx/length,uy=dy/length;
+                let bx=(base[2]-base[0])/baseLength,by=(base[3]-base[1])/baseLength;
+                if(((base[0]+base[2])/2-foot[0])*bx+((base[1]+base[3])/2-foot[1])*by<0){bx=-bx;by=-by;}
+                const size=Math.min(10,Math.min(w,h)*.06,length*.2,baseLength*.15);
+                items.push({kind:'line',points:[...start,...foot],dash:true,dimension:true,altitude:true});
+                items.push({kind:'line',points:[foot[0]+ux*size,foot[1]+uy*size,foot[0]+(ux+bx)*size,foot[1]+(uy+by)*size,foot[0]+bx*size,foot[1]+by*size],dimension:true});
+                const fontSize=Math.max(8,Math.min(14,Math.min(w,h)/12));
+                items.push({kind:'text',text:'h',x:Math.max(0,Math.min(w-fontSize,(start[0]+foot[0])/2+uy*8)),y:Math.max(0,Math.min(h-fontSize,(start[1]+foot[1])/2-ux*8)),fontSize,dimension:true});
+            }
+        }
         if(['cube','cuboid'].includes(type)&&options.perspective==='left'){
             for(const item of items)if(item.points)item.points=item.points.map((n,i)=>i%2?n:w-n);
         }
@@ -223,5 +260,5 @@
         const asymptotes=['tan','cot'].includes(kind)?(kind==='tan'?[-Math.PI/2,Math.PI/2]:[-Math.PI,0,Math.PI]).map(x=>`<path d="M${80+x*22} 5V66" stroke="#8b96a7" stroke-dasharray="3 3"/>`).join(''):'';
         return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 72" aria-hidden="true"><path d="M8 36H152M80 68V4" fill="none" stroke="#96a3b3" stroke-width="1"/>${asymptotes}${paths.map(d=>`<path d="${d}" fill="none" stroke="#245e99" stroke-width="2.5"/>`).join('')}</svg>`;
     }
-    return {types,vertices,primitives,piLabel,icon,graphPreview};
+    return {types,vertices,heightShapes,altitude,primitives,piLabel,icon,graphPreview};
 });

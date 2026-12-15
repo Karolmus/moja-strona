@@ -461,7 +461,7 @@ def validate_object(value, board_id):
     else:
         result.update(width=number(value.get("width"), 1, 10000),
                       height=number(value.get("height"), 1, 10000))
-        for flag,allowed in [('diagonal',kind=='rect'),('diagonal2',kind=='rect'),('showRadius',kind=='ellipse')]:
+        for flag,allowed in [('diagonal',kind=='rect'),('diagonal2',kind=='rect'),('showHeight',kind=='rect'),('showRadius',kind=='ellipse')]:
             if allowed and flag in value:
                 if type(value[flag]) is not bool:raise BoardError('Nieprawidłowe oznaczenie figury.')
                 result[flag]=value[flag]
@@ -503,7 +503,7 @@ def validate_object(value, board_id):
             if 'perspective' in value:
                 if value['shape'] not in {'cube','cuboid'} or not isinstance(value['perspective'],str) or value['perspective'] not in {'left','right'}:raise BoardError('Nieprawidłowa perspektywa bryły.')
                 result['perspective']=value['perspective']
-            for flag,shapes in [('showRadius',{'cylinder','cone','sphere'}),('showHeight',{'cylinder','cone'}),('diagonal',{'cube','cuboid'}|quadrilaterals),('diagonal2',quadrilaterals)]:
+            for flag,shapes in [('showRadius',{'cylinder','cone','sphere'}),('showHeight',{'cylinder','cone','triangle','right-triangle'}|quadrilaterals),('diagonal',{'cube','cuboid'}|quadrilaterals),('diagonal2',quadrilaterals)]:
                 if flag in value:
                     if type(value[flag]) is not bool or value['shape'] not in shapes:raise BoardError('Nieprawidłowe oznaczenia bryły.')
                     result[flag]=value[flag]

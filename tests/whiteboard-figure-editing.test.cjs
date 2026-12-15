@@ -144,3 +144,30 @@ test('custom axis names replace only the titles, not ticks or function formulas'
         assert.ok(G.primitives('axes',448,280,{...options,xAxisLabel:'t (s)'}).find(p=>p.text==='t (s)').y<140);
     }
 });
+
+test('planar heights are optional, perpendicular to a real base and stay inside their figure bounds',()=>{
+    for(const shape of G.heightShapes)for(const [w,h] of [[320,180],[150,400],[40,40]]){
+        const parts=G.primitives(shape,w,h,{showHeight:true,diagonal:true}),height=G.altitude(shape,w,h);
+        assert.ok(height,shape);const {start,foot,base}=height;
+        const dot=(start[0]-foot[0])*(base[2]-base[0])+(start[1]-foot[1])*(base[3]-base[1]);
+        assert.ok(Math.abs(dot)<1e-7,shape);assert.ok(Math.hypot(start[0]-foot[0],start[1]-foot[1])>1);
+        assert.equal(parts.filter(p=>p.altitude).length,1);assert.ok(parts.some(p=>p.text==='h'));
+        assert.ok(!G.primitives(shape,w,h).some(p=>p.altitude||p.text==='h'));
+        for(const part of parts.filter(p=>p.dimension))for(const [i,n] of (part.points||[]).entries())assert.ok(Number.isFinite(n)&&n>=-.001&&n<=(i%2?h:w)+.001,shape);
+    }
+    assert.equal(G.altitude('circle',200,200),null);assert.equal(G.altitude('axes',200,200),null);
+});
+
+test('heights recompute for deformed, obtuse and degenerate polygons without storing extra coordinates',()=>{
+    const cases=[['triangle',[.05,.05,.3,.9,.9,.8]],['trapezoid',[.1,.1,.7,.2,.9,.8,.05,.95]],['right-triangle',[0,0,1,.5,.5,1]]];
+    for(const [shape,vertices] of cases){
+        const opts={vertices,showHeight:true},height=G.altitude(shape,300,180,opts),plain=G.altitude(shape,300,180);
+        assert.ok(height);assert.notDeepEqual(height,plain);const {start,foot,base}=height;
+        assert.ok(Math.abs((start[0]-foot[0])*(base[2]-base[0])+(start[1]-foot[1])*(base[3]-base[1]))<1e-7);
+        assert.ok(G.primitives(shape,300,180,opts).flatMap(p=>p.points||[]).every(Number.isFinite));
+    }
+    const flat={vertices:[.5,.5,.5,.5,.5,.5],showHeight:true};
+    assert.equal(G.altitude('triangle',200,200,flat),null);assert.ok(!G.primitives('triangle',200,200,flat).some(p=>p.altitude));
+    assert.match(source,/value\.diagonal\|\|value\.diagonal2\|\|value\.showHeight\?diagramNode/);
+    assert.match(source,/Geometry\.heightShapes\.includes\(value\.shape\)/);
+});

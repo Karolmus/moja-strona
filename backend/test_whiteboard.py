@@ -1442,6 +1442,28 @@ class WhiteboardTests(TestCase):
         stored=self.client.get(self.path,headers=self.admin).get_json()['changes']
         self.assertEqual(len([row for row in stored if row['object']]),len(values))
 
+    def test_planar_heights_survive_save_reload_and_can_be_switched_off(self):
+        base={'x':300,'y':400,'width':300,'height':200,'color':'#202631','stroke':2,'showHeight':True}
+        shapes=['triangle','right-triangle','square','diamond','parallelogram','trapezoid','right-trapezoid','plane']
+        values=[{**base,'type':'rect','diagonal':True}]+[{**base,'type':'diagram','shape':shape} for shape in shapes]
+        changes=[]
+        for value in values:
+            response=self.post(self.change(value));self.assertEqual(response.status_code,200,response.get_json())
+            changes.append(response.get_json()['change']);self.assertEqual(changes[-1]['object'],value)
+        first=changes[0]
+        disabled={**first['object'],'showHeight':False}
+        response=self.post(self.change(disabled,object_id=first['id'],expected=first['version']))
+        self.assertEqual(response.status_code,200,response.get_json());self.assertEqual(response.get_json()['change']['object'],disabled)
+        with app.app_context():init_auth_db()
+        stored={row['id']:row['object'] for row in self.client.get(self.path,headers=self.admin).get_json()['changes']}
+        self.assertEqual(stored[first['id']],disabled)
+        for change in changes[1:]:self.assertEqual(stored[change['id']],change['object'])
+        for flag in [1,'true',None,[]]:
+            for value in [values[0],values[1]]:
+                self.assertEqual(self.post(self.change({**value,'showHeight':flag})).status_code,400)
+        for shape in ['axes','sphere','sector']:
+            self.assertEqual(self.post(self.change({**base,'type':'diagram','shape':shape})).status_code,400)
+
     def test_axis_names_are_plain_bounded_text_and_keep_the_actual_function_unchanged(self):
         base={'type':'diagram','shape':'axes','x':280,'y':280,'width':448,'height':280,'color':'#202631','stroke':2,'expression':'x^2','xStep':1,'yStep':1,'functionRefs':{}}
         response=self.post(self.change({**base,'xAxisLabel':'t (s)','yAxisLabel':'v (m/s)'}))
