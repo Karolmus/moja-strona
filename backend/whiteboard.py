@@ -10,7 +10,7 @@ from auth_storage import execute
 from teaching import can_manage_student
 from whiteboard_storage import (
     BoardError, MAX_IMAGE_BYTES, authorize_board, changes_since, checked_key, checked_owner,
-    create_board, rename_board, save_homework, delete_board, heartbeat, list_boards, calendar_boards, save_object, store_image, participants, move_objects, style_objects, storage_usage,
+    create_board, rename_board, save_homework, previous_homework, delete_board, heartbeat, list_boards, calendar_boards, save_object, store_image, participants, move_objects, style_objects, storage_usage,
 )
 from whiteboard_materials import course_catalog, import_lesson, asset_file, student_tasks, import_student_tasks, lesson_selection, exam_selection, import_exam
 from whiteboard_calculator import calculate
@@ -152,7 +152,8 @@ def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
         @board.get("/<board_id>/info")
         @guard
         def room_info(user,board_id):
-            return jsonify(board=authorize_board(user,board_id))
+            room=authorize_board(user,board_id)
+            return jsonify(board=room,previous_homework=previous_homework(room))
 
         @board.delete('/<board_id>')
         @require_staff

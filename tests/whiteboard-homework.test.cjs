@@ -49,3 +49,19 @@ test('a late response cannot reopen homework or put a previous students work on 
     finish({board:{id:'one',title:'Stara tablica',homework:'Nie ten uczeń.',homework_version:1}});await a.flush();
     assert.equal(a.$('homeworkDialog').open,false);assert.equal(a.$('homeworkText').value,'');
 });
+test('a new lesson displays its immediate predecessors homework without opening a dialog',async()=>{
+    const previous={id:'old',title:'Funkcja liniowa',created_at:'2026-12-01T10:00:00Z',homework:'Zadania 4 i 5.\nPrześlij zdjęcie.'};
+    const a=app(false,async()=>({board:{id:'one',homework:''},previous_homework:previous}));
+    await a.panel.loadPrevious();assert.equal(a.$('previousHomeworkNotice').hidden,false);assert.equal(a.$('previousHomeworkText').textContent,previous.homework);
+    assert.match(a.$('previousHomeworkTopic').textContent,/Funkcja liniowa/);assert.equal(a.$('homeworkDialog').open,false);assert.equal(a.$('showHomework').hidden,false);
+    a.$('dismissPreviousHomework').listeners.click();assert.equal(a.$('previousHomeworkNotice').hidden,true);
+    a.$('showHomework').listeners.click();await a.flush();assert.equal(a.$('previousHomeworkReadout').textContent,previous.homework);
+    assert.equal(a.$('previousHomeworkNotice').hidden,true);a.panel.reset();assert.equal(a.$('previousHomeworkReadout').textContent,'Brak pracy domowej.');
+});
+test('empty previous homework does not revive an older assignment and stale responses cannot leak between boards',async()=>{
+    const a=app(false,async()=>({board:{id:'one',homework:''},previous_homework:{id:'old',homework:''}}));
+    await a.panel.loadPrevious();assert.equal(a.$('previousHomeworkNotice').hidden,true);assert.equal(a.$('showHomework').hidden,true);
+    let finish;const b=app(true,()=>new Promise(resolve=>{finish=resolve;}));const pending=b.panel.loadPrevious();b.panel.reset();b.board('two');
+    finish({board:{id:'one'},previous_homework:{homework:'Inny uczeń.'}});await pending;
+    assert.equal(b.$('previousHomeworkNotice').hidden,true);assert.equal(b.$('previousHomeworkText').textContent,'');
+});

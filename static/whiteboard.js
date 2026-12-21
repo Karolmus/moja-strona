@@ -43,6 +43,7 @@
     let gesture = null, draft = null, pinch = null, ignoreTouch = false, spaceHeld = false;
     let sending = false, polling = false, stopped = false, online = true, uploads = 0;
     let pollTimer, retryTimer, toastTimer, lastHeartbeat = 0, emptyPolls = 0;
+    let historyRepeat;
     let textAt = null, editingText = null,liveTextId=null;
     let draftFrame=0, pointerFrame=0, viewFrame=0, mathTimer, mathSequence=0, mathPreviewUrl=null, editingFormula=null, mathAt=null;
     let currentUser, isTeacher=false, ownerId=null, students=[], rooms=[], exporting=false, arithmeticLoading;
@@ -177,6 +178,7 @@
 
     function lockAccess(message,boards=false){
         stopped = true;
+        historyRepeat?.stop();
         live?.close();
         clearInterval(libraryTimer);
         clearTimeout(pollTimer);
@@ -571,6 +573,9 @@
         if(!stage||!boardId)return;
         const sample=pointerInput.sample(event,gesture);if(!sample)return;
         const rect=gesture?.rect||canvasRect||stage.container().getBoundingClientRect();
+        if(sample.clientX<rect.left||sample.clientX>rect.right||sample.clientY<rect.top||sample.clientY>rect.bottom){
+            lastPointer=null;lastPointerScreen=null;$("localBoardCursor").hidden=true;live?.update({pointer:null});return;
+        }
         lastPointerScreen={x:sample.clientX-rect.left,y:sample.clientY-rect.top,pointerType:sample.pointerType};
         if(!pointerFrame)pointerFrame=requestAnimationFrame(()=>{pointerFrame=0;positionLocalPointer();});
     }
@@ -1939,9 +1944,12 @@
     }
 
     function historyAction(isRedo){
-        if(dirty() || stopped) return;
-        const source = isRedo ? redo : undo, entry = source.pop();
+        const mode=isRedo?'redo':'undo';
+        if(stopped||gesture||exporting||switchingStudent||dirty()&&(!queue.length||!queue.every(action=>action.mode===mode)))return;
+        const source = isRedo ? redo : undo, entry = source.at(-1);
         if(!entry) return;
+        if((entry.batch?entry.items:[entry]).some(item=>optimistic.has(item.id)))return;
+        source.pop();
         if(entry.batch){
             if(entry.items.some(item=>records.get(item.id)?.version!==item.version)){
                 toast('Obiekty zmieniła inna osoba. Zaznacz je ponownie.');status();return;
@@ -2037,6 +2045,7 @@
     function startDrawing(event){
         const freehand=tool==='select'&&event.evt.button===2;
         if(!boardId || stopped || exporting || switchingStudent || event.evt.button > 0&&!freehand) return;
+        historyRepeat?.stop();
         if(viewFrame)updateView();
         if(placingMaterial){
             const point=worldPoint();materialPoint={x:Math.min(M.boardWidth-840,M.snap(point.x)),y:Math.max(0,M.snap(point.y))};
@@ -2067,7 +2076,8 @@
             lasso.points([point.x,point.y]);lasso.show();inkLayer.batchDraw();return;
         }
         const rawX=(screen.x-stage.x())/stage.scaleX();
-        if((rawX<0||rawX>M.boardWidth)&&!['hand','select'].includes(tool)&&!spaceHeld)return;
+        const rawY=(screen.y-stage.y())/stage.scaleY();
+        if((rawX<0||rawX>M.boardWidth||rawY<boardTop||rawY>100000)&&!['hand','select'].includes(tool)&&!spaceHeld)return;
         if(tool==='diagram:axes'||tool==='diagram:number-line'){point.x=M.snap(point.x);point.y=M.snap(point.y);}
         if(event.target.getParent() === transformer || event.target === transformer || event.target.hasName('vertex-handle')) return;
         if(tool === "hand" || spaceHeld){
@@ -2104,6 +2114,11 @@
             rect:stage.container().getBoundingClientRect(),pointerId:event.evt.pointerId,pointerType:event.evt.pointerType,
             pressure:event.evt.pointerType==='pen',tool,color,stroke:tool==='erase'?Math.max(8,stroke*4):stroke,lineStyle,
             graphClick:isTeacher&&tool==='pen'&&event.evt.pointerType==='mouse'?graphAt(screen,true):null};
+        const rect=gesture.rect,sx=rect.width/stage.width(),sy=rect.height/stage.height();
+        gesture.inputBounds={left:Math.max(rect.left,rect.left+stage.x()*sx),right:Math.min(rect.right,rect.left+(stage.x()+M.boardWidth*stage.scaleX())*sx),
+            top:Math.max(rect.top,rect.top+(stage.y()+boardTop*stage.scaleY())*sy),bottom:Math.min(rect.bottom,rect.top+(stage.y()+100000*stage.scaleY())*sy)};
+        gesture.lastClient={x:event.evt.clientX,y:event.evt.clientY};
+        try{event.evt.target?.setPointerCapture(event.evt.pointerId);gesture.captureTarget=event.evt.target;}catch(_error){}
         draft = new Konva.Group({x:point.x,y:point.y,listening:false});
         draft.add(shapeNode(tool==='pen'?Ink.inkObject(gesture.samples,point,color,stroke,gesture.pressure):tool==='erase'?{type:'erase',points:[0,0,0,0],color,stroke:gesture.stroke}:M.shape(tool,point,point,color,stroke)));
         // Pixel erasing must share the saved-ink canvas; other drafts redraw independently.
@@ -2124,8 +2139,8 @@
         const rect=drawing.rect;
         const coalesced=event?.getCoalescedEvents?.() || [];
         const events=coalesced.length ? coalesced : event ? [event] : [];
-        const candidates=events.length?events.map(sample=>({x:(sample.clientX-rect.left-stage.x())/stage.scaleX(),
-            y:(sample.clientY-rect.top-stage.y())/stage.scaleY(),pressure:sample.pressure})): [point];
+        const candidates=events.length?events.map(sample=>({x:((sample.clientX-rect.left)*stage.width()/rect.width-stage.x())/stage.scaleX(),
+            y:((sample.clientY-rect.top)*stage.height()/rect.height-stage.y())/stage.scaleY(),pressure:sample.pressure})): [point];
         candidates.forEach(sample=>{
             const x=M.clampX(sample.x)-drawing.start.x,y=Math.max(boardTop,sample.y)-drawing.start.y,last=drawing.samples.at(-1);
             if(!Number.isFinite(x)||!Number.isFinite(y)||Math.hypot(x-last[0],y-last[1])<.25/stage.scaleX()) return;
@@ -2174,6 +2189,21 @@
         if(!draftFrame)draftFrame=requestAnimationFrame(renderDraft);
     }
 
+    function drawingInput(event){
+        const drawing=gesture,rect=drawing.rect,samples=[...(event.getCoalescedEvents?.()||[])];
+        if(!samples.length||!(samples.at(-1).timeStamp>event.timeStamp))samples.push(event);
+        const accepted=[];let exited=false;
+        for(const sample of samples){
+            if(!Number.isFinite(sample.clientX)||!Number.isFinite(sample.clientY))continue;
+            const result=window.DSWhiteboardPointer.clip(drawing.lastClient,{x:sample.clientX,y:sample.clientY},drawing.inputBounds);
+            drawing.lastClient=result.point;accepted.push({clientX:result.point.x,clientY:result.point.y,pressure:sample.pressure});
+            if(result.exited){exited=true;break;}
+        }
+        const last=accepted.at(-1)||{clientX:drawing.lastClient.x,clientY:drawing.lastClient.y};
+        return {exited,point:worldPoint({x:(last.clientX-rect.left)*stage.width()/rect.width,y:(last.clientY-rect.top)*stage.height()/rect.height}),
+            event:{...last,shiftKey:event.shiftKey,getCoalescedEvents:()=>accepted}};
+    }
+
     function moveDrawing(event){
         if(pointers.has(event.evt.pointerId)) pointers.set(event.evt.pointerId,{x:event.evt.clientX,y:event.evt.clientY});
         if(pinch && pointers.size >= 2){
@@ -2193,7 +2223,10 @@
             stage.position({x:gesture.position.x+pointer.x-gesture.screen.x,y:gesture.position.y+pointer.y-gesture.screen.y});
             requestView();
         } else if(gesture.type === "erase") eraseAt(targetId(stage.getIntersection(stage.getPointerPosition()) || stage));
-        else if(gesture.type === "draw") updateDraft(worldPoint(),event.evt);
+        else if(gesture.type === "draw"){
+            const input=drawingInput(event.evt);updateDraft(input.point,input.event);
+            if(input.exited)finishDrawing(true);
+        }
         else if(gesture.type==='marquee'){marquee.setAttrs(M.selectionRect(gesture.start,worldPoint()));inkLayer.batchDraw();}
         else if(gesture.type==='lasso'){
             const point=worldPoint(),last=gesture.points.at(-1);
@@ -2239,7 +2272,7 @@
         }
         if(gesture?.type === "draw"){
             const drawing = gesture;
-            if(endEvent && save) updateDraft(worldPoint(),endEvent);
+            if(endEvent && save){const input=drawingInput(endEvent);updateDraft(input.point,input.event);}
             if(draftFrame){cancelAnimationFrame(draftFrame);draftFrame=0;}
             renderDraft();
             const value = ['pen','erase'].includes(drawing.tool) ? {...Ink.inkObject(drawing.samples,drawing.start,drawing.color,drawing.stroke,drawing.pressure),type:drawing.tool} : drawing.value;
@@ -2249,6 +2282,7 @@
             inkLayer.batchDraw();
             draft = null;
             gesture = null;
+            try{if(drawing.captureTarget?.hasPointerCapture(drawing.pointerId))drawing.captureTarget.releasePointerCapture(drawing.pointerId);}catch(_error){}
             if(save && value && (['pen','erase'].includes(value.type)||Math.max(value.width||0,value.height||0,...(value.points||[]).map(Math.abs))>8)){
                 if(value.type==='diagram')Object.assign(value,M.snapDiagram(value,boardTop));
                 const objectId=drawing.draftId;
@@ -2317,13 +2351,13 @@
         },true);
         stage.container().addEventListener('pointerleave',event=>{
             if(!pointerInput.owns(event))return;
-            if(gesture?.type==='draw')return;
+            if(gesture?.type==='draw'&&event.pointerId===gesture.pointerId)finishDrawing(true,event);
             lastPointer=null;lastPointerScreen=null;$("localBoardCursor").hidden=true;live?.update({pointer:null});
         });
         stage.on("pointerup pointercancel", event => {
             const wasTouch = pointers.delete(event.evt.pointerId);
             if(wasTouch && pointers.size < 2) pinch = null;
-            if(!ignoreTouch && !(gesture?.type==='draw' && event.evt.pointerId!==gesture.pointerId)) finishDrawing(event.type !== "pointercancel",event.evt);
+            if(!ignoreTouch && !(gesture?.type==='draw' && event.evt.pointerId!==gesture.pointerId)) finishDrawing(event.type !== "pointercancel"||gesture?.type==='draw',event.type==='pointercancel'?null:event.evt);
             if(!pointers.size) ignoreTouch = false;
         });
         window.addEventListener('pointerup',event=>{
@@ -2331,8 +2365,15 @@
             if(gesture?.type==='lasso'&&event.pointerId===gesture.pointerId)finishDrawing(true,event);
         });
         window.addEventListener('pointercancel',event=>{
-            if(gesture?.type==='draw'&&event.pointerId===gesture.pointerId)finishDrawing(false);
+            if(gesture?.type==='draw'&&event.pointerId===gesture.pointerId)finishDrawing(true);
             if(gesture?.type==='lasso'&&event.pointerId===gesture.pointerId)finishDrawing(false);
+        });
+        stage.container().addEventListener('lostpointercapture',event=>{
+            if(gesture?.type==='draw'&&event.pointerId===gesture.pointerId)finishDrawing(true);
+        });
+        window.addEventListener('pointermove',event=>{
+            if(gesture?.type!=='draw'||event.pointerId!==gesture.pointerId||stage.container().contains(event.target))return;
+            const input=drawingInput(event);updateDraft(input.point,input.event);if(input.exited)finishDrawing(true);
         });
         stage.on("wheel", event => {
             event.evt.preventDefault();
@@ -2439,6 +2480,7 @@
         rememberBoardView();viewReady=false;
         openingView=viewMemory.open(currentUser.id,next);
         creatingBoard=false;
+        historyRepeat?.stop();
         homeworkPanel?.reset();
         clearInterval(libraryTimer);libraryEpoch++;
         $("boardLibrary").hidden=true;$("workspace").hidden=false;$("boardApp").dataset.view='board';
@@ -2497,6 +2539,7 @@
         if(boardId)url.searchParams.set("board",boardId);else url.searchParams.delete('board');
         history.replaceState(null,"",url);
         await poll();
+        if(next&&!stopped)void homeworkPanel?.loadPrevious();
         await backupPrompt();
         if(next&&!isTeacher&&!studentLogoShown&&!stopped){
             studentLogoShown=true;const logo=$("boardHologram");logo.hidden=false;
@@ -2639,12 +2682,15 @@
     async function insertImage(file,at=null,prepared=false,valid=()=>true,display=null){
         if(!file || !boardId || stopped) return;
         const currentGeneration = generation;
+        const indicator=window.DSWhiteboardUpload.indicator($("imageUploadProgress"));let success=false;
         uploads++;
         status();
         try {
             if(!prepared)file=await window.DSWhiteboardImport.compress(file);
             if(currentGeneration!==generation||!valid())return;
-            const result = await request(`${endpoint()}/images`,{method:"POST",headers:{"Content-Type":file.type || "application/octet-stream"},body:file});
+            const path=`${endpoint()}/images`,authToken=window.getAuthToken();
+            const result=await (access.active?access.upload(path,file,indicator.progress):window.DSWhiteboardUpload.send(new URL(path,window.DS_API_BASE_URL).href,
+                {body:file,onProgress:indicator.progress,credentials:true,headers:{'Content-Type':file.type||'application/octet-stream',...(authToken?{Authorization:`Bearer ${authToken}`}:{})}}));
             if(currentGeneration !== generation||!valid()) return;
             const center = worldPoint({x:stage.width()/2,y:stage.height()/2});
             const dropWidth=at&&!display?Math.min(800,Math.max(160,(stage.width()-workspaceLeft()-32)/stage.scaleX()),Math.max(160,(stage.height()-workspaceTop()-70)/stage.scaleX())*result.width/result.height):800;
@@ -2654,9 +2700,10 @@
             const key=id();commit(key,value);
             setTool("select");
             select(key);
+            success=true;
             return value;
-        } catch(error){ toast(error.message); throw error; }
-        finally { uploads--; status(); }
+        } catch(error){if(error.status===401||error.status===403)lockAccess(access.active?error.message:undefined);toast(error.message);throw error;}
+        finally { indicator.close(success);uploads--; status(); }
     }
 
     function fit(){
@@ -3117,6 +3164,11 @@
     }
 
     function bindControls(){
+        historyRepeat=window.DSWhiteboardHistory.repeat(()=>historyAction(false),()=>{
+            const target=document.activeElement;
+            return Boolean(boardId&&!stopped&&!switchingStudent&&!document.hidden&&$("boardLibrary").hidden&&$("boardPickerMenu").hidden&&!document.querySelector('dialog[open]')
+                &&!target?.isContentEditable&&!/INPUT|TEXTAREA|SELECT/.test(target?.tagName)&&!target?.closest('.shared-calculator,.inline-editor,#studentList,#boardTabs'));
+        });
         buildMathTools();
         buildChemistryTools();
         setTheme(darkTheme);
@@ -3382,7 +3434,9 @@
             if(stopped ||switchingStudent||!$("boardLibrary").hidden||!$("boardPickerMenu").hidden|| document.querySelector("dialog[open]") || event.target.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(event.target.tagName)||event.target.closest('.shared-calculator,.inline-editor,#studentList,#boardTabs')) return;
             if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==='a'){event.preventDefault();selectAll();return;}
             if(event.code==="Space"){event.preventDefault();spaceHeld=true;}
-            if((event.ctrlKey||event.metaKey) && event.key.toLowerCase()==="z"){event.preventDefault();historyAction(event.shiftKey);}
+            if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==="z"){
+                event.preventDefault();if(event.shiftKey){historyRepeat.stop();historyAction(true);}else if(!event.repeat)historyRepeat.start();return;
+            }
             if((event.ctrlKey||event.metaKey) && !event.altKey && event.key.toLowerCase()==="y"){event.preventDefault();historyAction(true);}
             if(event.key==="Delete" || event.key==="Backspace"){event.preventDefault();deleteSelected();}
             if(event.key==="Escape"){finishDrawing(false);deselect();toggleChemistry(false);toggleGeometry(false);}
@@ -3400,12 +3454,12 @@
                 if(next){event.preventDefault();finishDrawing(true);if(next==='line')document.querySelector('[data-line-style="solid"]').click();chooseTool(next);toggleGeometry(false);}
             }
         });
-        document.addEventListener("keyup",event=>{if(event.code==="Space")spaceHeld=false;});
-        window.addEventListener("blur",()=>{spaceHeld=false;finishDrawing(true);flushGraphClicks();lastPointer=null;lastPointerScreen=null;$("localBoardCursor").hidden=true;live?.update({pointer:null});});
-        window.addEventListener('pagehide',()=>{rememberBoardView();viewMemory.flush();});
+        document.addEventListener("keyup",event=>{if(event.code==="Space")spaceHeld=false;if(['z','Control','Meta','Shift'].includes(event.key)||event.code==='KeyZ')historyRepeat.stop();});
+        window.addEventListener("blur",()=>{historyRepeat.stop();spaceHeld=false;finishDrawing(true);flushGraphClicks();lastPointer=null;lastPointerScreen=null;$("localBoardCursor").hidden=true;live?.update({pointer:null});});
+        window.addEventListener('pagehide',()=>{historyRepeat.stop();rememberBoardView();viewMemory.flush();});
         window.addEventListener("beforeunload",event=>{rememberBoardView();viewMemory.flush();if(dirty()){event.preventDefault();event.returnValue="";}});
         document.addEventListener("visibilitychange",()=>{
-            if(document.hidden){rememberBoardView();viewMemory.flush();clearTimeout(pollTimer);finishDrawing(true);flushGraphClicks();lastPointer=null;lastPointerScreen=null;$("localBoardCursor").hidden=true;live?.update({pointer:null});}
+            if(document.hidden){historyRepeat.stop();rememberBoardView();viewMemory.flush();clearTimeout(pollTimer);finishDrawing(true);flushGraphClicks();lastPointer=null;lastPointerScreen=null;$("localBoardCursor").hidden=true;live?.update({pointer:null});}
             else {if(!$("boardLibrary").hidden)refreshLibrary();else{poll();live?.resume();}}
         });
         window.addEventListener("online",()=>{poll();drain();});

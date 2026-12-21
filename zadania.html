@@ -4974,6 +4974,13 @@ const TASK_SOURCES = [
         detail: "Wartość bezwzględna"
     },
     {
+        path: "zadania/kurs/mp/lekcja_13/lekcja_13_uklady_rownan.json",
+        category: "kurs",
+        level: "matura_podstawowa",
+        label: "Lekcja 13",
+        detail: "Układy równań"
+    },
+    {
         path: "zadania/kurs/eo/lekcja_1/lekcja_1_odczytywanie_danych_i_procenty.json",
         category: "kurs",
         level: "egzamin_osmoklasisty",
@@ -12039,7 +12046,9 @@ function chooseMulti(opt, btn){
     const selectedAnswers = [...multiSelection];
     const correctSelections = selectedAnswers.filter(answer => correctAnswers.includes(answer)).length;
     const maxPoints = taskMaxPoints(currentTask) || correctAnswers.length;
-    const earnedPoints = Math.min(correctSelections, maxPoints);
+    const earnedPoints = currentTask.allOrNothing === true
+        ? (correctSelections === requiredSelections ? maxPoints : 0)
+        : Math.min(correctSelections, maxPoints);
     const result = scoreResultType(earnedPoints, maxPoints);
     const scoreData = { earnedPoints, maxPoints };
 

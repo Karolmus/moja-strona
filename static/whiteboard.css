@@ -33,6 +33,19 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
 .image-drop-target { position:absolute; top:0; left:0; z-index:4; width:88px; height:62px; display:grid; place-items:center; border:2px dashed #527a99; border-radius:4px; background:#e7f2fcbb; pointer-events:none; }
 .image-drop-target::before { content:''; position:absolute; top:-5px; left:-5px; width:8px; height:8px; border:2px solid #255376; background:#fff; border-radius:50%; }
 .image-drop-target img { width:24px; height:24px; opacity:.65; }
+.image-upload-progress { position:absolute; z-index:6; right:12px; bottom:84px; width:280px; max-width:calc(100% - 24px); pointer-events:none; }
+.image-upload-row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:7px; padding:10px 12px; margin-top:6px; border:1px solid #cbd6e1; border-radius:6px; background:white; box-shadow:0 3px 14px #20263118; font-size:12px; }
+.image-upload-row progress { grid-column:1 / -1; width:100%; height:7px; accent-color:#255376; }
+.image-upload-row output { font-weight:600; font-variant-numeric:tabular-nums; }
+.previous-homework-notice { position:absolute; z-index:4; left:12px; bottom:84px; width:320px; max-width:calc(100% - 24px); padding:8px 12px; border:1px solid #d5deea; border-radius:6px; background:#fff; box-shadow:0 3px 14px #20263112; font-size:12px; }
+.previous-homework-notice > div { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.previous-homework-notice p { margin:5px 0; overflow-wrap:anywhere; }
+#previousHomeworkTopic { color:#657084; font-size:11px; }
+#previousHomeworkText { max-height:110px; overflow:auto; white-space:pre-wrap; }
+.previous-homework-section { margin:0 0 16px; padding-bottom:12px; border-bottom:1px solid #d5deea; }
+.previous-homework-section h3 { margin:0 0 6px; font-size:14px; }
+.previous-homework-section p { margin:0; max-height:140px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px; }
+@media (max-width:650px) { .previous-homework-notice .icon-button { min-width:44px; height:44px; } .board-workspace:has(.image-upload-progress:not([hidden])) .previous-homework-notice { display:none; } }
 #boardExamDialog { width:min(520px,calc(100% - 24px)); }
 .board-exam-list { list-style:none; padding:0; margin:12px 0; }
 .board-exam-list li { display:flex; align-items:center; gap:8px; padding:8px 0; border-top:1px solid #dfe4eb; font-size:12px; line-height:1.5; }
@@ -845,6 +858,7 @@ body.site-notices-visible #boardApp[data-view="library"] { height:calc(100dvh - 
 :root[data-board-theme="dark"] .board-brand a:hover { color:#c0dfff; }
 :root[data-board-theme="dark"] .board-paper { background:#181b20; box-shadow:inset 1px 0 #404650,inset -1px 0 #404650; }
 :root[data-board-theme="dark"] :is(.board-header,.board-toolbar,.zoom-toolbar,.geometry-toolbar,.chemistry-toolbar,.board-picker-menu,.student-link-menu,.graph-editor,.lesson-panel,.inline-editor-actions,.inline-math-controls,.solid-settings,.shape-settings,.shared-calculator,.calculator-menu,dialog,#colorPalette) { background:var(--board-panel); color:#e7eaf0; border-color:var(--board-border); }
+:root[data-board-theme="dark"] :is(.previous-homework-notice,.image-upload-row) { background:var(--board-panel); color:#e7eaf0; border-color:var(--board-border); }
 :root[data-board-theme="dark"] .board-header { background:#2b3440; }
 :root[data-board-theme="dark"] :is(.board-student-panel,.board-tabs-panel) { background:var(--board-panel); border-color:#4b596a; }
 :root[data-board-theme="dark"] .board-panel-caption { color:#b3c2d4; }

@@ -46,6 +46,25 @@ class WhiteboardTests(TestCase):
     def post(self, data):
         return self.client.post(self.path+"/objects", json=data, headers=self.admin)
 
+    def test_previous_homework_is_the_immediate_earlier_board_for_the_same_student(self):
+        own=self.own_board();first=own.rsplit('/',1)[1]
+        second=self.client.post('/api/boards',headers=self.admin,json={'owner_id':self.student_id,'title':'Następne zajęcia'}).get_json()['board']['id']
+        third=self.client.post('/api/boards',headers=self.admin,json={'owner_id':self.student_id,'title':'Kolejne zajęcia'}).get_json()['board']['id']
+        with sqlite3.connect(TEST_DB) as db:
+            for key,stamp,text in [(first,'2026-01-01T10:00:00+00:00','Zadania 4 i 5.'),(second,'2026-01-02T10:00:00+00:00',''),(third,'2026-01-03T10:00:00+00:00','Nowa praca.')]:
+                db.execute('UPDATE wb_boards SET created_at=?,homework=? WHERE id=?',(stamp,text,key))
+            db.execute('UPDATE wb_boards SET created_at=?,homework=? WHERE id=?',('2026-01-02T15:00:00+00:00','Prywatna praca innego ucznia.',self.board['id']))
+        link=self.client.post(f'/api/boards/students/{self.student_id}/access-link',headers=self.admin,json={}).get_json()['token']
+        for headers in [self.admin,self.student,{'X-Board-Access':link}]:
+            self.assertIsNone(self.client.get(own+'/info',headers=headers).get_json()['previous_homework'])
+            previous=self.client.get('/api/boards/'+second+'/info',headers=headers).get_json()['previous_homework']
+            self.assertEqual((previous['id'],previous['homework']),(first,'Zadania 4 i 5.'))
+            previous=self.client.get('/api/boards/'+third+'/info',headers=headers).get_json()['previous_homework']
+            self.assertEqual((previous['id'],previous['homework']),(second,''))
+        self.assertEqual(self.client.get(self.path+'/info',headers=self.student).status_code,403)
+        self.assertEqual(self.client.get('/api/boards/'+second+'/info').status_code,401)
+        self.assertNotIn('previous_homework',self.client.get('/api/boards/'+third,headers=self.student).get_json()['board'])
+
     def test_all_routes_are_admin_only_including_images_and_presence(self):
         routes = [("get", "/api/admin/boards"), ("post", "/api/admin/boards"),
                   ("get", self.path), ("post", self.path+"/objects"), ("post", self.path+"/style"),
@@ -1149,7 +1168,8 @@ class WhiteboardTests(TestCase):
         self.assertEqual(self.client.get('/api/boards?owner_id='+str(other['id']),headers=self.student).status_code,403)
         self.assertEqual(self.client.get('/api/boards/'+foreign['id']+'/info',headers=self.student).status_code,403)
         info=self.client.get(own+'/info',headers=self.student).get_json()
-        self.assertEqual(set(info),{'board'});self.assertEqual(info['board']['owner_id'],self.student_id)
+        self.assertEqual(set(info),{'board','previous_homework'});self.assertEqual(info['board']['owner_id'],self.student_id)
+        self.assertIsNone(info['previous_homework'])
 
     def test_permanent_student_links_are_scoped_stable_and_revocable(self):
         own=self.own_board();route=f'/api/boards/students/{self.student_id}/access-link'

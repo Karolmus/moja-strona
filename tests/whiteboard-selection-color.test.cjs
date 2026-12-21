@@ -41,7 +41,7 @@ test('color previews are rendered in one batch and produce one queued operation 
 });
 test('a single undo restores every original color and redo reapplies the chosen color without moving anything',()=>{
     const before={type:'diagram',shape:'axes',color:'#202631',x:100,y:200},after={...before,color:'#dc2626',curveColor:'#dc2626'},entry={batch:true,style:true,items:[{id:'graph',before,after,version:2}]},actions=[];
-    const ctx={dirty:()=>false,stopped:false,undo:[entry],redo:[],records:new Map([['graph',{object:after,version:2}]]),id:()=> 'undo-style',clone:structuredClone,commitBatch:action=>actions.push(action)};
+    const ctx={dirty:()=>false,stopped:false,gesture:null,exporting:false,switchingStudent:false,optimistic:new Map(),undo:[entry],redo:[],records:new Map([['graph',{object:after,version:2}]]),id:()=> 'undo-style',clone:structuredClone,commitBatch:action=>actions.push(action)};
     vm.createContext(ctx);vm.runInContext(code('historyAction'),ctx);ctx.historyAction(false);assert.equal(actions.length,1);assert.equal(actions[0].mode,'undo');assert.deepEqual(actions[0].items[0].after,before);
     ctx.redo.push(entry);ctx.historyAction(true);assert.equal(actions[1].mode,'redo');assert.deepEqual(actions[1].items[0].after,after);
 });

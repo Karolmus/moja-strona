@@ -211,6 +211,14 @@ def board_by_id(board_id):
     return board_sizes(row)
 
 
+def previous_homework(board):
+    row=execute('''SELECT id,title,created_at,homework FROM wb_boards
+        WHERE owner_id=? AND (created_at<? OR (created_at=? AND id<?))
+        ORDER BY created_at DESC,id DESC LIMIT 1''',
+        (board['owner_id'],board['created_at'],board['created_at'],board['id'])).fetchone()
+    return dict(row) if row else None
+
+
 def authorize_board(user, board_id):
     board = board_by_id(board_id)
     from teaching import can_manage_student

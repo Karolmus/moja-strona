@@ -1,0 +1,588 @@
+[
+  {
+    "file": "1.webp",
+    "taskNumber": "1",
+    "title": "Lekcja 13 - zadanie 1",
+    "level": "matura_podstawowa",
+    "coursePart": "zadania",
+    "topic": "układy równań",
+    "tags": [
+      "kurs",
+      "układy równań"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "hint": "Podstaw podane wartości x i y do pierwszego równania.",
+    "type": "closed",
+    "options": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "answer": "C"
+  },
+  {
+    "file": "2.webp",
+    "taskNumber": "2",
+    "title": "Lekcja 13 - zadanie 2",
+    "level": "matura_podstawowa",
+    "coursePart": "zadania",
+    "topic": "układy równań",
+    "tags": [
+      "kurs",
+      "układy równań"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "hint": "Porównaj równania po pomnożeniu pierwszego przez -3.",
+    "type": "true_false",
+    "answer": [
+      "F",
+      "P"
+    ],
+    "options": [
+      "P",
+      "F"
+    ]
+  },
+  {
+    "file": "3.webp",
+    "taskNumber": "3",
+    "title": "Lekcja 13 - zadanie 3",
+    "level": "matura_podstawowa",
+    "coursePart": "zadania",
+    "topic": "układy równań",
+    "tags": [
+      "kurs",
+      "układy równań"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "hint": "Podziel równania przez współczynniki, a następnie dodaj je stronami.",
+    "type": "closed",
+    "options": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "answer": "B"
+  },
+  {
+    "file": "4.webp",
+    "taskNumber": "4",
+    "title": "Lekcja 13 - zadanie 4",
+    "level": "matura_podstawowa",
+    "coursePart": "zadania",
+    "topic": "układy równań",
+    "tags": [
+      "kurs",
+      "układy równań"
+    ],
+    "difficulty": 2,
+    "maxPoints": 2,
+    "hint": "Z drugiego równania wyznacz x i podstaw do pierwszego.",
+    "type": "input",
+    "inputs": [
+      {
+        "label": "x",
+        "prompt": "x",
+        "answer": "5",
+        "math": true,
+        "mathTools": [
+          "fraction"
+        ]
+      },
+      {
+        "label": "y",
+        "prompt": "y",
+        "answer": "1",
+        "math": true,
+        "mathTools": [
+          "fraction"
+        ]
+      }
+    ],
+    "inputColumns": 2
+  },
+  {
+    "file": "5.webp",
+    "taskNumber": "5",
+    "title": "Lekcja 13 - zadanie 5",
+    "level": "matura_podstawowa",
+    "coursePart": "zadania",
+    "topic": "układy równań",
+    "tags": [
+      "kurs",
+      "układy równań"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "hint": "Odczytaj przecięcia prostych z osią Oy oraz ich nachylenie.",
+    "type": "closed",
+    "options": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "answer": "D"
+  },
+  {
+    "file": "6.webp",
+    "taskNumber": "6",
+    "title": "Lekcja 13 - zadanie 6",
+    "level": "matura_podstawowa",
+    "coursePart": "zadania",
+    "topic": "układy równań",
+    "tags": [
+      "kurs",
+      "układy równań"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "hint": "Podziel pierwsze równanie przez -2 i porównaj je z drugim.",
+    "type": "closed",
+    "options": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "answer": "A"
+  },
+  {
+    "file": "7.webp",
+    "taskNumber": "7",
+    "title": "Lekcja 13 - zadanie 7",
+    "level": "matura_podstawowa",
+    "coursePart": "zadania",
+    "topic": "układy równań",
+    "tags": [
+      "kurs",
+      "układy równań"
+    ],
+    "difficulty": 2,
+    "maxPoints": 2,
+    "hint": "Dodaj i odejmij równania, a następnie zapisz warunki dodatniości x i y.",
+    "type": "input",
+    "inputs": [
+      {
+        "label": "Wartości parametru b",
+        "prompt": "Wartości parametru b",
+        "answer": "(-8;8)",
+        "math": false,
+        "mathTools": [
+          "fraction",
+          "paren-left",
+          "paren-right",
+          "bracket-left",
+          "bracket-right",
+          "infinity",
+          "union"
+        ],
+        "control": "interval",
+        "inputMode": "text"
+      }
+    ],
+    "inputColumns": 1
+  },
+  {
+    "file": "8.webp",
+    "taskNumber": "8",
+    "title": "Lekcja 13 - zadanie 8",
+    "level": "matura_podstawowa",
+    "coursePart": "zadania",
+    "topic": "układy równań",
+    "tags": [
+      "kurs",
+      "układy równań"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "hint": "Połowa obwodu jest sumą długości boków. Uwzględnij, który bok jest dłuższy.",
+    "type": "multi",
+    "answer": [
+      "B",
+      "E"
+    ],
+    "options": [
+      "A",
+      "B",
+      "C",
+      "D",
+      "E",
+      "F"
+    ],
+    "allOrNothing": true
+  },
+  {
+    "file": "9.webp",
+    "taskNumber": "9",
+    "title": "Lekcja 13 - zadanie 9",
+    "level": "matura_podstawowa",
+    "coursePart": "zadania",
+    "topic": "układy równań",
+    "tags": [
+      "kurs",
+      "układy równań"
+    ],
+    "difficulty": 2,
+    "maxPoints": 2,
+    "hint": "Zapisz równanie łącznej masy i równanie łącznego kosztu.",
+    "type": "input",
+    "inputs": [
+      {
+        "label": "Migdały",
+        "prompt": "Migdały (kilogramy)",
+        "answer": "18",
+        "math": false,
+        "mathTools": [],
+        "suffix": "kg",
+        "suffixAliases": [
+          "kilogramów",
+          "kilogramy"
+        ],
+        "numericAnswer": true,
+        "inputMode": "decimal"
+      },
+      {
+        "label": "Orzechy laskowe",
+        "prompt": "Orzechy laskowe (kilogramy)",
+        "answer": "30",
+        "math": false,
+        "mathTools": [],
+        "suffix": "kg",
+        "suffixAliases": [
+          "kilogramów",
+          "kilogramy"
+        ],
+        "numericAnswer": true,
+        "inputMode": "decimal"
+      }
+    ],
+    "inputColumns": 2
+  },
+  {
+    "file": "10.webp",
+    "taskNumber": "10",
+    "title": "Lekcja 13 - zadanie 10",
+    "level": "matura_podstawowa",
+    "coursePart": "zadania",
+    "topic": "układy równań",
+    "tags": [
+      "kurs",
+      "układy równań"
+    ],
+    "difficulty": 2,
+    "maxPoints": 3,
+    "hint": "Suma kwot wynosi 360 000 zł. Drugie równanie opisz za pomocą podanych procentów.",
+    "type": "input",
+    "inputs": [
+      {
+        "label": "Kwota na sprzęt",
+        "prompt": "Kwota na sprzęt (złote)",
+        "answer": "140000",
+        "math": false,
+        "mathTools": [],
+        "suffix": "zł",
+        "suffixAliases": [
+          "złotych",
+          "złote",
+          "PLN"
+        ],
+        "numericAnswer": true,
+        "inputMode": "decimal"
+      }
+    ],
+    "inputColumns": 1
+  },
+  {
+    "file": "11.webp",
+    "taskNumber": "11",
+    "title": "Lekcja 13 - zadanie 11",
+    "level": "matura_podstawowa",
+    "coursePart": "zadania",
+    "topic": "układy równań",
+    "tags": [
+      "kurs",
+      "układy równań"
+    ],
+    "difficulty": 2,
+    "maxPoints": 3,
+    "hint": "Najpierw oblicz wpływy przed odliczeniem kosztów organizacji.",
+    "type": "input",
+    "inputs": [
+      {
+        "label": "Liczba biletów ulgowych",
+        "prompt": "Liczba biletów ulgowych",
+        "answer": "80",
+        "math": true,
+        "mathTools": [],
+        "inputMode": "numeric"
+      }
+    ],
+    "inputColumns": 1
+  },
+  {
+    "file": "zd1.webp",
+    "taskNumber": "1",
+    "title": "Lekcja 13 - zadanie domowe 1",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "układy równań",
+    "tags": [
+      "kurs",
+      "układy równań"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "hint": "Podstaw x i y do obu równań, pamiętając o kwadracie parametru.",
+    "type": "closed",
+    "options": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "answer": "D"
+  },
+  {
+    "file": "zd2.webp",
+    "taskNumber": "2",
+    "title": "Lekcja 13 - zadanie domowe 2",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "układy równań",
+    "tags": [
+      "kurs",
+      "układy równań"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "hint": "Pomnóż pierwsze równanie przez 2 i porównaj prawe strony.",
+    "type": "input",
+    "inputs": [
+      {
+        "label": "Liczba rozwiązań",
+        "prompt": "Liczba rozwiązań",
+        "answer": "0",
+        "math": false,
+        "mathTools": [],
+        "options": [
+          "0",
+          "1",
+          "nieskończenie wiele"
+        ]
+      }
+    ],
+    "inputColumns": 1
+  },
+  {
+    "file": "zd3.webp",
+    "taskNumber": "3",
+    "title": "Lekcja 13 - zadanie domowe 3",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "układy równań",
+    "tags": [
+      "kurs",
+      "układy równań"
+    ],
+    "difficulty": 2,
+    "maxPoints": 2,
+    "hint": "Wyznacz y z pierwszego równania i podstaw do drugiego.",
+    "type": "input",
+    "inputs": [
+      {
+        "label": "Punkt przecięcia",
+        "prompt": "Punkt przecięcia",
+        "answer": "(3,1)",
+        "math": false,
+        "mathTools": [
+          "fraction",
+          "paren-left",
+          "paren-right"
+        ],
+        "control": "point",
+        "inputMode": "text",
+        "placeholder": "(x, y)"
+      }
+    ],
+    "inputColumns": 1
+  },
+  {
+    "file": "zd4.webp",
+    "taskNumber": "4",
+    "title": "Lekcja 13 - zadanie domowe 4",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "układy równań",
+    "tags": [
+      "kurs",
+      "układy równań"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "hint": "Zakup 12 kajaków uwzględnij wewnątrz nawiasu mnożonego przez 3.",
+    "type": "closed",
+    "options": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "answer": "C"
+  },
+  {
+    "file": "zd5.webp",
+    "taskNumber": "5",
+    "title": "Lekcja 13 - zadanie domowe 5",
+    "level": "matura_podstawowa",
+    "coursePart": "praca_domowa",
+    "topic": "układy równań",
+    "tags": [
+      "kurs",
+      "układy równań"
+    ],
+    "difficulty": 2,
+    "maxPoints": 2,
+    "hint": "Zapisz równanie sumy cen oraz sumy kwot zaoszczędzonych na obniżkach.",
+    "type": "input",
+    "inputs": [
+      {
+        "label": "Cena kurtki",
+        "prompt": "Cena kurtki (złote)",
+        "answer": "500",
+        "math": false,
+        "mathTools": [],
+        "suffix": "zł",
+        "suffixAliases": [
+          "złotych",
+          "złote",
+          "PLN"
+        ],
+        "numericAnswer": true,
+        "inputMode": "decimal"
+      }
+    ],
+    "inputColumns": 1
+  },
+  {
+    "file": "zp1.webp",
+    "taskNumber": "1",
+    "title": "Lekcja 13 - zadanie powtórkowe 1",
+    "level": "matura_podstawowa",
+    "coursePart": "zadania_powtorkowe",
+    "topic": "funkcja kwadratowa",
+    "tags": [
+      "kurs",
+      "funkcja kwadratowa"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "hint": "Oś symetrii leży w połowie między miejscami zerowymi.",
+    "type": "closed",
+    "options": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "answer": "C"
+  },
+  {
+    "file": "zp2.webp",
+    "taskNumber": "2",
+    "title": "Lekcja 13 - zadanie powtórkowe 2",
+    "level": "matura_podstawowa",
+    "coursePart": "zadania_powtorkowe",
+    "topic": "optymalizacja",
+    "tags": [
+      "kurs",
+      "optymalizacja"
+    ],
+    "difficulty": 2,
+    "maxPoints": 2,
+    "hint": "Największe pole przy stałym obwodzie ma kwadrat.",
+    "type": "input",
+    "inputs": [
+      {
+        "label": "Największe pole",
+        "prompt": "Największe pole (metry kwadratowe)",
+        "answer": "144",
+        "math": false,
+        "mathTools": [],
+        "suffix": "m²",
+        "suffixAliases": [
+          "m2",
+          "m^2",
+          "metrów kwadratowych"
+        ],
+        "numericAnswer": true,
+        "inputMode": "decimal"
+      }
+    ],
+    "inputColumns": 1
+  },
+  {
+    "file": "zp3.webp",
+    "taskNumber": "3",
+    "title": "Lekcja 13 - zadanie powtórkowe 3",
+    "level": "matura_podstawowa",
+    "coursePart": "zadania_powtorkowe",
+    "topic": "nierówności",
+    "tags": [
+      "kurs",
+      "nierówności"
+    ],
+    "difficulty": 2,
+    "maxPoints": 2,
+    "hint": "Rozłóż trójmian na czynniki i sprawdź jego znak między miejscami zerowymi.",
+    "type": "input",
+    "inputs": [
+      {
+        "label": "Zbiór rozwiązań",
+        "prompt": "Zbiór rozwiązań",
+        "answer": "[-1/2;3]",
+        "math": false,
+        "mathTools": [
+          "fraction",
+          "paren-left",
+          "paren-right",
+          "bracket-left",
+          "bracket-right",
+          "infinity",
+          "union"
+        ],
+        "control": "interval",
+        "inputMode": "text"
+      }
+    ],
+    "inputColumns": 1
+  },
+  {
+    "file": "zp4.webp",
+    "taskNumber": "4",
+    "title": "Lekcja 13 - zadanie powtórkowe 4",
+    "level": "matura_podstawowa",
+    "coursePart": "zadania_powtorkowe",
+    "topic": "wartość bezwzględna",
+    "tags": [
+      "kurs",
+      "wartość bezwzględna"
+    ],
+    "difficulty": 2,
+    "maxPoints": 1,
+    "hint": "Zapisz podwójną nierówność i policz liczby całkowite w otrzymanym przedziale.",
+    "type": "closed",
+    "options": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "answer": "B"
+  }
+]

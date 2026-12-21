@@ -3,6 +3,17 @@
     if(typeof module==='object'&&module.exports)module.exports=api;else root.DSWhiteboardPointer=api;
 })(typeof window==='object'?window:this,function(){
     'use strict';
+    function clip(from,to,rect){
+        const inside=to.x>=rect.left&&to.x<=rect.right&&to.y>=rect.top&&to.y<=rect.bottom;
+        if(inside)return {point:to,exited:false};
+        const dx=to.x-from.x,dy=to.y-from.y;let t=1;
+        if(to.x<rect.left&&dx<0)t=Math.min(t,(rect.left-from.x)/dx);
+        if(to.x>rect.right&&dx>0)t=Math.min(t,(rect.right-from.x)/dx);
+        if(to.y<rect.top&&dy<0)t=Math.min(t,(rect.top-from.y)/dy);
+        if(to.y>rect.bottom&&dy>0)t=Math.min(t,(rect.bottom-from.y)/dy);
+        t=Math.max(0,Math.min(1,t));
+        return {point:{x:from.x+t*dx,y:from.y+t*dy},exited:true};
+    }
     function create(now=()=>performance.now()){
         let owner=null;
         return {
@@ -24,5 +35,5 @@
             reset(){owner=null;}
         };
     }
-    return {create};
+    return {create,clip};
 });

@@ -1568,7 +1568,7 @@ class SecurityTests(unittest.TestCase):
             other=create_user('new-mp-eo','EO','test-password',level='egzamin_osmoklasisty')
             admin=create_user('new-mp-admin','Admin','test-password',role='admin')
             sh,oh,ah=({'Authorization':'Bearer '+app_module.create_auth_token(user)} for user in (student,other,admin))
-        for directory,stem,count,homework_count in [('lekcja_11','lekcja_11_nierownosci',24,12),('lekcja_12','lekcja_12_wartosc_bezwzgledna',25,11)]:
+        for directory,stem,count,homework_count in [('lekcja_11','lekcja_11_nierownosci',24,12),('lekcja_12','lekcja_12_wartosc_bezwzgledna',25,11),('lekcja_13','lekcja_13_uklady_rownan',20,9)]:
             root='/api/course-assets/mp/'+directory+'/'
             self.assertEqual(self.client.get(root+stem+'.json').status_code,401)
             self.assertEqual(self.client.get(root+stem+'.json',headers=oh).status_code,403)
