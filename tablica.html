@@ -10,7 +10,7 @@
 <link rel="icon" href="img/logo3.png">
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="nav.css?v=20261129-teacher-session">
-<link rel="stylesheet" href="static/whiteboard.css?v=20261220-last-course-task-clock">
+<link rel="stylesheet" href="static/whiteboard.css?v=20261222-tools-calculator">
 <script src="static/security.js?v=20260914-remember" defer></script>
 <script src="static/auth.js?v=20261129-teacher-session" defer></script>
 <script src="static/whiteboard-upload.js?v=20261215-progress" defer></script>
@@ -31,16 +31,19 @@
 <script src="static/whiteboard-geometry.js?v=20261215-heights" defer></script>
 <script src="static/whiteboard-functions.js?v=20261202-ctg" defer></script>
 <script src="static/whiteboard-eraser.js?v=20261129-rotate-presets" defer></script>
-<script src="static/whiteboard-math.js?v=20261128-math" defer></script>
+<script src="static/whiteboard-math.js?v=20261222-math-text" defer></script>
+<script src="static/whiteboard-text.js?v=20261222-math-input" defer></script>
+<script src="static/whiteboard-calculator-state.js?v=20261222-sharing" defer></script>
+<script src="static/whiteboard-toolbar.js?v=20261222-personal" defer></script>
 <script src="static/whiteboard-sheet-search.js?v=20261202" defer></script>
 <script src="static/whiteboard-materials.js?v=20261220-last-course-task" defer></script>
-<script src="static/whiteboard-import.js?v=20261220-paste-queue" defer></script>
+<script src="static/whiteboard-import.js?v=20261222-math-text" defer></script>
 <script src="static/whiteboard-room-picker.js?v=20261203-inline-topic" defer></script>
 <script src="static/whiteboard-calendar.js?v=20261201-homework" defer></script>
 <script src="static/whiteboard-homework.js?v=20261215-previous" defer></script>
 <script src="static/whiteboard-exams.js?v=20261203" defer></script>
 <script src="static/whiteboard-pdf.js?v=20261128-async" defer></script>
-<script src="static/whiteboard.js?v=20261220-last-course-task-clock" defer></script>
+<script src="static/whiteboard.js?v=20261222-tools-calculator" defer></script>
 </head>
 <body>
 <div id="accessGate" class="access-gate" role="status">Sprawdzanie dostępu...</div>
@@ -163,6 +166,7 @@
                 <button class="icon-button" id="insertFormula" data-teacher-tool aria-label="Wzór matematyczny" data-tooltip="Wzór matematyczny"><img src="static/icons/board/sigma.svg" alt=""></button>
             </div>
             </div>
+            <button type="button" class="icon-button customize-toolbar" id="customizeToolbar" aria-label="Dostosuj panel" data-tooltip="Dostosuj panel"><img src="static/icons/board/puzzle.svg" alt=""></button>
         </div>
         <div id="solidSettings" class="solid-settings" aria-label="Oznaczenia figury" hidden>
             <label id="solidRadiusLabel"><input id="solidRadius" type="checkbox" aria-label="Promień"><span>r</span></label>
@@ -190,7 +194,8 @@
                     <button class="icon-button" type="submit" aria-label="Zapisz tekst" data-tooltip="Zapisz tekst (Ctrl/Cmd+Enter)"><img src="static/icons/board/check.svg" alt=""></button>
                     <button class="icon-button" type="button" data-cancel-editor="text" aria-label="Anuluj tekst" data-tooltip="Anuluj (Esc)"><img src="static/icons/board/x.svg" alt=""></button>
                 </div>
-                <textarea id="boardText" rows="1" wrap="off" maxlength="2000" required aria-label="Tekst na tablicy"></textarea>
+                <math-field id="boardText" math-virtual-keyboard-policy="manual" aria-label="Tekst na tablicy"></math-field>
+                <p id="textError" class="panel-error" role="status"></p>
             </form>
         </div>
         <div id="mathEditor" class="inline-editor math-editor" hidden>
@@ -307,6 +312,11 @@
 <div id="boardHologram" class="board-hologram" aria-hidden="true" hidden><img src="img/logo3.png" alt=""></div>
 <input id="imageFile" type="file" accept="image/png,image/jpeg,image/webp,application/pdf,.pdf" hidden>
 <input id="phoneImageFile" type="file" accept="image/png,image/jpeg,image/webp" capture="environment" hidden>
+<dialog id="toolbarSettings" class="toolbar-settings" aria-labelledby="toolbarSettingsTitle">
+    <header><h2 id="toolbarSettingsTitle">Panel narzędzi</h2><button type="button" id="closeToolbarSettings" class="icon-button" aria-label="Zamknij"><img src="static/icons/board/x.svg" alt=""></button></header>
+    <div id="toolbarSettingsItems"></div>
+    <div class="dialog-actions"><button type="button" id="resetToolbar" class="secondary">Przywróć domyślny układ</button></div>
+</dialog>
 <dialog id="boardExamDialog">
     <form id="boardExamForm">
         <h2>Arkusz wykonany na zajęciach</h2>

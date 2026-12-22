@@ -143,7 +143,7 @@ def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
         @board.get("/<board_id>")
         @guard
         def room(user, board_id):
-            authorize_board(user,board_id)
+            authorize_board(user,board_id,lightweight=True)
             after = request.args.get("after", "0")
             if not after.isascii() or not after.isdigit() or len(after) > 6 or int(after) > 200000:
                 raise BoardError("Nieprawidłowa wersja tablicy.")
@@ -179,33 +179,33 @@ def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
         @board.post("/<board_id>/objects")
         @guard
         def object_change(user, board_id):
-            authorize_board(user,board_id)
+            authorize_board(user,board_id,lightweight=True)
             return jsonify(change=save_object(board_id, request.get_json(silent=True)))
 
         @board.post('/<board_id>/move')
         @guard
         def move_selection(user,board_id):
-            authorize_board(user,board_id)
+            authorize_board(user,board_id,lightweight=True)
             request.max_content_length=2*1024*1024
             return jsonify(move_objects(board_id,request.get_json(silent=True)))
 
         @board.post('/<board_id>/style')
         @guard
         def style_selection(user,board_id):
-            authorize_board(user,board_id)
+            authorize_board(user,board_id,lightweight=True)
             request.max_content_length=2*1024*1024
             return jsonify(style_objects(board_id,request.get_json(silent=True)))
 
         @board.post("/<board_id>/calculate")
         @guard
         def calculator(user,board_id):
-            authorize_board(user,board_id)
+            authorize_board(user,board_id,lightweight=True)
             return jsonify(calculate(request.get_json(silent=True)))
 
         @board.post("/<board_id>/presence")
         @guard
         def presence(user, board_id):
-            authorize_board(user,board_id)
+            authorize_board(user,board_id,lightweight=True)
             data = request.get_json(silent=True)
             started=heartbeat(board_id, data.get("client_id") if isinstance(data, dict) else None, user["id"])
             return jsonify(ok=True,members=participants(board_id),lesson_started_at=started)
@@ -213,7 +213,7 @@ def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
         @board.post("/<board_id>/live")
         @guard
         def live(user, board_id):
-            room = authorize_board(user,board_id)
+            room = authorize_board(user,board_id,lightweight=True)
             data=request.get_json(silent=True)
             frames=exchange(board_id,user,data)
             return jsonify(frames=frames,revision=room["revision"],**({'protocol':2} if type(data.get('protocol')) is int and data['protocol']==2 else {}))
@@ -278,7 +278,7 @@ def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
         @board.get("/<board_id>/images/<image_id>")
         @guard
         def download(user, board_id, image_id):
-            authorize_board(user,board_id)
+            authorize_board(user,board_id,lightweight=True)
             image_id = checked_key(image_id)
             image = execute("""SELECT i.mime,i.blob_id,COALESCE(b.data,i.data) AS data FROM wb_images i
                 LEFT JOIN wb_image_blobs b ON b.id=i.blob_id WHERE i.board_id=? AND i.id=?""",(board_id,image_id)).fetchone()

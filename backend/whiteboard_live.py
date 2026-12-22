@@ -69,12 +69,13 @@ def checked_frame(data, board_id, teacher):
     if text is not None:
         if not teacher:raise BoardError('Tylko nauczyciel może udostępniać wpisywany tekst.',403)
         if not isinstance(text,dict) or not isinstance(text.get('object'),dict):raise BoardError('Nieprawidłowy podgląd tekstu.')
-        value=text['object'];raw=value.get('text');base=text.get('base_version',0);source=text.get('source_id')
-        if value.get('type')!='text' or not isinstance(raw,str) or len(raw)>2000 or type(base) is not int or not 0<=base<=1_000_000_000:
+        value=text['object'];formatted=value.get('type')=='formula' and value.get('textMode') is True
+        field='tex' if formatted else 'text';raw=value.get(field);base=text.get('base_version',0);source=text.get('source_id')
+        if (value.get('type')!='text' and not formatted) or not isinstance(raw,str) or len(raw)>(4000 if formatted else 2000) or type(base) is not int or not 0<=base<=1_000_000_000:
             raise BoardError('Nieprawidłowy podgląd tekstu.')
         if (source is None)!=(base==0):raise BoardError('Nieprawidłowa wersja podglądu tekstu.')
         # Empty drafts are valid while deleting; durable text objects must remain nonempty.
-        value=validate_object({**value,'text':raw if raw.strip() else '.'},board_id);value['text']=raw
+        value=validate_object({**value,field:raw if raw.strip() else '.'},board_id);value[field]=raw
         text={'id':checked_key(text.get('id')),'source_id':checked_key(source) if source is not None else None,'base_version':base,'object':value}
     view = data.get("view")
     if view is not None:

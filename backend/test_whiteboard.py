@@ -1054,6 +1054,35 @@ class WhiteboardTests(TestCase):
         for invalid in [[],{**preview,'base_version':True},{**preview,'source_id':'source-text-001'},{**preview,'object':{**preview['object'],'text':'x'*2001}},{**preview,'object':{**preview['object'],'type':'image'}}]:
             with self.subTest(invalid=invalid):self.assertEqual(self.client.post(path+'/live',json={**frame,'text':invalid},headers=self.admin).status_code,400)
 
+    def test_mathematical_text_roundtrips_with_its_editor_mode_and_remains_bounded(self):
+        value={'type':'formula','textMode':True,'tex':r'\begin{gathered}\frac{1}{2}+x^{12}\\y=\sqrt{x}\end{gathered}',
+               'x':200,'y':300,'width':240,'height':100,'fontSize':24,'color':'#202631','stroke':2}
+        response=self.post(self.change(value));self.assertEqual(response.status_code,200,response.get_json())
+        saved=self.client.get(self.path,headers=self.admin).get_json()['changes'][0]
+        self.assertEqual(saved['object'],value)
+        with app.app_context():init_auth_db()
+        self.assertEqual(self.client.get(self.path,headers=self.admin).get_json()['changes'][0]['object'],value)
+        self.assertEqual(self.post(self.change({**value,'tex':'x'*2000})).status_code,200)
+        for invalid in [{**value,'tex':'x'*4001},{**value,'textMode':'true'},{**value,'textMode':1},{**value,'textMode':False,'tex':'x'*1201}]:
+            self.assertEqual(self.post(self.change(invalid)).status_code,400)
+
+    def test_formatted_live_text_is_teacher_only_ephemeral_and_uses_the_same_validated_tex(self):
+        path=self.own_board()
+        value={'type':'formula','textMode':True,'tex':r'\frac{1}{2}+x^2','x':30,'y':60,'width':100,'height':50,'fontSize':24,'color':'#202631','stroke':2}
+        preview={'id':'math-text-001','source_id':None,'base_version':0,'object':value}
+        frame={'client_id':'teacher-math-001','sequence':1,'text':preview}
+        self.assertEqual(self.client.post(path+'/live',json=frame,headers=self.student).status_code,403)
+        self.assertEqual(self.client.post(path+'/live',json=frame,headers=self.admin).status_code,200)
+        peer=self.client.post(path+'/live',json={'client_id':'student-math-001','sequence':1},headers=self.student).get_json()['frames'][0]
+        self.assertEqual(peer['text'],preview)
+        empty={**frame,'sequence':2,'text':{**preview,'object':{**value,'tex':''}}}
+        self.assertEqual(self.client.post(path+'/live',json=empty,headers=self.admin).status_code,200)
+        peer=self.client.post(path+'/live',json={'client_id':'student-math-001','sequence':2},headers=self.student).get_json()['frames'][0]
+        self.assertEqual(peer['text']['object']['tex'],'')
+        saved=self.client.get(path,headers=self.admin).get_json();self.assertEqual(saved['changes'],[]);self.assertEqual(saved['board']['revision'],0)
+        for invalid in [{**value,'textMode':False},{**value,'width':-1},{**value,'tex':'x'*4001}]:
+            self.assertEqual(self.client.post(path+'/live',json={**frame,'sequence':2,'text':{**preview,'object':invalid}},headers=self.admin).status_code,400)
+
     def test_dense_live_ink_preserves_pressure_without_persisting_preview_data(self):
         path=self.own_board()
         value={**self.value(),'smooth':True,'pressure':True,'points':[coordinate for i in range(512) for coordinate in (i,i%31)],

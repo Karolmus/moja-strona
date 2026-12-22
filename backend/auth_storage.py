@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from cryptography.fernet import Fernet, InvalidToken
 from flask import g
 from werkzeug.security import check_password_hash, generate_password_hash
+from database_pool import get_pool, release as release_connection
 
 try:
     import psycopg
@@ -209,7 +210,9 @@ def get_db():
             if psycopg is None:
                 raise RuntimeError("Brakuje pakietu psycopg wymaganego do połączenia z Neon Postgres.")
 
-            g.db = psycopg.connect(database_url(), row_factory=dict_row)
+            pool = get_pool(database_url(), dict_row)
+            g.db = pool.getconn()
+            g.db_pool = pool
         else:
             path = database_path()
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -234,9 +237,13 @@ def execute(sql, values=()):
 
 def close_db(_error=None):
     connection = g.pop("db", None)
+    pool = g.pop('db_pool', None)
 
     if connection is not None:
-        connection.close()
+        if pool is not None:
+            release_connection(pool, connection)
+        else:
+            connection.close()
 
 
 def register_auth_db(app):

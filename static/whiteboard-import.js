@@ -76,7 +76,7 @@
         }
         document.addEventListener('paste',event=>{
             const target=event.target;
-            if(event.defaultPrevented||!available()||document.querySelector('dialog[open]')||target?.isContentEditable||
+            if(event.defaultPrevented||!available()||document.querySelector('dialog[open]')||target?.isContentEditable||target?.closest?.('math-field,.inline-editor')||
                 /^(TEXTAREA|SELECT)$/.test(target?.tagName)||target?.tagName==='INPUT'&&!['range','color','checkbox','radio','button','submit','file'].includes(target.type))return;
             const supported=file=>file&&(file.type.startsWith('image/')||file.type==='application/pdf'||/\.(png|jpe?g|webp|pdf)$/i.test(file.name||''));
             // Clipboard items must be read during the paste event, before waiting for a save.

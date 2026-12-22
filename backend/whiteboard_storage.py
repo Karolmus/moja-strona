@@ -166,7 +166,28 @@ def init_whiteboard_db(db):
 
 
 def object_bucket(object_id):
-    return hashlib.sha256(object_id.encode()).digest()[0]
+    return 256 + (int.from_bytes(hashlib.sha256(object_id.encode()).digest()[:4], 'big') & 0x3fffffff)
+
+
+def object_chunks(board_id, object_ids):
+    candidates={key:tuple(dict.fromkeys((object_bucket(key),hashlib.sha256(key.encode()).digest()[0]))) for key in object_ids}
+    addresses=sorted({bucket for choices in candidates.values() for bucket in choices})
+    loaded={}
+    for start in range(0,len(addresses),500):
+        batch=addresses[start:start+500]
+        for row in execute('SELECT bucket,payload,size FROM wb_chunks WHERE board_id=? AND bucket IN ('+','.join('?' for _ in batch)+')',
+                           (board_id,*batch)):
+            loaded[row['bucket']]={'payload':row['payload'],'size':row['size']}
+    def chunk(bucket):
+        item=loaded.setdefault(bucket,{'size':0,'records':{}})
+        if 'records' not in item:item['records']=decode_block(item.pop('payload'))
+        return item
+    chunks={};locations={}
+    for key,choices in candidates.items():
+        # Existing 256-bucket boards stay readable and editable without a bulk rewrite.
+        bucket=next((bucket for bucket in choices if key in chunk(bucket)['records']),choices[0])
+        chunks[bucket]=chunk(bucket);locations[key]=bucket
+    return chunks,locations
 
 
 def _migrate_board(db, board_id):
@@ -211,6 +232,12 @@ def board_by_id(board_id):
     return board_sizes(row)
 
 
+def board_metadata(board_id):
+    row=execute('SELECT id,owner_id,revision,lesson_started_at FROM wb_boards WHERE id=?',(checked_key(board_id),)).fetchone()
+    if row is None:raise BoardError('Nie znaleziono tablicy.',404)
+    return dict(row)
+
+
 def previous_homework(board):
     row=execute('''SELECT id,title,created_at,homework FROM wb_boards
         WHERE owner_id=? AND (created_at<? OR (created_at=? AND id<?))
@@ -219,7 +246,16 @@ def previous_homework(board):
     return dict(row) if row else None
 
 
-def authorize_board(user, board_id):
+def authorize_board(user, board_id, *, lightweight=False):
+    if lightweight:
+        row=execute('''SELECT b.id,b.owner_id,b.revision,EXISTS (
+            SELECT 1 FROM student_teachers st JOIN users u ON u.id=st.student_id
+            WHERE st.student_id=b.owner_id AND st.teacher_id=? AND u.role='student') AS assigned
+            FROM wb_boards b WHERE b.id=?''',(user['id'],checked_key(board_id))).fetchone()
+        if row is None:raise BoardError('Nie znaleziono tablicy.',404)
+        allowed=user['role']=='admin' or user['role']=='student' and row['owner_id']==user['id'] or user['role']=='teacher' and row['assigned']
+        if not allowed:raise BoardError('Brak dostępu do tej tablicy.',403)
+        return {key:row[key] for key in ['id','owner_id','revision']}
     board = board_by_id(board_id)
     from teaching import can_manage_student
     allowed = user["role"] == "admin" or user["role"] == "student" and board["owner_id"] == user["id"]
@@ -481,9 +517,13 @@ def validate_object(value, board_id):
             result["imageId"] = image_id
         elif kind == "formula":
             tex = value.get("tex")
-            if not isinstance(tex, str) or not tex.strip() or len(tex) > 1200:
-                raise BoardError("Wzór może mieć maksymalnie 1200 znaków.")
+            text_mode=value.get('textMode',False)
+            if type(text_mode) is not bool:raise BoardError('Nieprawidłowy tryb tekstu.')
+            limit=4000 if text_mode else 1200
+            if not isinstance(tex, str) or not tex.strip() or len(tex) > limit:
+                raise BoardError(f'Wzór może mieć maksymalnie {limit} znaków.')
             result.update(tex=tex.strip(), fontSize=number(value.get("fontSize", 32), 12, 96))
+            if text_mode:result['textMode']=True
         elif kind == "diagram":
             if not isinstance(value.get("shape"), str) or value["shape"] not in DIAGRAMS:
                 raise BoardError("Nieprawidłowa figura.")
@@ -686,7 +726,7 @@ def save_object(board_id, data, commit=True):
     expected = data.get("expected_version")
     if isinstance(expected, bool) or not isinstance(expected, int) or not 0 <= expected <= 200000:
         raise BoardError("Nieprawidłowa wersja obiektu.")
-    board_by_id(board_id)
+    board_metadata(board_id)
     value = None if data.get("object") is None else validate_object(data["object"], board_id)
     db = get_db()
     try:
@@ -695,9 +735,8 @@ def save_object(board_id, data, commit=True):
             WHERE id=? AND revision<200000 RETURNING revision,object_count,storage_bytes""", (now_iso(), board_id)).fetchone()
         if room is None:
             raise BoardError("Limit zmian tej tablicy został osiągnięty.", 409)
-        bucket = object_bucket(object_id)
-        chunk = execute("SELECT payload,size FROM wb_chunks WHERE board_id=? AND bucket=?", (board_id, bucket)).fetchone()
-        records = decode_block(chunk["payload"]) if chunk else {}
+        chunks,locations=object_chunks(board_id,[object_id]);bucket=locations[object_id];chunk=chunks[bucket]
+        records = chunk['records']
         previous = records.get(object_id)
         if previous and previous["last_op"] == op_id:
             if commit:
@@ -800,12 +839,9 @@ def update_selection(board_id,data,style_only=False):
     try:
         room=execute('UPDATE wb_boards SET updated_at=updated_at WHERE id=? RETURNING revision,storage_bytes',(board_id,)).fetchone()
         if room is None:raise BoardError('Nie znaleziono tablicy.',404)
-        chunks={};previous=[]
+        chunks,locations=object_chunks(board_id,[key for key,_,_ in items]);previous=[]
         for key,version,operation in items:
-            bucket=object_bucket(key)
-            if bucket not in chunks:
-                chunk=execute('SELECT payload,size FROM wb_chunks WHERE board_id=? AND bucket=?',(board_id,bucket)).fetchone()
-                chunks[bucket]={'records':decode_block(chunk['payload']) if chunk else {},'size':chunk['size'] if chunk else 0}
+            bucket=locations[key]
             record=chunks[bucket]['records'].get(key)
             if not record or not record['object']:raise BoardError('Zaznaczony element został usunięty.',409)
             previous.append((key,version,operation,record))
@@ -838,7 +874,7 @@ def update_selection(board_id,data,style_only=False):
                 if left<-.01 or right>BOARD_WIDTH+.01 or top<min(0,previous_top)-.01:
                     raise BoardError('Zaznaczenie wykracza poza granice tablicy.')
             updated={**record,'object':value,'version':room['revision']+index,'last_op':operation}
-            chunks[object_bucket(key)]['records'][key]=updated
+            chunks[locations[key]]['records'][key]=updated
             changes.append(change_from_record(key,updated))
         packed=[];size=room['storage_bytes']
         for bucket,chunk in chunks.items():
@@ -857,7 +893,7 @@ def update_selection(board_id,data,style_only=False):
 
 
 def heartbeat(board_id, client_id, user_id):
-    board=board_by_id(board_id)
+    board=board_metadata(board_id)
     now = time.time()
     execute("DELETE FROM wb_presence WHERE last_seen<?", (now - 90,))
     execute("""INSERT INTO wb_presence(board_id,client_id,user_id,last_seen) VALUES(?,?,?,?)

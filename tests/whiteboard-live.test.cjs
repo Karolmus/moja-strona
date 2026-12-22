@@ -140,14 +140,16 @@ test('live text uses fast updates while typing, returns to idle and is cleared o
     session.update({text:null});session.close();await new Promise(r=>setImmediate(r));
     assert.equal(calls.at(-1).body.text,null);assert.equal(calls.at(-1).keepalive,true);assert.match(calls.at(-1).path,/text-board\/live$/);assert.equal(timer.size(),0);
 });
-test('teacher text is always broadcast without a checkbox or a stored opt-in preference',()=>{
+test('teacher mathematical text is always broadcast without a checkbox or a stored opt-in preference',async()=>{
     const source=fs.readFileSync('static/whiteboard.js','utf8'),html=fs.readFileSync('tablica.html','utf8'),css=fs.readFileSync('static/whiteboard.css','utf8');
     assert.doesNotMatch(source+html+css,/shareLiveText|dsBoardLiveText|live-text-toggle/);
     const start=source.indexOf('    function publishLiveText('),end=source.indexOf('\n    function ',start+5),calls=[];
-    const fields={textEditor:{hidden:false},boardText:{value:'Tekst w trakcie pisania'},textSize:{value:'24'}};
-    const ctx={isTeacher:true,liveTextId:'draft',editingText:null,textAt:{x:200,y:300},color:'#202631',$:id=>fields[id],live:{update:frame=>calls.push(frame)}};
-    const vm=require('node:vm');vm.createContext(ctx);vm.runInContext(source.slice(start,end),ctx);ctx.publishLiveText();
-    assert.equal(calls[0].text.object.text,'Tekst w trakcie pisania');
+    const fields={textEditor:{hidden:false},boardText:{value:'x^2'},textSize:{value:'24'},textError:{textContent:''}};
+    let timer;const ctx={isTeacher:true,liveTextId:'draft',editingText:null,textAt:{x:200,y:300},color:'#202631',textSequence:0,inlineSession:1,textTimer:null,
+        clearTimeout(){},setTimeout:fn=>{timer=fn;},window:{DSWhiteboardText:{content:tex=>tex,renderTex:tex=>tex},DSWhiteboardMath:{render:async()=>({width:42,height:30})}},
+        textObject:(tex,fontSize,result)=>({type:'formula',textMode:true,tex,fontSize,...result}),$:id=>fields[id],live:{update:frame=>calls.push(frame)}};
+    const vm=require('node:vm');vm.createContext(ctx);vm.runInContext(source.slice(start,end),ctx);ctx.publishLiveText();await timer();
+    assert.equal(calls[0].text.object.tex,'x^2');assert.equal(calls[0].text.object.textMode,true);
     fields.textEditor.hidden=true;ctx.publishLiveText();assert.equal(calls.at(-1).text,null);
     fields.textEditor.hidden=false;ctx.isTeacher=false;ctx.publishLiveText();assert.equal(calls.at(-1).text,null);
 });

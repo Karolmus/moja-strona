@@ -4,7 +4,7 @@
     function ensure(){
         if(loading) return loading;
         loading=new Promise((resolve,reject)=>{
-            window.MathJax={tex:{packages:{'[+]':['ams'],'[-]':['autoload','require','newcommand','configmacros','noundefined']},maxBuffer:3000,maxMacros:1000},
+            window.MathJax={tex:{packages:{'[+]':['ams'],'[-]':['autoload','require','newcommand','configmacros','noundefined']},maxBuffer:6000,maxMacros:1000},
                 svg:{fontCache:'none'},startup:{typeset:false}};
             const script=document.createElement('script');
             script.src=new URL('static/lib/mathjax/tex-svg.js?v=3.2.2',document.baseURI).href;
@@ -42,8 +42,9 @@
         return {svg:output,width:Math.round(width*100)/100,height:Math.round(height*100)/100};
     }
     async function render(tex,fontSize=32,color='#202631'){
-        if(typeof tex!=='string' || !tex.trim() || tex.length>1200 || !/^#[0-9a-f]{6}$/i.test(color)
+        if(typeof tex!=='string' || !tex.trim() || tex.length>4000 || !/^#[0-9a-f]{6}$/i.test(color)
             || !Number.isFinite(fontSize) || fontSize<12 || fontSize>96) throw new Error('Nieprawidłowy wzór.');
+        if(window.DSWhiteboardText)tex=window.DSWhiteboardText.renderTex(tex);
         await ensure();
         const task=sequence.catch(()=>{}).then(async()=>{
             window.MathJax.texReset();

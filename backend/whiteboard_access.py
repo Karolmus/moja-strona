@@ -3,7 +3,7 @@ import hashlib
 import re
 import secrets
 
-from auth_storage import execute, get_db, now_iso, get_user_by_id, encrypt_credential, decrypt_credential
+from auth_storage import execute, get_db, now_iso, encrypt_credential, decrypt_credential
 from whiteboard_storage import BoardError, checked_owner
 
 TOKEN=re.compile(r'^[A-Za-z0-9_-]{43}$')
@@ -29,8 +29,8 @@ def student_link(student_id,rotate=False):
 def user_by_board_link(token):
     if not isinstance(token,str) or not TOKEN.fullmatch(token):
         raise BoardError('Link do tablic jest nieprawidłowy lub został wyłączony.',403)
-    row=execute('SELECT student_id FROM wb_student_links WHERE token_hash=?',(hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
-    user=get_user_by_id(row['student_id']) if row else None
+    user=execute('''SELECT u.id,u.role,u.display_name,u.is_active FROM wb_student_links l
+        JOIN users u ON u.id=l.student_id WHERE l.token_hash=?''',(hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
     if not user or user['role']!='student' or not user['is_active']:
         raise BoardError('Link do tablic jest nieprawidłowy lub został wyłączony.',403)
     return {'id':user['id'],'role':'student','display_name':user['display_name'],'is_active':True,'board_link_access':True}

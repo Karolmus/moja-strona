@@ -55,7 +55,7 @@ async function main(){
             for(let i=1;i<samples.length;i++)assert.ok(samples[i]<samples[i-1]&&samples[i-1]-samples[i]<60,JSON.stringify(samples));
             const settled=await page.evaluate(()=>Konva.stages[0].position());await delay(150);assert.deepEqual(await page.evaluate(()=>Konva.stages[0].position()),settled);
         }
-        await t.bringToFront();await t.locator('#boardCanvas').focus();await t.keyboard.press('t');await t.mouse.click(750,box.y+400);await t.locator('#boardText').fill('tekst');
+        await t.bringToFront();await t.locator('#boardCanvas').focus();await t.keyboard.press('t');await t.mouse.click(750,box.y+400);await t.waitForFunction(()=>document.activeElement?.id==='boardText'&&!document.querySelector('#textEditor').hasAttribute('aria-busy'));await t.keyboard.type('tekst');
         const before=await t.evaluate(()=>Konva.stages[0].position());await t.keyboard.press('ArrowLeft');assert.deepEqual(await t.evaluate(()=>Konva.stages[0].position()),before);
         await t.keyboard.press('Escape');await t.screenshot({path:out+'/whiteboard-clipboard-arrows.png',scale:'css'});
         assert.deepEqual(errors,[]);

@@ -15,6 +15,11 @@ test('eraser coordinates follow rotated images and rotated eraser strokes',()=>{
     const points=E.coordinates(image,e);near(points[0],10);near(points[1],20);near(points[2],50);near(points[3],20);
     assert.equal(E.overlapping(image,[{object:e,order:2}],1).length,1);
 });
+test('rotation follows the pointer without snapping and preserves fractional angles',()=>{
+    const js=fs.readFileSync('static/whiteboard.js','utf8');
+    assert.match(js,/rotateEnabled:true,rotationSnaps:\[\]/);
+    assert.equal(M.rotation(43.27),43.27);assert.equal(M.rotation(-.37),359.63);
+});
 test('right triangle uses a dot inside a true quarter circle, including live nonuniform resizing',()=>{
     for(const [w,h,sx,sy] of [[240,180,1,1],[400,200,2,.5],[24,24,1,1]]){
         const items=G.primitives('right-triangle',w,h,{scaleX:sx,scaleY:sy}),arc=items.find(p=>p.arc),dot=items.find(p=>p.filled),cx=.06*w*sx,cy=.94*h*sy;
