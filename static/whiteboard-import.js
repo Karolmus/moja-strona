@@ -55,6 +55,41 @@
         let image;try{image=await createImageBitmap(file);}catch(_error){throw new Error('Nieprawidłowy plik obrazu.');}
         try{return await compressedCanvas(image,file);}finally{image.close();}
     }
+    function bindClipboard(options){
+        const pending=[];let running=false,timer=null;
+        const available=()=>options.available?options.available():options.ready();
+        async function drain(){
+            if(running)return;
+            running=true;
+            try{
+                while(pending.length){
+                    const entry=pending[0];
+                    if(entry.token!==options.token?.()||!available()){pending.shift();continue;}
+                    if(!options.ready()||document.querySelector('dialog[open]')){
+                        if(timer===null)timer=setTimeout(()=>{timer=null;void drain();},100);
+                        return;
+                    }
+                    pending.shift();
+                    try{await options.insert(entry.file);}catch(error){options.toast(error.message);}
+                }
+            }finally{running=false;}
+        }
+        document.addEventListener('paste',event=>{
+            const target=event.target;
+            if(event.defaultPrevented||!available()||document.querySelector('dialog[open]')||target?.isContentEditable||
+                /^(TEXTAREA|SELECT)$/.test(target?.tagName)||target?.tagName==='INPUT'&&!['range','color','checkbox','radio','button','submit','file'].includes(target.type))return;
+            const supported=file=>file&&(file.type.startsWith('image/')||file.type==='application/pdf'||/\.(png|jpe?g|webp|pdf)$/i.test(file.name||''));
+            // Clipboard items must be read during the paste event, before waiting for a save.
+            const file=[...(event.clipboardData?.items||[])].filter(item=>item.kind==='file').map(item=>item.getAsFile()).find(supported)||
+                [...(event.clipboardData?.files||[])].find(supported);
+            if(!file)return;
+            event.preventDefault();
+            if(pending.length>=8){options.toast('Poczekaj na wklejenie poprzednich obrazów.');return;}
+            pending.push({file,token:options.token?.()});
+            if(!options.ready()||running)options.toast('Obraz czeka na wklejenie.');
+            void drain();
+        });
+    }
     function bind(options){
         const $=id=>document.getElementById(id),dialog=$('importPdfDialog');
         let loading=null,doc=null,renderTask=null,token=null,busy=false,running=false,cancelled=false,session=0;
@@ -206,11 +241,7 @@
         $('insertPhonePhoto').addEventListener('click',()=>{if(options.ready())$('phoneImageFile').click();});
         $('phoneImageFile').addEventListener('change',event=>{void insert(event.target.files[0]);event.target.value='';});
         $('imageFile').addEventListener('change',event=>{void insert(event.target.files[0]);event.target.value='';});
-        document.addEventListener('paste',event=>{
-            if(!options.ready()||document.querySelector('dialog[open]')||event.target.isContentEditable||/INPUT|TEXTAREA/.test(event.target.tagName))return;
-            const item=[...(event.clipboardData?.items||[])].find(item=>item.kind==='file'&&(item.type.startsWith('image/')||item.type==='application/pdf'));
-            if(item){event.preventDefault();void insert(item.getAsFile());}
-        });
+        bindClipboard({...options,insert});
         let dropping=false;
         $('boardCanvas').addEventListener('dragover',event=>{
             event.preventDefault();
@@ -231,5 +262,5 @@
         document.addEventListener('dragend',()=>{if(!dropping)options.previewDrop?.(null);});
         return {close};
     }
-    return {pages,selectionText,pageSize,compress,compressedCanvas,bind};
+    return {pages,selectionText,pageSize,compress,compressedCanvas,bindClipboard,bind};
 });

@@ -69,3 +69,56 @@ test('drop coordinates include the canvas offset, camera position, zoom and CSS 
     }
     assert.equal(flushed,9);
 });
+
+function clipboardApp(){
+    let ready=true,available=true,token=1,modal=false,insert=async()=>{};
+    const listeners=new Map(),timers=new Map(),inserted=[],messages=[];let timerId=0;
+    const document={addEventListener:(type,fn)=>listeners.set(type,fn),querySelector:()=>modal?{}:null};
+    const ctx={module:{exports:{}},document,setTimeout:fn=>{timers.set(++timerId,fn);return timerId;}};
+    vm.runInNewContext(fs.readFileSync('static/whiteboard-import.js','utf8'),ctx);
+    ctx.module.exports.bindClipboard({ready:()=>ready,available:()=>available,token:()=>token,insert:async file=>{inserted.push(file);await insert(file);},toast:message=>messages.push(message)});
+    const file={type:'image/png',name:'image.png'};
+    const paste=(data={items:[{kind:'file',getAsFile:()=>file}]},target={tagName:'DIV'},extra={})=>{
+        const event={target,clipboardData:data,prevented:false,preventDefault(){this.prevented=true;},...extra};listeners.get('paste')(event);return event;
+    };
+    const flush=()=>new Promise(resolve=>setImmediate(resolve));
+    return {file,paste,inserted,messages,timers,flush,setReady:value=>ready=value,setAvailable:value=>available=value,setToken:value=>token=value,setModal:value=>modal=value,setInsert:value=>insert=value,
+        async tick(){const jobs=[...timers.values()];timers.clear();for(const job of jobs)job();await flush();}};
+}
+test('paste snapshots the image immediately and waits for pending saves instead of losing it',async()=>{
+    const app=clipboardApp();app.setReady(false);let active=true,reads=0;
+    const event=app.paste({items:[{kind:'file',getAsFile:()=>{reads++;assert.ok(active);return app.file;}}]});active=false;
+    assert.ok(event.prevented);assert.equal(reads,1);assert.equal(app.inserted.length,0);assert.equal(app.timers.size,1);
+    await app.tick();assert.equal(app.inserted.length,0);app.setReady(true);await app.tick();
+    assert.deepEqual(app.inserted,[app.file]);assert.equal(reads,1);assert.equal(app.timers.size,0);
+});
+test('pasting several images serializes uploads and retains each paste exactly once',async()=>{
+    const app=clipboardApp();let release;app.setInsert(()=>new Promise(resolve=>release=resolve));
+    app.paste();app.paste();app.paste();assert.equal(app.inserted.length,1);
+    release();await app.flush();assert.equal(app.inserted.length,2);
+    release();await app.flush();assert.equal(app.inserted.length,3);release();await app.flush();
+    assert.equal(app.inserted.length,3);
+});
+test('queued clipboard images cannot end up on a different board or on the calendar',async()=>{
+    for(const cancel of [app=>app.setToken(2),app=>app.setAvailable(false)]){
+        const app=clipboardApp();app.setReady(false);app.paste();cancel(app);app.setReady(true);await app.tick();
+        assert.equal(app.inserted.length,0);assert.equal(app.timers.size,0);
+    }
+});
+test('paste accepts the files fallback and a focused slider without interfering with text editing',async()=>{
+    const app=clipboardApp(),data={items:[{kind:'file',getAsFile:()=>null}],files:[app.file]};
+    assert.ok(app.paste(data,{tagName:'INPUT',type:'range'}).prevented);await app.flush();assert.equal(app.inserted.length,1);
+    for(const target of [{tagName:'INPUT',type:'text'},{tagName:'INPUT',type:'number'},{tagName:'TEXTAREA'},{tagName:'SELECT'},{tagName:'SPAN',isContentEditable:true}])assert.equal(app.paste(data,target).prevented,false);
+    assert.equal(app.paste({items:[],files:[]}).prevented,false);
+    assert.equal(app.paste(data,{tagName:'DIV'},{defaultPrevented:true}).prevented,false);
+    app.setModal(true);assert.equal(app.paste(data).prevented,false);assert.equal(app.inserted.length,1);
+});
+test('clipboard queue waits for dialogs to close and continues after an upload error',async()=>{
+    const app=clipboardApp();app.setReady(false);app.paste();app.setReady(true);app.setModal(true);await app.tick();assert.equal(app.inserted.length,0);
+    app.setModal(false);app.setInsert(async()=>{throw new Error('test upload failure');});await app.tick();assert.ok(app.messages.includes('test upload failure'));
+    app.setInsert(async()=>{});app.paste();await app.flush();assert.equal(app.inserted.length,2);
+});
+test('clipboard queue is bounded during an unavailable connection',async()=>{
+    const app=clipboardApp();app.setReady(false);for(let i=0;i<20;i++)app.paste();assert.equal(app.timers.size,1);
+    app.setReady(true);await app.tick();assert.equal(app.inserted.length,8);assert.equal(app.timers.size,0);
+});

@@ -39,7 +39,7 @@ test('a late iframe restore or dialog close event cannot blank a reopened studen
 test('P summons once per press, without overriding typing, dialogs or Ctrl/Cmd+P',()=>{
     const first=source.indexOf('        document.addEventListener("keydown",event=>{'),last=source.indexOf('        document.addEventListener("keyup"',first);
     let handler,calls=0,prevented=0,dialogOpen=false;
-    const ctx={stopped:false,switchingStudent:false,$:()=>({hidden:true}),document:{querySelector:()=>dialogOpen?{}:null,addEventListener:(_type,fn)=>{handler=fn;}},summonStudent:()=>{calls++;},toolKeys:{}};
+    const ctx={stopped:false,switchingStudent:false,$:()=>({hidden:true}),document:{querySelector:()=>dialogOpen?{}:null,addEventListener:(_type,fn)=>{handler=fn;}},arrowPan:{stop(){}},panWithArrow:()=>false,summonStudent:()=>{calls++;},toolKeys:{}};
     vm.createContext(ctx);vm.runInContext(source.slice(first,last),ctx);
     const event=override=>({key:'p',code:'KeyP',repeat:false,ctrlKey:false,metaKey:false,altKey:false,preventDefault(){prevented++;},target:{tagName:'DIV',isContentEditable:false,closest:()=>null},...override});
     handler(event());handler(event({key:'P'}));assert.equal(calls,2);assert.equal(prevented,2);

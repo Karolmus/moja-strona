@@ -26,7 +26,7 @@
         let searchTimer,searchVersion=0,searchMatches=[],searchIndex=-1;
         let cleanup=Promise.resolve();
         let taskVersion=0,previewUrls=[];
-        let lessonVersion=0;
+        let lessonVersion=0,lastTaskVersion=0;
         let examCatalog=null,examCatalogRequest,examVersion=0,sourceReady=false,importBusy=false;
         let sheetSource='wzory_matura.pdf';
         const message=text=>{$('sheetMessage').textContent=text;};
@@ -50,6 +50,8 @@
             $('lessonFields').hidden=source!=='lesson';$('examFields').hidden=source!=='exam';
             $('studentTaskList').hidden=source==='lesson'||source==='exam';
             $('loadLesson').textContent=source==='lesson'||source==='exam'?'Wstaw zadania':'Wstaw zaznaczone';
+            clearLastTask();
+            if(source==='lesson')void loadLastTask();
             if(source==='exam'){await loadExams();return;}
             if(source!=='lesson'){await loadStudentTasks();return;}
             if(catalog){await fillRange();return;}
@@ -86,6 +88,22 @@
                 setReady(Boolean(result.tasks.length));
             }catch(error){if(version===lessonVersion)$('lessonMessage').textContent=error.message;}
         }
+        function clearLastTask(){
+            lastTaskVersion++;$('lastLessonTask').hidden=true;$('lastLessonTaskTitle').textContent='';$('lastLessonTaskBoard').textContent='';
+        }
+        async function loadLastTask(){
+            clearLastTask();const version=lastTaskVersion,board=options.board?.(),owner=options.owner(),course=$('lessonCourse').value;
+            if(!board||!owner)return;
+            try{
+                const result=await options.request(options.endpoint()+'/last-lesson-task?'+new URLSearchParams({course}));
+                if(version!==lastTaskVersion||options.board()!==board||options.owner()!==owner||$('materialSource').value!=='lesson'||$('lessonCourse').value!==course)return;
+                const task=result.task;if(!task)return;
+                $('lastLessonTaskTitle').textContent=`${course.toUpperCase()} · ${task.title}`;
+                const date=new Date(task.created_at),when=Number.isFinite(date.getTime())?date.toLocaleDateString('pl-PL',{timeZone:'Europe/Warsaw'}):'';
+                $('lastLessonTaskBoard').textContent=[task.board_title,when].filter(Boolean).join(' · ');
+                $('lastLessonTask').hidden=false;
+            }catch(_error){/* The optional hint must not block task selection. */}
+        }
         async function loadExams(){
             const version=++examVersion;setReady(false);$('examSource').disabled=true;
             try{
@@ -116,7 +134,7 @@
         $('showLessons').addEventListener('click',()=>materials('lesson'));
         $('showExams').addEventListener('click',()=>materials('exam'));
         $('closeLessons').addEventListener('click',()=>setOpen(false));
-        $('lessonCourse').addEventListener('change',()=>{if(catalog)fillLessons();else void prepareSource();});$('lessonNumber').addEventListener('change',fillSections);
+        $('lessonCourse').addEventListener('change',()=>{if(catalog){fillLessons();void loadLastTask();}else void prepareSource();});$('lessonNumber').addEventListener('change',fillSections);
         $('lessonSection').addEventListener('change',fillRange);
         $('examLevel').addEventListener('change',loadExams);$('examSource').addEventListener('change',fillExamRange);
         for(const prefix of ['lesson','exam']){
@@ -135,6 +153,7 @@
                     :await options.importTasks({kind:source,task_ids:[...$('studentTaskList').querySelectorAll('input:checked')].map(input=>input.value),at});
                 const count=result.changes?.filter(change=>change.object?.type==='header').length??result.count;
                 if(source===$('materialSource').value)$('lessonMessage').textContent=count?`Wstawiono: ${count}`:'Te zadania są już na tablicy.';
+                if(source==='lesson'&&source===$('materialSource').value)void loadLastTask();
                 if(count){options.resetPoint();pointChanged();}
             } catch(error){if(source===$('materialSource').value)$('lessonMessage').textContent=error.message;}
             finally {importBusy=false;setReady(sourceReady);}
@@ -408,7 +427,7 @@
             const previous=loadingTask;loadingTask=doc=null;cleanup=cleanup.then(()=>previous?.destroy()).catch(()=>{});
             $('sheetCrop').setAttribute('aria-pressed','false');$('sheetPages').dataset.cropping='false';
         });
-        return {pointChanged,setOpen,reset(){clearStudentTasks();pointChanged();$('lessonMessage').textContent='';if(!$('lessonPanel').hidden)void prepareSource();}};
+        return {pointChanged,setOpen,reset(){clearLastTask();clearStudentTasks();pointChanged();$('lessonMessage').textContent='';if(!$('lessonPanel').hidden)void prepareSource();}};
     }
     window.DSWhiteboardMaterials={bind,sourceCrop};
 })();

@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const source=fs.readFileSync('static/whiteboard.js','utf8'),html=fs.readFileSync('tablica.html','utf8');
 function clock(isTeacher){
     let now='2026-11-29T08:07:06Z',tick;const element={hidden:true,textContent:''},events={};
-    const elements={boardClock:element,teacherClock:{textContent:''},boardStopwatch:{hidden:true},boardStopwatchValue:{textContent:''},boardApp:{dataset:{view:'board'}}};
+    const elements={boardClock:element,teacherClock:{textContent:'',dataset:{}},boardStopwatch:{hidden:true},boardStopwatchValue:{textContent:''},boardApp:{dataset:{view:'board'}}};
     class FakeDate extends Date{constructor(){super(now);}}
     const ctx={isTeacher,boardId:'sample',lessonStartedAt:'2026-11-29T08:00:00Z',$:id=>elements[id],Intl,Date:FakeDate,document:{hidden:false,addEventListener:(name,fn)=>{events[name]=fn;}},setInterval:(fn,delay)=>{assert.equal(delay,1000);tick=fn;}};
     vm.createContext(ctx);const start=source.indexOf('    function startClock('),end=source.indexOf('\n    async function boot',start);
@@ -24,4 +24,23 @@ test('clock uses current Warsaw time after backgrounding rather than accumulatin
     staff.ctx.document.hidden=false;staff.events.visibilitychange();assert.equal(staff.element.textContent,'23:59:59');
     staff.setNow('2026-07-01T22:00:00Z');staff.tick();assert.equal(staff.element.textContent,'00:00:00');
     assert.equal(staff.element.dateTime,'2026-07-01T22:00:00.000Z');
+});
+test('only the teacher current-time clock highlights for minute 55, then resets at minute 56',()=>{
+    for(const summer of [false,true]){
+        const staff=clock(true),student=clock(false),hour=summer?'12':'13',day=summer?'2026-07-01':'2026-11-29';
+        for(const [minute,second,expected] of [['54','59','false'],['55','00','true'],['55','59','true'],['56','00','false'],['59','59','false']]){
+            const stamp=`${day}T${hour}:${minute}:${second}Z`;
+            staff.setNow(stamp);staff.tick();student.setNow(stamp);student.tick();
+            assert.equal(staff.elements.teacherClock.dataset.hourEnd,expected,stamp);
+            assert.equal(student.elements.teacherClock.dataset.hourEnd,'false');assert.equal(student.element.dataset,undefined);
+        }
+    }
+    const css=fs.readFileSync('static/whiteboard.css','utf8');
+    assert.match(css,/\.board-stopwatch \.board-teacher-clock\[data-hour-end="true"\][^}]+color:#b42336/);
+    assert.match(css,/:root\[data-board-theme="dark"\] #teacherClock\[data-hour-end="true"\]/);
+});
+test('returning from a background tab recomputes the minute-55 highlight',()=>{
+    const staff=clock(true);staff.ctx.document.hidden=true;staff.setNow('2026-11-29T13:55:01Z');staff.tick();assert.equal(staff.elements.teacherClock.dataset.hourEnd,'false');
+    staff.ctx.document.hidden=false;staff.events.visibilitychange();assert.equal(staff.elements.teacherClock.dataset.hourEnd,'true');
+    staff.setNow('2026-11-29T13:56:00Z');staff.tick();assert.equal(staff.elements.teacherClock.dataset.hourEnd,'false');
 });

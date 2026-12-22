@@ -9940,8 +9940,10 @@ function parseRealAnswerSet(value){
     const ranges = [];
     for(const part of text.split(/∪|U/i)){
         if(!part) return null;
-        if(part.startsWith("{") && part.endsWith("}")){
-            const points = values(part.slice(1, -1));
+        const braces = part.startsWith("{") && part.endsWith("}");
+        const barePoints = part.includes(";") ? values(part) : null;
+        if(braces || (barePoints?.length > 1 && barePoints.every(Number.isFinite))){
+            const points = braces ? values(part.slice(1, -1)) : barePoints;
             if(!points || points.some(point => !Number.isFinite(point))) return null;
             ranges.push(...points.map(point => [point, point, true, true]));
         } else if(/^[[(]/.test(part) && /[\])]$/.test(part)){
@@ -10003,14 +10005,18 @@ function isInputFieldAnswerCorrect(value, field){
     }
     if(field.control === "interval"){
         const submitted = parseRealAnswerSet(value);
-        return submitted !== null && field.answers.some(answer => {
+        return field.answers.some(answer => {
             const expected = parseRealAnswerSet(answer);
-            return expected !== null && submitted.length === expected.length && submitted.every((range, index) =>
+            const matches = candidate => expected !== null && candidate !== null && candidate.length === expected.length && candidate.every((range, index) =>
                 range.every((endpoint, side) => typeof endpoint === "boolean"
                     ? endpoint === expected[index][side]
                     : endpoint === expected[index][side] || (Number.isFinite(endpoint) &&
                         Number.isFinite(expected[index][side]) && Math.abs(endpoint - expected[index][side]) < 1e-10))
             );
+            if(matches(submitted)) return true;
+            if(!String(value).includes(",") || !expected?.every(range => Number.isFinite(range[0]) && range[0] === range[1]) ||
+                submitted?.some(range => range[0] !== range[1])) return false;
+            return matches(parseRealAnswerSet(`{${value}}`));
         });
     }
     if(field.control === "set"){

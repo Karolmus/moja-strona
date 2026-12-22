@@ -43,7 +43,7 @@
     let gesture = null, draft = null, pinch = null, ignoreTouch = false, spaceHeld = false;
     let sending = false, polling = false, stopped = false, online = true, uploads = 0;
     let pollTimer, retryTimer, toastTimer, lastHeartbeat = 0, emptyPolls = 0;
-    let historyRepeat;
+    let historyRepeat,arrowPan;
     let textAt = null, editingText = null,liveTextId=null;
     let draftFrame=0, pointerFrame=0, viewFrame=0, mathTimer, mathSequence=0, mathPreviewUrl=null, editingFormula=null, mathAt=null;
     let currentUser, isTeacher=false, ownerId=null, students=[], rooms=[], exporting=false, arithmeticLoading;
@@ -179,6 +179,7 @@
     function lockAccess(message,boards=false){
         stopped = true;
         historyRepeat?.stop();
+        arrowPan?.stop();
         live?.close();
         clearInterval(libraryTimer);
         clearTimeout(pollTimer);
@@ -2477,6 +2478,7 @@
 
     async function loadBoard(next){
         if(dirty()||gesture||pinch){ toast("Poczekaj na zapisanie zmian."); return; }
+        arrowPan?.stop();
         rememberBoardView();viewReady=false;
         openingView=viewMemory.open(currentUser.id,next);
         creatingBoard=false;
@@ -2538,6 +2540,7 @@
         url.searchParams.delete('new');
         if(boardId)url.searchParams.set("board",boardId);else url.searchParams.delete('board');
         history.replaceState(null,"",url);
+        if(next)stage.container().focus({preventScroll:true});
         await poll();
         if(next&&!stopped)void homeworkPanel?.loadPrevious();
         await backupPrompt();
@@ -3169,6 +3172,16 @@
             return Boolean(boardId&&!stopped&&!switchingStudent&&!document.hidden&&$("boardLibrary").hidden&&$("boardPickerMenu").hidden&&!document.querySelector('dialog[open]')
                 &&!target?.isContentEditable&&!/INPUT|TEXTAREA|SELECT/.test(target?.tagName)&&!target?.closest('.shared-calculator,.inline-editor,#studentList,#boardTabs'));
         });
+        arrowPan=window.DSWhiteboardView.arrows({
+            move:(x,y)=>{stage.position({x:stage.x()-x,y:stage.y()-y});updateView();},
+            allowed:()=>{
+                const target=document.activeElement;
+                return Boolean(boardId&&viewReady&&!stopped&&!switchingStudent&&!exporting&&!gesture&&!pinch&&!document.hidden&&$("boardLibrary").hidden&&$("boardPickerMenu").hidden&&!document.querySelector('dialog[open]')
+                    &&!target?.isContentEditable&&!/INPUT|TEXTAREA|SELECT/.test(target?.tagName)&&!target?.closest('.shared-calculator,.inline-editor,#studentList,#boardTabs'));
+            }
+        });
+        document.addEventListener('pointerdown',()=>arrowPan.stop(),{capture:true});
+        window.addEventListener('wheel',()=>arrowPan.stop(),{passive:true});
         buildMathTools();
         buildChemistryTools();
         setTheme(darkTheme);
@@ -3272,7 +3285,7 @@
             const key=id();commit(key,{type:'calculator',x:round(center.x-124),y:Math.max(boardTop,round(center.y-181)),width:248,height:362,color:'#202631',stroke:2,expression:'',result:''});
             calculators.get(key)?.focus({preventScroll:true});
         });
-        materialPanel=window.DSWhiteboardMaterials.bind({request,importLesson,insertImage,endpoint,
+        materialPanel=window.DSWhiteboardMaterials.bind({request,importLesson,insertImage,endpoint,board:()=>boardId,
             importExam:data=>importBoardTasks('exam-tasks',data),
             owner:()=>ownerId,point:()=>materialPoint,importTasks:data=>importBoardTasks('student-tasks',data),
             choosePoint:()=>{if(!prepareInline())return false;materialPreviousTool=tool;placingMaterial=true;setTool('hand');materialPanel.setOpen(false);stage.container().style.cursor='crosshair';return true;},
@@ -3406,7 +3419,8 @@
             finally {submit.disabled=false;}
         });
         window.DSWhiteboardImport.bind({insert:insertImage,token:()=>generation,
-            ready:()=>Boolean(boardId&&!stopped&&!dirty()&&!switchingStudent&&!$("boardApp").hidden&&!$("workspace").hidden&&!exporting),
+            available:()=>Boolean(boardId&&!stopped&&!$("boardApp").hidden&&!$("workspace").hidden),
+            ready:()=>Boolean(boardId&&viewReady&&!stopped&&!dirty()&&!gesture&&!pinch&&!switchingStudent&&!$("boardApp").hidden&&!$("workspace").hidden&&!exporting),
             dropPoint:event=>{
                 if(viewFrame)updateView();
                 const rect=stage.container().getBoundingClientRect();
@@ -3430,8 +3444,10 @@
         $("discardBackup").addEventListener('click',async()=>{try{const session=await backupReady;await session?.discard();await backupPrompt();}catch(error){backupError(error);}});
         window.addEventListener('keydown',constrainLine);window.addEventListener('keyup',constrainLine);
         document.addEventListener("keydown",event=>{
+            if(event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)arrowPan.stop();
             if(event.key==='Escape'&&!$("studentLinkMenu").hidden){event.preventDefault();$("studentLinkMenu").hidden=true;$("shareBoard").setAttribute('aria-expanded','false');$("shareBoard").focus();return;}
             if(stopped ||switchingStudent||!$("boardLibrary").hidden||!$("boardPickerMenu").hidden|| document.querySelector("dialog[open]") || event.target.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(event.target.tagName)||event.target.closest('.shared-calculator,.inline-editor,#studentList,#boardTabs')) return;
+            if(panWithArrow(event))return;
             if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==='a'){event.preventDefault();selectAll();return;}
             if(event.code==="Space"){event.preventDefault();spaceHeld=true;}
             if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==="z"){
@@ -3454,15 +3470,22 @@
                 if(next){event.preventDefault();finishDrawing(true);if(next==='line')document.querySelector('[data-line-style="solid"]').click();chooseTool(next);toggleGeometry(false);}
             }
         });
-        document.addEventListener("keyup",event=>{if(event.code==="Space")spaceHeld=false;if(['z','Control','Meta','Shift'].includes(event.key)||event.code==='KeyZ')historyRepeat.stop();});
-        window.addEventListener("blur",()=>{historyRepeat.stop();spaceHeld=false;finishDrawing(true);flushGraphClicks();lastPointer=null;lastPointerScreen=null;$("localBoardCursor").hidden=true;live?.update({pointer:null});});
-        window.addEventListener('pagehide',()=>{historyRepeat.stop();rememberBoardView();viewMemory.flush();});
+        document.addEventListener("keyup",event=>{arrowPan.release(event.key);if(event.code==="Space")spaceHeld=false;if(['z','Control','Meta','Shift'].includes(event.key)||event.code==='KeyZ')historyRepeat.stop();});
+        window.addEventListener("blur",()=>{historyRepeat.stop();arrowPan.stop();spaceHeld=false;finishDrawing(true);flushGraphClicks();lastPointer=null;lastPointerScreen=null;$("localBoardCursor").hidden=true;live?.update({pointer:null});});
+        window.addEventListener('pagehide',()=>{historyRepeat.stop();arrowPan.stop();rememberBoardView();viewMemory.flush();});
         window.addEventListener("beforeunload",event=>{rememberBoardView();viewMemory.flush();if(dirty()){event.preventDefault();event.returnValue="";}});
         document.addEventListener("visibilitychange",()=>{
-            if(document.hidden){historyRepeat.stop();rememberBoardView();viewMemory.flush();clearTimeout(pollTimer);finishDrawing(true);flushGraphClicks();lastPointer=null;lastPointerScreen=null;$("localBoardCursor").hidden=true;live?.update({pointer:null});}
+            if(document.hidden){historyRepeat.stop();arrowPan.stop();rememberBoardView();viewMemory.flush();clearTimeout(pollTimer);finishDrawing(true);flushGraphClicks();lastPointer=null;lastPointerScreen=null;$("localBoardCursor").hidden=true;live?.update({pointer:null});}
             else {if(!$("boardLibrary").hidden)refreshLibrary();else{poll();live?.resume();}}
         });
         window.addEventListener("online",()=>{poll();drain();});
+    }
+
+    function panWithArrow(event){
+        if(!/^Arrow(Left|Right|Up|Down)$/.test(event.key)||event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||!boardId||!viewReady||exporting||gesture||pinch)return false;
+        event.preventDefault();
+        if(!event.repeat){stopFollowing();fitReturn=null;setFitLabel(false);arrowPan.press(event.key);}
+        return true;
     }
 
     function startClock(){
@@ -3473,6 +3496,8 @@
             clock.hidden=isTeacher;
             if(!isTeacher&&clock.textContent!==text){clock.textContent=text;clock.dateTime=now.toISOString();}
             if(isTeacher&&teacherClock.textContent!==text){teacherClock.textContent=text;teacherClock.dateTime=now.toISOString();}
+            const hourEnd=isTeacher&&text.split(':')[1]==='55';
+            if(teacherClock.dataset.hourEnd!==String(hourEnd))teacherClock.dataset.hourEnd=String(hourEnd);
             const stopwatch=$("boardStopwatch"),value=$("boardStopwatchValue");
             stopwatch.hidden=!isTeacher||!boardId||$("boardApp").dataset.view==='library';
             const started=Date.parse(lessonStartedAt),elapsed=Number.isFinite(started)?Math.max(0,Math.floor((now.getTime()-started)/1000)):0;

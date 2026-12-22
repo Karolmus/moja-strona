@@ -381,6 +381,72 @@ class WhiteboardTests(TestCase):
         self.assertEqual(edge.get_json()['changes'][0]['object']['x'],5880)
         self.assertEqual(self.client.post(own+'/lessons',json={**args,'at':{'x':5881,'y':0}},headers=self.admin).status_code,400)
 
+    def test_last_course_task_uses_existing_imports_and_creation_order_not_later_edits(self):
+        own=self.own_board()
+        query=own+'/last-lesson-task?course=mp'
+        self.assertIsNone(self.client.get(query,headers=self.admin).get_json()['task'])
+        data={'course':'mp','lesson':10,'section':'zadania','from_file':'2.webp','to_file':'3.webp'}
+        tasks=self.client.get('/api/boards/lessons/tasks?course=mp&lesson=10&section=zadania',headers=self.admin).get_json()['tasks']
+        data.update(from_file=tasks[1]['file'],to_file=tasks[2]['file'])
+        imported=self.client.post(own+'/lessons',headers=self.admin,json=data).get_json()
+        hint=self.client.get(query,headers=self.admin).get_json()['task']
+        self.assertEqual((hint['course'],hint['lesson'],hint['section'],hint['file']),('mp',10,'zadania',tasks[2]['file']))
+        self.assertEqual(hint['title'],[row['object']['title'] for row in imported['changes'] if row['object']['type']=='header'][-1])
+        image=next(row for row in imported['changes'] if row['object']['type']=='image')
+        changed=self.client.post(own+'/objects',headers=self.admin,json=self.change({**image['object'],'x':280},image['id'],image['version'])).get_json()
+        self.assertIn('change',changed)
+        self.assertEqual(self.client.get(query,headers=self.admin).get_json()['task']['file'],tasks[2]['file'])
+        self.client.post(own+'/lessons',headers=self.admin,json={**data,'from_file':tasks[1]['file'],'to_file':tasks[1]['file']})
+        self.assertEqual(self.client.get(query,headers=self.admin).get_json()['task']['file'],tasks[2]['file'])
+        with app.app_context():init_auth_db()
+        self.assertEqual(self.client.get(query,headers=self.admin).get_json()['task']['file'],tasks[2]['file'])
+        self.assertNotIn('last_lesson_task',self.client.get(own,headers=self.student).get_json())
+
+    def test_last_course_task_is_scoped_to_the_student_course_and_current_or_previous_boards(self):
+        old=self.own_board();key=old.rsplit('/',1)[1]
+        for course in ['mp','eo']:
+            files=self.client.get(f'/api/boards/lessons/tasks?course={course}&lesson=1&section=zadania',headers=self.admin).get_json()['tasks']
+            response=self.client.post(old+'/lessons',headers=self.admin,json={'course':course,'lesson':1,'from_file':files[0]['file'],'to_file':files[0]['file']})
+            self.assertEqual(response.status_code,200,response.get_json())
+        current=self.own_board();current_key=current.rsplit('/',1)[1]
+        future=self.own_board();future_key=future.rsplit('/',1)[1]
+        self.client.post(future+'/lessons',headers=self.admin,json={'course':'mp','lesson':2,'from_file':'1.png','to_file':'1.png'})
+        self.client.post(self.path+'/lessons',headers=self.admin,json={'course':'mp','lesson':3,'from_file':'1.png','to_file':'1.png'})
+        with sqlite3.connect(TEST_DB) as db:
+            for board_id,stamp in [(key,'2026-01-01'),(current_key,'2026-01-02'),(future_key,'2026-01-03')]:
+                db.execute('UPDATE wb_boards SET created_at=? WHERE id=?',(stamp+'T10:00:00+00:00',board_id))
+        from teaching import assign_student
+        with app.app_context():
+            tutor=create_user('last-task-tutor-'+secrets.token_hex(4),'Nauczyciel','test-password',role='teacher')
+            assign_student(self.student_id,tutor['id'])
+            teacher={'Authorization':'Bearer '+app_module.create_auth_token(tutor)}
+        for course in ['mp','eo']:
+            response=self.client.get(current+'/last-lesson-task?course='+course,headers=teacher)
+            self.assertEqual(response.status_code,200,response.get_json())
+            hint=response.get_json()['task'];self.assertEqual((hint['board_id'],hint['course'],hint['lesson']),(key,course,1))
+        self.assertEqual(self.client.get(self.path+'/last-lesson-task?course=mp',headers=teacher).status_code,403)
+        for headers,status in [({},401),(self.student,403)]:
+            self.assertEqual(self.client.get(current+'/last-lesson-task?course=mp',headers=headers).status_code,status)
+        link=self.client.post(f'/api/boards/students/{self.student_id}/access-link',headers=self.admin,json={}).get_json()['token']
+        self.assertEqual(self.client.get(current+'/last-lesson-task?course=mp',headers={'X-Board-Access':link}).status_code,401)
+        for course in ['', 'mr','mp%27']:
+            self.assertEqual(self.client.get(current+'/last-lesson-task?course='+course,headers=self.admin).status_code,400)
+
+    def test_last_course_task_skips_context_copies_and_removed_images_without_loading_unrelated_boards(self):
+        own=self.own_board()
+        tasks=self.client.get('/api/boards/lessons/tasks?course=mp&lesson=9&section=praca_domowa',headers=self.admin).get_json()['tasks']
+        args={'course':'mp','lesson':9,'section':'praca_domowa','from_file':tasks[0]['file'],'to_file':tasks[2]['file']}
+        imported=self.client.post(own+'/lessons',headers=self.admin,json=args).get_json()
+        last=[row for row in imported['changes'] if row['object']['type']=='header'][-1]
+        images=[row for row in imported['changes'] if row['object']['type']=='image' and row['object']['groupId']==last['id']]
+        for image in images:
+            response=self.client.post(own+'/objects',headers=self.admin,json=self.change(None,image['id'],image['version']))
+            self.assertEqual(response.status_code,200,response.get_json())
+        from whiteboard_storage import board_records
+        with patch('whiteboard_materials.board_records',wraps=board_records) as read:
+            hint=self.client.get(own+'/last-lesson-task?course=mp',headers=self.admin).get_json()['task']
+            self.assertEqual(hint['file'],tasks[1]['file']);self.assertEqual(read.call_count,1)
+
     def test_rotation_roundtrips_normalizes_and_rejects_invalid_angles(self):
         value={**self.value(),'x':200,'y':200,'rotation':-270}
         row=self.post(self.change(value)).get_json()['change']

@@ -147,6 +147,41 @@ def lesson_selection(course,lesson,section):
             and (task.get('coursePart') or task.get('section') or 'zadania')==section]
 
 
+def last_lesson_task(board,course):
+    if course not in {'mp','eo'}:raise BoardError('Wybierz kurs.')
+    if board['owner_id'] is None:return None
+    # Read only boards with live course images; drawing edits never change insertion order.
+    candidates=execute('''SELECT b.id,b.title,b.created_at FROM wb_boards b
+        WHERE b.owner_id=? AND (b.created_at<? OR (b.created_at=? AND b.id<=?)) AND EXISTS (
+            SELECT 1 FROM wb_image_refs r JOIN wb_assets a ON a.board_id=r.board_id AND a.id=r.image_id
+            WHERE r.board_id=b.id AND a.source_path LIKE ?)
+        ORDER BY b.created_at DESC,b.id DESC''',
+        (board['owner_id'],board['created_at'],board['created_at'],board['id'],course+'/lekcja_%')).fetchall()
+    for room in candidates:
+        sources={row['object_id']:row['source_path'] for row in execute('''
+            SELECT r.object_id,a.source_path FROM wb_image_refs r
+            JOIN wb_assets a ON a.board_id=r.board_id AND a.id=r.image_id
+            WHERE r.board_id=? AND a.source_path LIKE ?''',(room['id'],course+'/lekcja_%'))}
+        records={row['id']:row for row in board_records(room['id'])}
+        for row in sorted((row for key,row in records.items() if key in sources and row['object']),key=lambda row:row['order'],reverse=True):
+            source=sources[row['id']]
+            match=re.fullmatch(r'(mp|eo)/lekcja_(\d+)/(.+)',source)
+            if not match:continue
+            section=next((part for part in sorted(SECTIONS) if hashlib.sha256(f'{part}:{source}'.encode()).hexdigest()[:32]==row['id']),None)
+            if section is None:continue
+            lesson=int(match[2]);file=match[3]
+            title_id=hashlib.sha256(f'{section}:{course}:{lesson}:{file}:title'.encode()).hexdigest()[:32]
+            header=records.get(title_id,{}).get('object') or {}
+            title=header.get('title')
+            if not title:
+                try:title=next((task.get('title') for task in lesson_tasks(course,lesson) if task.get('file')==file),None)
+                except BoardError:pass
+            return {'course':course,'lesson':lesson,'section':section,'file':file,
+                    'title':title or f'Lekcja {lesson} - {file.rsplit(".",1)[0]}','topic':header.get('topic',''),
+                    'board_id':room['id'],'board_title':room['title'],'created_at':room['created_at']}
+    return None
+
+
 def student_tasks(board_id,kind):
     if not isinstance(kind,str) or kind not in {"review","incorrect"}:
         raise BoardError("Wybierz rodzaj zadań.")

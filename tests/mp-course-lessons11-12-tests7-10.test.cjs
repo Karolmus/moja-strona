@@ -69,6 +69,20 @@ test('updated absolute-value equation and homework diagrams use the new answer k
     for(const task of [...sets[0],...sets[1]].filter(t=>t.type==='true_false')){assert.deepEqual(task.answer,['P','F']);assert.equal(task.maxPoints,1);}
 });
 
+test('finite solution lists accept omitted braces and any order without confusing lists with intervals',()=>{
+    for(const answer of ['-11;3','3;-11',' −11 ; 3 ','(-11);(3)','-22/2;6/2','{-11;3}','-11,3','3, -11','(-11),3','-22/2,6/2'])assert.ok(correct(1,'zd2.webp',0,answer),answer);
+    for(const answer of ['-11;4','3','-11;3;4','[-11;3]','(-11;3)','[-11,3]','(-11,3)','-11,4','-11,3,4','R','∅','-11;',';3','-11,',',3','-11,,3'])assert.equal(correct(1,'zd2.webp',0,answer),false,answer);
+    assert.ok(correct(1,'6.webp',0,'4;-8/6'));assert.ok(correct(0,'zd4.webp',0,'1;0;-1;-2;-3'));
+    assert.equal(correct(0,'zd6.webp',0,'-3;5'),false);
+    const parse=value=>JSON.parse(JSON.stringify(context.parseRealAnswerSet(value)));
+    assert.deepEqual(parse('-11,5;3,25'),parse('{-11,5;3,25}'));
+    assert.deepEqual(parse('3,5'),[[3.5,3.5,true,true]]);
+    assert.ok(context.isInputFieldAnswerCorrect('3,5',{control:'interval',answers:['{3.5}']}));
+    assert.equal(context.isInputFieldAnswerCorrect('3;5',{control:'interval',answers:['{3.5}']}),false);
+    assert.ok(context.isInputFieldAnswerCorrect('1,5;2,5',{control:'interval',answers:['{1.5;2.5}']}));
+    assert.equal(context.isInputFieldAnswerCorrect('1,5;2,5',{control:'interval',answers:['[1.5;2.5]']}),false);
+});
+
 test('test open tasks 7-10 require teacher assessment without exposing hints or losing final-answer inputs',()=>{
     for(const tasks of sets.slice(2)){
         assert.ok(tasks.every(t=>t.activityType==='test'&&t.coursePart==='praca_domowa'&&t.theme==='checkpoint-blue'&&!t.hint));

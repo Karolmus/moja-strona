@@ -10,7 +10,7 @@
 <link rel="icon" href="img/logo3.png">
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="nav.css?v=20261129-teacher-session">
-<link rel="stylesheet" href="static/whiteboard.css?v=20261215-input-homework">
+<link rel="stylesheet" href="static/whiteboard.css?v=20261220-last-course-task-clock">
 <script src="static/security.js?v=20260914-remember" defer></script>
 <script src="static/auth.js?v=20261129-teacher-session" defer></script>
 <script src="static/whiteboard-upload.js?v=20261215-progress" defer></script>
@@ -19,7 +19,7 @@
 <script src="static/whiteboard-site-nav.js?v=20261130-calendar-navbar" defer></script>
 <script src="static/lib/konva/konva.min.js?v=10.11.0" defer></script>
 <script src="static/whiteboard-model.js?v=20261203-final-annotations" defer></script>
-<script src="static/whiteboard-view.js?v=20261201-last-view" defer></script>
+<script src="static/whiteboard-view.js?v=20261220-smooth-arrows" defer></script>
 <script src="static/whiteboard-live.js?v=20261213-bandwidth" defer></script>
 <script src="static/whiteboard-remote-ink.js?v=20261130-pointer-motion" defer></script>
 <script src="static/whiteboard-pointer.js?v=20261215-bounds" defer></script>
@@ -33,14 +33,14 @@
 <script src="static/whiteboard-eraser.js?v=20261129-rotate-presets" defer></script>
 <script src="static/whiteboard-math.js?v=20261128-math" defer></script>
 <script src="static/whiteboard-sheet-search.js?v=20261202" defer></script>
-<script src="static/whiteboard-materials.js?v=20261215-material-buttons" defer></script>
-<script src="static/whiteboard-import.js?v=20261203-drop-preview" defer></script>
+<script src="static/whiteboard-materials.js?v=20261220-last-course-task" defer></script>
+<script src="static/whiteboard-import.js?v=20261220-paste-queue" defer></script>
 <script src="static/whiteboard-room-picker.js?v=20261203-inline-topic" defer></script>
 <script src="static/whiteboard-calendar.js?v=20261201-homework" defer></script>
 <script src="static/whiteboard-homework.js?v=20261215-previous" defer></script>
 <script src="static/whiteboard-exams.js?v=20261203" defer></script>
 <script src="static/whiteboard-pdf.js?v=20261128-async" defer></script>
-<script src="static/whiteboard.js?v=20261215-input-homework" defer></script>
+<script src="static/whiteboard.js?v=20261220-last-course-task-clock" defer></script>
 </head>
 <body>
 <div id="accessGate" class="access-gate" role="status">Sprawdzanie dostępu...</div>
@@ -262,6 +262,7 @@
             <label for="materialSource">Źródło</label><select id="materialSource"><option value="lesson">Lekcja</option><option value="exam">Arkusz egzaminacyjny</option><option value="review">Do omówienia</option><option value="incorrect">Błędne</option></select>
             <div id="lessonFields">
             <label for="lessonCourse">Kurs</label><select id="lessonCourse"><option value="mp">Matura podstawowa</option><option value="eo">Egzamin ósmoklasisty</option></select>
+            <div id="lastLessonTask" class="last-lesson-task" role="status" hidden><strong>Ostatnio wklejono</strong><p id="lastLessonTaskTitle"></p><span id="lastLessonTaskBoard"></span></div>
             <label for="lessonNumber">Lekcja</label><select id="lessonNumber"></select>
             <label for="lessonSection">Część</label><select id="lessonSection"><option value="zadania">Część główna</option><option value="praca_domowa">Praca domowa</option><option value="zadania_powtorkowe">Powtórka</option></select>
             <div class="lesson-range"><label>Od zadania<select id="lessonFrom" aria-label="Od zadania"></select></label><label>Do zadania<select id="lessonTo" aria-label="Do zadania"></select></label></div>

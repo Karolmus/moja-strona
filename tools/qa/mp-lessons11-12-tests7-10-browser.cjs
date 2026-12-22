@@ -35,10 +35,14 @@ async function main(){
         await layout(page,'mp-lesson11-desktop');
         await page.locator('#sourceList').getByText('Lekcja 12',{exact:true}).click();await page.waitForFunction(source=>!isTaskLoading&&currentTask?.sourceId===source,sources.twelve);
         await task(page,'zadania','11.webp');assert.equal(await page.evaluate(()=>currentTask.answer),'B');await layout(page,'mp-lesson12-desktop');
-        await page.setViewportSize({width:390,height:844});await task(page,'praca_domowa','zd2.webp');await page.locator('#input-answer-0').fill('{3;-11}');await page.locator('#mcq button[type="submit"]').click();
-        await page.waitForFunction(()=>currentTaskAnswered&&pendingProgressSaveRequests.size===0);await layout(page,'mp-lesson12-homework-mobile');
+        await page.setViewportSize({width:390,height:844});await task(page,'praca_domowa','zd2.webp');await page.locator('#input-answer-0').fill('-11;3');await page.locator('#mcq button[type="submit"]').click();
+        await page.waitForFunction(()=>currentTaskAnswered&&pendingProgressSaveRequests.size===0);
+        assert.equal((await api(accounts[0],'/api/progress/me')).progress.find(p=>p.source_id===sources.twelve&&p.file==='zd2.webp').result,'good');await layout(page,'mp-lesson12-homework-mobile');
         const limited=await open(accounts[1]);await limited.locator('#sourceList').getByText('Lekcja 11',{exact:true}).click();await image(limited);
         assert.notEqual(await limited.evaluate(()=>currentTask.coursePart),'zadania');assert.equal((await api(accounts[1],'/api/course-assets/mp/lekcja_11/lekcja_11_nierownosci.json')).length,12);
+        await limited.locator('#sourceList').getByText('Lekcja 12',{exact:true}).click();await task(limited,'praca_domowa','zd2.webp');
+        await limited.locator('#input-answer-0').fill('-11,3');await limited.locator('#mcq button[type="submit"]').click();await limited.waitForFunction(()=>currentTaskAnswered&&pendingProgressSaveRequests.size===0);
+        assert.equal((await api(accounts[1],'/api/progress/me')).progress.find(p=>p.source_id===sources.twelve&&p.file==='zd2.webp').result,'good');
         const exam=await open(accounts[0],'?category=testy&test='+encodeURIComponent(sources.b));await exam.locator('#testStartDialog').waitFor();await exam.locator('#testStartConfirm').click();
         await exam.waitForFunction(source=>!isTaskLoading&&currentTask?.sourceId===source,sources.b);await task(exam,'praca_domowa','10.webp');
         for(const [index,value] of ['28','32','484'].entries())await exam.locator('#input-answer-'+index).fill(value);
