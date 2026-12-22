@@ -10,7 +10,7 @@
 <link rel="icon" href="img/logo3.png">
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="nav.css?v=20261129-teacher-session">
-<link rel="stylesheet" href="static/whiteboard.css?v=20261222-tools-calculator">
+<link rel="stylesheet" href="static/whiteboard.css?v=20261223-workspace">
 <script src="static/security.js?v=20260914-remember" defer></script>
 <script src="static/auth.js?v=20261129-teacher-session" defer></script>
 <script src="static/whiteboard-upload.js?v=20261215-progress" defer></script>
@@ -20,6 +20,7 @@
 <script src="static/lib/konva/konva.min.js?v=10.11.0" defer></script>
 <script src="static/whiteboard-model.js?v=20261203-final-annotations" defer></script>
 <script src="static/whiteboard-view.js?v=20261220-smooth-arrows" defer></script>
+<script src="static/whiteboard-lesson-clock.js?v=20261223-shared-time" defer></script>
 <script src="static/whiteboard-live.js?v=20261213-bandwidth" defer></script>
 <script src="static/whiteboard-remote-ink.js?v=20261130-pointer-motion" defer></script>
 <script src="static/whiteboard-pointer.js?v=20261215-bounds" defer></script>
@@ -28,7 +29,7 @@
 <script src="static/whiteboard-laser.js?v=20261201-smooth-glow" defer></script>
 <script src="static/whiteboard-header.js?v=20261128-crisp-compressed" defer></script>
 <script src="static/whiteboard-chemistry.js?v=20261202-glass-isotopes" defer></script>
-<script src="static/whiteboard-geometry.js?v=20261215-heights" defer></script>
+<script src="static/whiteboard-geometry.js?v=20261223-annotations" defer></script>
 <script src="static/whiteboard-functions.js?v=20261202-ctg" defer></script>
 <script src="static/whiteboard-eraser.js?v=20261129-rotate-presets" defer></script>
 <script src="static/whiteboard-math.js?v=20261222-math-text" defer></script>
@@ -36,14 +37,14 @@
 <script src="static/whiteboard-calculator-state.js?v=20261222-sharing" defer></script>
 <script src="static/whiteboard-toolbar.js?v=20261222-personal" defer></script>
 <script src="static/whiteboard-sheet-search.js?v=20261202" defer></script>
-<script src="static/whiteboard-materials.js?v=20261220-last-course-task" defer></script>
-<script src="static/whiteboard-import.js?v=20261222-math-text" defer></script>
+<script src="static/whiteboard-materials.js?v=20261223-continuation" defer></script>
+<script src="static/whiteboard-import.js?v=20261223-early-paste" defer></script>
 <script src="static/whiteboard-room-picker.js?v=20261203-inline-topic" defer></script>
 <script src="static/whiteboard-calendar.js?v=20261201-homework" defer></script>
-<script src="static/whiteboard-homework.js?v=20261215-previous" defer></script>
+<script src="static/whiteboard-homework.js?v=20261223-suggestions" defer></script>
 <script src="static/whiteboard-exams.js?v=20261203" defer></script>
 <script src="static/whiteboard-pdf.js?v=20261128-async" defer></script>
-<script src="static/whiteboard.js?v=20261222-tools-calculator" defer></script>
+<script src="static/whiteboard.js?v=20261223-workspace" defer></script>
 </head>
 <body>
 <div id="accessGate" class="access-gate" role="status">Sprawdzanie dostępu...</div>
@@ -83,6 +84,7 @@
     <section id="boardLibrary" class="board-library" aria-label="Moje tablice" hidden>
         <div class="board-library-heading">
         <h1 id="boardLibraryStudentName"></h1>
+        <button id="openPersonalBoard" type="button" class="board-library-create" hidden><img src="static/icons/board/pencil.svg" alt="">Tablica robocza</button>
         <a id="libraryAddStudent" class="board-library-create" href="admin.html" hidden><img src="static/icons/board/plus.svg" alt="">Dodaj ucznia</a>
         </div>
         <p id="boardLibraryStatus" role="status">Wczytywanie...</p>
@@ -267,7 +269,7 @@
             <label for="materialSource">Źródło</label><select id="materialSource"><option value="lesson">Lekcja</option><option value="exam">Arkusz egzaminacyjny</option><option value="review">Do omówienia</option><option value="incorrect">Błędne</option></select>
             <div id="lessonFields">
             <label for="lessonCourse">Kurs</label><select id="lessonCourse"><option value="mp">Matura podstawowa</option><option value="eo">Egzamin ósmoklasisty</option></select>
-            <div id="lastLessonTask" class="last-lesson-task" role="status" hidden><strong>Ostatnio wklejono</strong><p id="lastLessonTaskTitle"></p><span id="lastLessonTaskBoard"></span></div>
+            <div id="lastLessonTask" class="last-lesson-task" role="status" hidden><strong id="lastLessonTaskLabel">Ostatnio wklejono</strong><p id="lastLessonTaskTitle"></p><span id="lastLessonTaskBoard"></span><p id="lessonSuggestion"></p></div>
             <label for="lessonNumber">Lekcja</label><select id="lessonNumber"></select>
             <label for="lessonSection">Część</label><select id="lessonSection"><option value="zadania">Część główna</option><option value="praca_domowa">Praca domowa</option><option value="zadania_powtorkowe">Powtórka</option></select>
             <div class="lesson-range"><label>Od zadania<select id="lessonFrom" aria-label="Od zadania"></select></label><label>Do zadania<select id="lessonTo" aria-label="Do zadania"></select></label></div>
@@ -287,6 +289,10 @@
         <aside id="previousHomeworkNotice" class="previous-homework-notice" aria-label="Poprzednia praca domowa" hidden>
             <div><strong>Poprzednia praca domowa</strong><button id="dismissPreviousHomework" type="button" class="icon-button" aria-label="Ukryj poprzednią pracę domową"><img src="static/icons/board/x.svg" alt=""></button></div>
             <p id="previousHomeworkTopic"></p><p id="previousHomeworkText"></p>
+        </aside>
+        <aside id="homeworkSuggestionNotice" class="previous-homework-notice homework-suggestion-notice" aria-label="Propozycja pracy domowej" hidden>
+            <div><strong>Propozycja pracy domowej</strong><button id="dismissHomeworkSuggestion" type="button" class="icon-button" aria-label="Ukryj propozycję"><img src="static/icons/board/x.svg" alt=""></button></div>
+            <p id="homeworkSuggestionText"></p><button id="reviewHomeworkSuggestion" type="button" class="secondary">Sprawdź i zatwierdź</button>
         </aside>
         <div id="axesSettings" class="axes-settings" aria-label="Skala układu współrzędnych" hidden>
             <span id="axisScaleTitle">Skala zaznaczonego wykresu</span><label><span id="axisXLabel">X</span> <input id="axisXStep" type="number" min="0.01" max="100000" step="any" value="1" aria-label="Skala osi X"></label>

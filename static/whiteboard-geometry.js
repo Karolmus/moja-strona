@@ -43,13 +43,85 @@
         }
         return sign+String(Number(value.toFixed(3))).replace('.',',')+'\u03c0';
     }
+    function angleMarker(items,center,a,b,radius,options={},dimension=false){
+        const sx=options.scaleX||1,sy=options.scaleY||1,start=Math.atan2(a[1],a[0]),delta=Math.atan2(a[0]*b[1]-a[1]*b[0],a[0]*b[0]+a[1]*b[1]);
+        if(radius<=0||Math.hypot(...a)<1e-8||Math.hypot(...b)<1e-8)return;
+        const points=[];
+        for(let i=0;i<=32;i++){const angle=start+delta*i/32;points.push(center[0]+radius*Math.cos(angle)/sx,center[1]+radius*Math.sin(angle)/sy);}
+        const right=Math.abs(Math.abs(delta)-Math.PI/2)<.001;
+        if(right&&items.some(item=>item.rightAngle&&item.markerCenter&&Math.hypot(item.markerCenter[0]-center[0],item.markerCenter[1]-center[1])<1e-6))return;
+        items.push({kind:'line',points,arc:true,dimension,rightAngle:right,markerCenter:center,markerRadius:radius});
+        if(right){
+            const mid=start+delta/2,dot=Math.max(.6,Math.min(2,radius*.06));
+            items.push({kind:'ellipse',x:center[0]+radius*.6*Math.cos(mid)/sx,y:center[1]+radius*.6*Math.sin(mid)/sy,rx:dot/sx,ry:dot/sy,filled:true,dimension,rightAngle:true,markerCenter:center});
+        }
+    }
+    function labelLayout(items,w,h,stroke){
+        if(!items.some(item=>item.annotation))return;
+        const segments=[],dots=[],placed=[];
+        for(const item of items){
+            let points=item.points;
+            if(item.kind==='ellipse'){
+                if(item.filled){dots.push({x:item.x-item.rx,y:item.y-item.ry,width:2*item.rx,height:2*item.ry});continue;}
+                points=Array.from({length:97},(_,i)=>{const a=i*Math.PI/48;return [item.x+item.rx*Math.cos(a),item.y+item.ry*Math.sin(a)];}).flat();
+            }
+            if(!points)continue;
+            for(let i=2;i<points.length;i+=2)segments.push([points[i-2],points[i-1],points[i],points[i+1],item.dimension?1.5:stroke]);
+            if(item.closed)segments.push([points.at(-2),points.at(-1),points[0],points[1],stroke]);
+        }
+        const overlaps=(a,b)=>a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.height>b.y;
+        const crosses=(box,[x1,y1,x2,y2,width],gap=2)=>{
+            const pad=gap+width/2,left=box.x-pad,right=box.x+box.width+pad,top=box.y-pad,bottom=box.y+box.height+pad;
+            let low=0,high=1;
+            for(const [a,d,min,max] of [[x1,x2-x1,left,right],[y1,y2-y1,top,bottom]]){
+                if(Math.abs(d)<1e-10){if(a<min||a>max)return false;}
+                else{const u=(min-a)/d,v=(max-a)/d;low=Math.max(low,Math.min(u,v));high=Math.min(high,Math.max(u,v));if(low>high)return false;}
+            }
+            return true;
+        };
+        for(const label of items.filter(item=>item.annotation)){
+            const original=label.fontSize,origin=[label.x+(label.width||original)/2,label.y+original/2];let best;
+            const widthFactor=label.labelAngle?label.text.length*.55+.2:label.text.length*.7+.25;
+            for(const factor of [1,.85,.7,.55]){
+                const fontSize=Math.max(8,original*factor),width=fontSize*widthFactor,height=fontSize*1.1,candidates=[];
+                const add=(x,y)=>candidates.push({x:x-width/2,y:y-height/2,width,height});
+                if(label.labelSegment){
+                    const [x1,y1,x2,y2]=label.labelSegment,dx=x2-x1,dy=y2-y1,length=Math.hypot(dx,dy)||1,nx=dy/length,ny=-dx/length;
+                    const distance=(Math.abs(nx)*width+Math.abs(ny)*height)/2+stroke/2+4;
+                    for(const gap of [0,4,10,20])for(const t of [.5,.4,.6,.3,.7,.2,.8,.1,.9])for(const side of [1,-1])add(x1+dx*t+nx*(distance+gap)*side,y1+dy*t+ny*(distance+gap)*side);
+                }else if(label.labelAngle){
+                    const {center,angle,radius,spread}=label.labelAngle;
+                    for(const t of [.62,.75,.85,.55,.5])for(const offset of [0,.25,-.25,.5,-.5])add(center[0]+radius*t*Math.cos(angle+spread*offset),center[1]+radius*t*Math.sin(angle+spread*offset));
+                }else{
+                    for(const dx of [0,8,-8,16,-16,24,-24])for(const dy of [0,8,-8,16,-16,24,-24])add(origin[0]+dx,origin[1]+dy);
+                }
+                const score=box=>segments.filter(segment=>crosses(box,segment,label.labelAngle ? .25 : 2)).length*1e6+dots.filter(dot=>overlaps(box,dot)).length*1e6+placed.filter(other=>overlaps(box,other)).length*1e6+Math.hypot(box.x+width/2-origin[0],box.y+height/2-origin[1]);
+                for(const box of candidates){
+                    if(box.x<0||box.y<0||box.x+width>w||box.y+height>h)continue;
+                    const cost=score(box);
+                    if(!best||cost<best.cost)best={...box,fontSize,cost};
+                }
+                if(best&&best.cost<1e6)break;
+            }
+            if(!best||best.cost>=1e6){
+                const fontSize=Math.max(8,original*.55),width=fontSize*widthFactor,height=fontSize*1.1;
+                // Very small or degenerate figures have no free interior for an annotation.
+                const gap=stroke/2+6;
+                for(const [x,y] of [[w+gap,origin[1]-height/2],[-width-gap,origin[1]-height/2],[origin[0]-width/2,h+gap],[origin[0]-width/2,-height-gap]]){
+                    const box={x,y,width,height},cost=segments.filter(segment=>crosses(box,segment)).length*1e6+placed.filter(other=>overlaps(box,other)).length*1e6+Math.hypot(x+width/2-origin[0],y+height/2-origin[1]);
+                    if(!best||cost<best.cost)best={...box,fontSize,cost};
+                }
+            }
+            if(best){Object.assign(label,{x:best.x,y:best.y,width:best.width,fontSize:best.fontSize,align:'center'});placed.push(best);}
+        }
+    }
     function primitives(type,w,h,options={}){
         if(Chemistry?.has(type))return Chemistry.primitives(type,w,h,options);
         const items=[];
         const line=(points,dash=false,closed=false)=>items.push({kind:'line',points:points.map((n,i)=>n*(i%2?h:w)),dash,closed});
         const ellipse=(x,y,rx,ry,dash=false)=>items.push({kind:'ellipse',x:x*w,y:y*h,rx:rx*w,ry:ry*h,dash});
         const arrow=(points,both=false)=>items.push({kind:'arrow',points:points.map((n,i)=>n*(i%2?h:w)),both});
-        const text=(value,x,y)=>items.push({kind:'text',text:value,x:x*w,y:y*h,fontSize:Math.max(8,Math.min(14,Math.min(w,h)/12))});
+        const text=(value,x,y)=>items.push({kind:'text',text:value,x:x*w,y:y*h,fontSize:Math.max(8,Math.min(14,Math.min(w,h)/12)),...(/^[rh\u03b1]$/.test(value)?{annotation:true}:{})});
         const arc=(cx,cy,rx,ry,a,b,dash=false)=>{
             const points=[];
             for(let i=0;i<=32;i++){
@@ -64,28 +136,20 @@
             if(type==='angle'||type==='right-triangle'){
                 const p=options.vertices,sx=options.scaleX||1,sy=options.scaleY||1,cx=p[2]*w,cy=p[3]*h;
                 const ax=(p[0]-p[2])*w*sx,ay=(p[1]-p[3])*h*sy,bx=(p[4]-p[2])*w*sx,by=(p[5]-p[3])*h*sy;
-                const a=Math.atan2(ay,ax),delta=Math.atan2(ax*by-ay*bx,ax*bx+ay*by),r=Math.min(.2*Math.min(w*sx,h*sy),Math.hypot(ax,ay)*.35,Math.hypot(bx,by)*.35),points=[];
-                for(let i=0;i<=32;i++){const t=a+delta*i/32;points.push(cx+r*Math.cos(t)/sx,cy+r*Math.sin(t)/sy);}
-                items.push({kind:'line',points,arc:true});
-                if(type==='right-triangle'&&Math.abs(Math.abs(delta)-Math.PI/2)<.001){
-                    const mid=a+delta/2,dot=Math.max(.6,Math.min(2,r*.06));
-                    items.push({kind:'ellipse',x:cx+r*.6*Math.cos(mid)/sx,y:cy+r*.6*Math.sin(mid)/sy,rx:dot/sx,ry:dot/sy,filled:true});
-                }
+                const r=Math.min(Math.max(.14*Math.min(w*sx,h*sy),((options.stroke||2)/2+2)/.36),Math.hypot(ax,ay)*.35,Math.hypot(bx,by)*.35);
+                angleMarker(items,[cx,cy],[ax,ay],[bx,by],r,options);
             }
         }else switch(type){
         case 'rect': line([0,0,1,0,1,1,0,1],false,true); break;
         case 'circle':
             ellipse(.5,.5,.5,.5);
-            if(options.showRadius){line([.5,.5,1,.5],true);items.at(-1).dimension=true;text('r',.72,.53);items.at(-1).dimension=true;}
+            if(options.showRadius){line([.5,.5,1,.5],true);items.at(-1).dimension=true;text('r',.72,.53);Object.assign(items.at(-1),{dimension:true,labelSegment:[.5*w,.5*h,w,.5*h]});}
             break;
         case 'triangle': line([.5,.05,.95,.95,.05,.95],false,true); break;
         case 'right-triangle': {
             line([.06,.06,.06,.94,.94,.94],false,true);
-            const sx=options.scaleX||1,sy=options.scaleY||1,r=.14*Math.min(w*sx,h*sy),points=[];
-            for(let i=0;i<=20;i++){const a=-Math.PI/2+i*Math.PI/40;points.push(.06*w+r*Math.cos(a)/sx,.94*h+r*Math.sin(a)/sy);}
-            items.push({kind:'line',points,arc:true});
-            const dot=Math.max(.6,Math.min(2,r*.06));
-            items.push({kind:'ellipse',x:.06*w+r*.43/sx,y:.94*h-r*.43/sy,rx:dot/sx,ry:dot/sy,filled:true});break;
+            const sx=options.scaleX||1,sy=options.scaleY||1,r=Math.min(.35*Math.min(w*sx,h*sy),Math.max(.14*Math.min(w*sx,h*sy),((options.stroke||2)/2+2)/.36));
+            angleMarker(items,[.06*w,.94*h],[0,-h*sy],[w*sx,0],r,options);break;
         }
         case 'square': line([.08,.08,.92,.08,.92,.92,.08,.92],false,true); break;
         case 'diamond': line([.5,.04,.96,.5,.5,.96,.04,.5],false,true); break;
@@ -96,11 +160,7 @@
             line([.92,.88,.08,.88,.67,.08]);
             // Compensate for nonuniform live transforms so the angle marker stays circular.
             const sx=options.scaleX||1,sy=options.scaleY||1,r=.25*Math.min(w*sx,h*sy);
-            const start=Math.atan2(-.8*h*sy,.59*w*sx),points=[];
-            for(let i=0;i<=32;i++){
-                const t=start*(1-i/32);points.push(.08*w+r*Math.cos(t)/sx,.88*h+r*Math.sin(t)/sy);
-            }
-            items.push({kind:'line',points,arc:true});break;
+            angleMarker(items,[.08*w,.88*h],[.59*w*sx,-.8*h*sy],[.84*w*sx,0],r,options);break;
         }
         case 'double-arrow': arrow([.04,.5,.96,.5],true); break;
         case 'number-line':
@@ -167,9 +227,10 @@
             items.push({kind:'line',points,closed:true,sectorBoundary:true});
             if(options.showAngle){
                 const markerRadius=r*.24,inner=[];for(let i=0;i<=count;i++){const a=start+2*half*i/count;inner.push(cx+markerRadius*Math.cos(a),cy+markerRadius*Math.sin(a));}
-                items.push({kind:'line',points:inner,dimension:true});
+                if(degrees===90)angleMarker(items,[cx,cy],[Math.cos(start),Math.sin(start)],[Math.cos(start+2*half),Math.sin(start+2*half)],markerRadius,{},true);
+                else items.push({kind:'line',points:inner,dimension:true});
                 const value=String(degrees).replace('.',',')+'\u00b0',fontSize=Math.max(8,Math.min(14,r*.075)),width=fontSize*(value.length*.62+.4),labelAngle=start+half,labelRadius=markerRadius*.62;
-                items.push({kind:'text',text:value,x:cx+labelRadius*Math.cos(labelAngle)-width/2,y:cy+labelRadius*Math.sin(labelAngle)-fontSize/2,fontSize,width,align:'center',dimension:true});
+                items.push({kind:'text',text:value,x:cx+labelRadius*Math.cos(labelAngle)-width/2,y:cy+labelRadius*Math.sin(labelAngle)-fontSize/2,fontSize,width,align:'center',dimension:true,annotation:true,labelAngle:{center:[cx,cy],angle:labelAngle,radius:markerRadius,spread:half}});
             }
             break;
         }
@@ -189,6 +250,12 @@
         if(quad)for(const [flag,a,b] of [['diagonal',0,4],['diagonal2',2,6]])if(options[flag]){
             line([quad[a],quad[a+1],quad[b],quad[b+1]]);items.at(-1).diagonal=true;
         }
+        if(type==='right-trapezoid'){
+            const p=vertices(type,options),sx=options.scaleX||1,sy=options.scaleY||1,center=[p[6]*w,p[7]*h];
+            const a=[(p[0]-p[6])*w*sx,(p[1]-p[7])*h*sy],b=[(p[4]-p[6])*w*sx,(p[5]-p[7])*h*sy];
+            const radius=Math.min(.3*Math.min(w*sx,h*sy),Math.max(.1*Math.min(w*sx,h*sy),((options.stroke||2)/2+2)/.36));
+            if(Math.abs(a[0]*b[0]+a[1]*b[1])<.001*Math.hypot(...a)*Math.hypot(...b))angleMarker(items,center,a,b,radius,options,true);
+        }
         if(options.showHeight&&heightShapes.includes(type)){
             const height=altitude(type,w,h,options);
             if(height){
@@ -196,11 +263,12 @@
                 const ux=dx/length,uy=dy/length;
                 let bx=(base[2]-base[0])/baseLength,by=(base[3]-base[1])/baseLength;
                 if(((base[0]+base[2])/2-foot[0])*bx+((base[1]+base[3])/2-foot[1])*by<0){bx=-bx;by=-by;}
-                const size=Math.min(10,Math.min(w,h)*.06,length*.2,baseLength*.15);
+                const baseRoom=Math.max((base[0]-foot[0])*bx+(base[1]-foot[1])*by,(base[2]-foot[0])*bx+(base[3]-foot[1])*by);
+                const size=Math.min(Math.max(10,((options.stroke||2)/2+2)/.36),length*.35,baseRoom*.55);
                 items.push({kind:'line',points:[...start,...foot],dash:true,dimension:true,altitude:true});
-                items.push({kind:'line',points:[foot[0]+ux*size,foot[1]+uy*size,foot[0]+(ux+bx)*size,foot[1]+(uy+by)*size,foot[0]+bx*size,foot[1]+by*size],dimension:true});
+                angleMarker(items,foot,[ux,uy],[bx,by],size,{},true);
                 const fontSize=Math.max(8,Math.min(14,Math.min(w,h)/12));
-                items.push({kind:'text',text:'h',x:Math.max(0,Math.min(w-fontSize,(start[0]+foot[0])/2+uy*8)),y:Math.max(0,Math.min(h-fontSize,(start[1]+foot[1])/2-ux*8)),fontSize,dimension:true});
+                items.push({kind:'text',text:'h',x:Math.max(0,Math.min(w-fontSize,(start[0]+foot[0])/2+uy*8)),y:Math.max(0,Math.min(h-fontSize,(start[1]+foot[1])/2-ux*8)),fontSize,dimension:true,annotation:true,labelSegment:[...start,...foot]});
             }
         }
         if(['cube','cuboid'].includes(type)&&options.perspective==='left'){
@@ -209,15 +277,16 @@
         if(['cylinder','cone','sphere'].includes(type)){
             const start=items.length;
             if(type==='sphere'){
-                if(options.showRadius??options.dimensions){line([.5,.5,.94,.5],true);text('r',.70,.52);}
+                if(options.showRadius??options.dimensions){line([.5,.5,.94,.5],true);text('r',.70,.52);items.at(-1).labelSegment=[.5*w,.5*h,.94*w,.5*h];}
             }else{
                 const top=type==='cone'?.05:.18;
-                if(options.showHeight??options.dimensions){line([.5,top,.5,.82],true);text('h',.53,.44);}
-                if(options.showRadius??options.dimensions){line([.5,.82,.9,.82],true);text('r',.70,.84);}
-                if((options.showRadius??options.dimensions)&&(options.showHeight??options.dimensions))line([.5,.76,.56,.76,.56,.82]);
+                if(options.showHeight??options.dimensions){line([.5,top,.5,.82],true);text('h',.53,.44);items.at(-1).labelSegment=[.5*w,top*h,.5*w,.82*h];}
+                if(options.showRadius??options.dimensions){line([.5,.82,.9,.82],true);text('r',.70,.84);items.at(-1).labelSegment=[.5*w,.82*h,.9*w,.82*h];}
+                if((options.showRadius??options.dimensions)&&(options.showHeight??options.dimensions))angleMarker(items,[.5*w,.82*h],[0,-1],[1,0],Math.min(Math.max(12,((options.stroke||2)/2+2)/.36),.28*w,(.82-top)*h*.35),{},true);
             }
             items.slice(start).forEach(item=>{item.dimension=true;});
         }
+        labelLayout(items,w,h,options.stroke||2);
         return items;
     }
     function icon(type){

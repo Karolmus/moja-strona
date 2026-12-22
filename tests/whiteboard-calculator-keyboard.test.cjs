@@ -42,7 +42,7 @@ test('keyboard percent uses the same contextual percent calculation as the calcu
 });
 test('basic input keeps native editing while buttons and the calculator container accept arithmetic keys',()=>{
     let handler;const calls=[],input={focus:()=>calls.push('focus'),select:()=>calls.push('select')},output={textContent:''};let mode='arithmetic';
-    const ctx={key:'calc',calculatorValue:()=>({mode}),calculatorKeyboardKey:context.calculatorKeyboardKey,input,output,press:label=>calls.push(label),widget:{addEventListener:(_type,fn)=>{handler=fn;}}};
+    const ctx={key:'calc',calculatorValue:()=>({mode}),calculatorKeyboardKey:context.calculatorKeyboardKey,input,output,press:label=>calls.push(label),pressAdvanced:label=>calls.push('advanced:'+label),widget:{addEventListener:(_type,fn)=>{handler=fn;}}};
     vm.createContext(ctx);const first=source.indexOf("            widget.addEventListener('keydown'"),last=source.indexOf("            widget.addEventListener('pointerdown'",first);vm.runInContext(source.slice(first,last),ctx);
     const target={closest:()=>null};input.closest=()=>null;
     const event=override=>({key:'1',target,preventDefault:()=>calls.push('prevent'),stopPropagation(){},...override});
@@ -50,5 +50,5 @@ test('basic input keeps native editing while buttons and the calculator containe
     handler(event());assert.deepEqual(calls,['prevent','1']);calls.length=0;
     output.textContent='7';handler(event({target:input}));assert.deepEqual(calls,['prevent','1']);calls.length=0;
     handler(event({key:'a',ctrlKey:true}));assert.deepEqual(calls,['prevent','focus','select']);calls.length=0;
-    mode='binomial';handler(event({key:'Enter'}));assert.deepEqual(calls,[]);
+    mode='binomial';handler(event({key:'Enter'}));assert.deepEqual(calls,['prevent','advanced:=']);
 });

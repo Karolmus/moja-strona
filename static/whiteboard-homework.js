@@ -4,6 +4,20 @@
         const $=id=>document.getElementById(id),dialog=$('homeworkDialog'),input=$('homeworkText'),save=$('saveHomework'),reload=$('reloadHomework'),error=$('homeworkError'),button=$('showHomework');
         let target='',version=0,baseline='',sequence=0,ready=false;
         let previous=null,previousFor='',previousSequence=0;const dismissed=new Set();
+        let suggestionSequence=0,suggestionBusy=false,suggestion='',savedFor='';const suggested=new Set();
+        async function tick(hourEnd,hour){
+            const id=board(),key=id+':'+hour;
+            if(!teacher||!id||!hourEnd||savedFor===id||suggestionBusy||suggested.has(key))return;
+            suggestionBusy=true;const ticket=++suggestionSequence;
+            try{
+                const result=await request(`/api/boards/${encodeURIComponent(id)}/homework-suggestion`);
+                if(ticket!==suggestionSequence||board()!==id)return;
+                suggested.add(key);suggestion=result.suggestion||'';
+                $('homeworkSuggestionText').textContent=suggestion;
+                $('homeworkSuggestionNotice').hidden=!suggestion||savedFor===id;
+            }catch(_failure){suggested.add(key);}
+            finally{if(ticket===suggestionSequence)suggestionBusy=false;}
+        }
         const busy=value=>{input.disabled=value||!ready;save.disabled=value||!ready;reload.disabled=value;dialog.setAttribute('aria-busy',String(value));};
         const read=value=>{$('homeworkReadout').textContent=value||'Brak pracy domowej.';};
         function showPrevious(value,id){
@@ -24,6 +38,7 @@
             }catch(_error){if(ticket===previousSequence)showPrevious(null,id);}
         }
         function sync(room){
+            if(room?.id===board()&&room.homework){savedFor=room.id;$('homeworkSuggestionNotice').hidden=true;}
             const hidden=!room?.id||!teacher&&!room.homework&&!(previousFor===room.id&&previous?.homework);
             if(button.hidden!==hidden)button.hidden=hidden;
             const label=teacher?(room?.homework?'Edytuj pracę domową':'Zadaj pracę domową'):'Praca domowa';
@@ -39,6 +54,10 @@
                 const room=result.board;version=room.homework_version;baseline=room.homework||'';input.value=baseline;read(baseline);
                 showPrevious(result.previous_homework||null,id);
                 $('homeworkTopic').textContent=room.title;ready=true;sync(room);
+                if(teacher&&!baseline){
+                    const draft=await request(`/api/boards/${encodeURIComponent(id)}/homework-suggestion`).catch(()=>null);
+                    if(ticket===sequence&&dialog.open&&board()===id&&!input.value&&typeof draft?.suggestion==='string')input.value=draft.suggestion;
+                }
             }catch(failure){
                 if(ticket!==sequence)return;
                 error.textContent=failure.message;reload.hidden=false;
@@ -47,6 +66,7 @@
         function reset(){
             sequence++;target='';ready=false;baseline='';input.value='';error.textContent='';
             previousSequence++;showPrevious(null,'');
+            suggestionSequence++;suggestionBusy=false;suggestion='';savedFor='';$('homeworkSuggestionNotice').hidden=true;
             if(dialog.open)dialog.close();sync(null);
         }
         function open(){
@@ -64,6 +84,7 @@
                 onSaved(result.board);
                 if(ticket!==sequence)return;
                 baseline=result.board.homework;dialog.close();
+                savedFor=id;$('homeworkSuggestionNotice').hidden=true;
             }catch(failure){
                 if(ticket!==sequence)return;
                 error.textContent=failure.message;
@@ -71,6 +92,8 @@
             }finally{if(ticket===sequence)busy(false);}
         });
         button.addEventListener('click',open);
+        $('reviewHomeworkSuggestion').addEventListener('click',()=>{$('homeworkSuggestionNotice').hidden=true;open();});
+        $('dismissHomeworkSuggestion').addEventListener('click',()=>{$('homeworkSuggestionNotice').hidden=true;});
         $('dismissPreviousHomework').addEventListener('click',()=>{dismissed.add(board());$('previousHomeworkNotice').hidden=true;});
         reload.addEventListener('click',()=>{void load();});
         $('closeHomework').addEventListener('click',()=>dialog.close());
@@ -78,6 +101,6 @@
         window.addEventListener('beforeunload',event=>{
             if(dialog.open&&teacher&&input.value!==baseline){event.preventDefault();event.returnValue='';}
         });
-        return {sync,reset,loadPrevious};
+        return {sync,reset,loadPrevious,tick};
     }};
 })();

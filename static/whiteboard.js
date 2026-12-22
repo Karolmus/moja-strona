@@ -10,6 +10,7 @@
     const geometryDockMedia=window.matchMedia('(min-width:761px)');
     const access=window.DSWhiteboardAccess;
     const viewMemory=window.DSWhiteboardView.create();
+    const lessonTimer=window.DSWhiteboardLessonClock.create(),presenceRequests=new Map();
     let openingView=null,viewReady=false;
     let Ink;
     const inkReady = import('./whiteboard-ink.mjs?v=20261201-short-strokes').then(module=>{Ink=module;});
@@ -48,7 +49,8 @@
     let textController,textTimer,textSequence=0,textPreview=null;
     let draftFrame=0, pointerFrame=0, viewFrame=0, mathTimer, mathSequence=0, mathPreviewUrl=null, editingFormula=null, mathAt=null;
     let currentUser, isTeacher=false, ownerId=null, students=[], rooms=[], exporting=false, arithmeticLoading;
-    let roomPicker,calendar,homeworkPanel,boardBottom=0,boardBottomDirty=true,lessonStartedAt=null;
+    let personalBoard=false,documentImporter=null,booting=true;
+    let roomPicker,calendar,homeworkPanel,boardBottom=0,boardBottomDirty=true;
     let updateHeaderTime=()=>{};
     let graphEditing=null,graphPreviewTimer,graphPreviewSequence=0;
     let chemistryReturnGeometry=false;
@@ -139,7 +141,7 @@
     function status(){
         const needsStudent=isTeacher&&!ownerId;
         if($("workspace").inert!==switchingStudent)$("workspace").inert=switchingStudent;
-        $("addFirstStudent").hidden=!isTeacher||Boolean(students.length);
+        $("addFirstStudent").hidden=!isTeacher||Boolean(students.length)||personalBoard;
         $("chooseBoardStudent").hidden=!isTeacher||!creatingBoard||!students.length;
         if(!online&&!connectionErrorShown&&boardId)toast('Brak połączenia. Zmiany zostaną zapisane po jego przywróceniu.');
         connectionErrorShown=!online;
@@ -1325,31 +1327,31 @@
     function axisStep(field){const value=Number($(field).value);return Number.isFinite(value)&&value>=.01&&value<=100000?value:1;}
 
     function calculatorNode(value){
-        const group=new Konva.Group({clipX:0,clipY:0,clipWidth:value.width,clipHeight:value.height});
-        group.add(new Konva.Rect({width:value.width,height:value.height,fill:'#ffffff',stroke:'#cbd3df',cornerRadius:6}));
-        if(value.mode&&value.mode!=='arithmetic'){
-            const mode=calculatorModes()[value.mode];
-            group.add(new Konva.Text({x:14,y:48,width:value.width-28,text:mode.name,fontSize:15,fill:'#202631',fontStyle:'bold'}));
-            group.add(new Konva.Text({x:14,y:83,width:value.width-28,text:mode.fields.map(([key,label])=>`${label} = ${value.params?.[key]||''}`).join('    '),fontSize:14,fill:'#657084'}));
-            if(!value.resultTex)group.add(new Konva.Text({x:14,y:155,width:value.width-28,text:value.result,fontSize:16,fill:'#202631'}));
-            return group;
-        }
+        const mode=value.mode||'arithmetic',advanced=mode!=='arithmetic',group=new Konva.Group({clipX:0,clipY:0,clipWidth:248,clipHeight:362});
+        group.add(new Konva.Rect({width:248,height:362,fill:'#edf1f5',stroke:'#bcc8d4',cornerRadius:6}));
         group.add(new Konva.Rect({x:12,y:44,width:224,height:65,fill:'#f3f6f9',cornerRadius:4}));
-        group.add(new Konva.Text({x:18,y:48,width:212,height:26,wrap:'none',ellipsis:true,text:value.expression||'0',fontFamily:'Courier New',fontSize:22,fill:'#657084',align:'right'}));
-        group.add(new Konva.Text({x:18,y:76,width:212,height:33,wrap:'none',ellipsis:true,text:value.result||'',fontFamily:'Courier New',fontStyle:'bold',fontSize:28,fill:'#202631',align:'right'}));
-        calculatorKeys().forEach((key,i)=>{
+        if(advanced){
+            const definition=calculatorModes()[mode],width=212/definition.fields.length;
+            group.add(new Konva.Text({x:42,y:16,width:164,height:16,text:definition.name,fontSize:10,fill:'#657084',align:'center',wrap:'none',ellipsis:true}));
+            definition.fields.forEach(([key,label],i)=>{
+                group.add(new Konva.Text({x:18+i*width,y:46,width:width-4,height:12,text:label,fontSize:9,fill:'#657084'}));
+                group.add(new Konva.Text({x:18+i*width,y:58,width:width-4,height:20,text:value.params?.[key]||'0',fontFamily:'Courier New',fontSize:16,fill:'#202631',align:'right',wrap:'none',ellipsis:true}));
+            });
+        }else group.add(new Konva.Text({x:18,y:48,width:212,height:26,wrap:'none',ellipsis:true,text:value.expression||'0',fontFamily:'Courier New',fontSize:22,fill:'#657084',align:'right'}));
+        if(!advanced||!value.resultTex)group.add(new Konva.Text({x:18,y:76,width:212,height:33,wrap:'none',ellipsis:true,text:value.result||'',fontFamily:'Courier New',fontStyle:'bold',fontSize:28,fill:'#202631',align:'right'}));
+        calculatorKeys(mode).forEach((key,i)=>{
             const x=12+(i%4)*57,y=122+Math.floor(i/4)*38,width=key==='='?224:53;
             group.add(new Konva.Rect({x,y,width,height:33,fill:key==='='?'#dceffc':'#f3f6f9',cornerRadius:4}));
-            group.add(new Konva.Text({x,y,width,height:33,text:key==='C'?'AC':key,fontFamily:'Arial',fontSize:key==='C'?13:21,fill:'#202631',align:'center',verticalAlign:'middle'}));
+            group.add(new Konva.Text({x,y,width,height:33,text:key==='C'?'AC':key==='prev'?'‹':key==='next'?'›':key,fontFamily:'Arial',fontSize:key==='C'?13:21,fill:'#202631',align:'center',verticalAlign:'middle'}));
         });
         return group;
     }
 
-    function calculatorKeys(){return ['C','⌫','%','√','7','8','9','÷','4','5','6','×','1','2','3','−','±','0',',','+','='];}
+    function calculatorKeys(mode='arithmetic'){return mode==='arithmetic'?['C','⌫','%','√','7','8','9','÷','4','5','6','×','1','2','3','−','±','0',',','+','=']:['C','⌫','prev','next','7','8','9','/','4','5','6','−','1','2','3','±','00','0',',','+','='];}
 
     function calculatorKeyAppearance(key){
         const symbols={C:['','Wyczyść wszystko'],'⌫':['delete','Usuń cyfrę'],'%':['percent','Procent'],'√':['radical','Pierwiastek kwadratowy'],
-            '÷':['divide','Podziel'],'×':['x','Pomnóż'],'−':['minus','Odejmij'],'±':['diff','Zmień znak'],'+':['plus','Dodaj'],'=':['equal','Oblicz']};
+            '÷':['divide','Podziel'],'/':['divide','Ułamek'],'×':['x','Pomnóż'],'−':['minus','Odejmij'],'±':['diff','Zmień znak'],'+':['plus','Dodaj'],'=':['equal','Oblicz'],prev:['chevron-left','Poprzednie pole'],next:['chevron-left','Następne pole']};
         const [icon,label]=symbols[key]||['',key===','?'Przecinek':key];
         return {icon,label,text:key==='C'?'AC':key};
     }
@@ -1376,16 +1378,16 @@
 
     function calculatorModeView(key,widget,value){
         const mode=value.mode||'arithmetic',advanced=mode!=='arithmetic',definition=calculatorModes()[mode];
-        widget.style.width=`${advanced?300:248}px`;
-        widget.style.height=`${advanced?340:362}px`;
+        widget.style.width='248px';widget.style.height='362px';
+        widget.querySelector('.calculator-mode-label').textContent=advanced?definition.name:'';
+        if(widget.dataset.keysMode!==mode){widget.dataset.keysMode=mode;widget.renderKeys(mode);}
         widget.querySelector('.calculator-input').hidden=advanced;widget.querySelector('.calculator-result').hidden=advanced;
-        widget.querySelector('.calculator-keys').hidden=advanced;
         const form=widget.querySelector('.calculator-advanced');form.hidden=!advanced;
         if(!advanced){widget.dataset.mode=mode;return;}
         const fields=form.querySelector('.calculator-advanced-fields');
         if(widget.dataset.mode!==mode){
             widget.dataset.mode=mode;fields.replaceChildren();fields.style.gridTemplateColumns=`repeat(${definition.fields.length},minmax(0,1fr))`;
-            form.querySelector('strong').textContent=definition.name;
+            widget.dataset.parameter=definition.fields[0][0];
             definition.fields.forEach(([name,label])=>{
                 const wrapper=document.createElement('label');wrapper.textContent=label;
                 const input=document.createElement('input');input.type='text';input.inputMode='decimal';input.maxLength=40;input.dataset.parameter=name;input.setAttribute('aria-label',`${definition.name}: ${label}`);
@@ -1396,6 +1398,7 @@
             });
         }
         fields.querySelectorAll('input').forEach(input=>{const text=value.params?.[input.dataset.parameter]||'';if(input.value!==text)input.value=text;});
+        fields.querySelectorAll('label').forEach(label=>label.classList.toggle('is-active',label.querySelector('input').dataset.parameter===widget.dataset.parameter));
         const output=form.querySelector('output'),tex=value.resultTex||'';
         if(output.dataset.tex===tex&&output.dataset.result===value.result)return;
         if(output.dataset.url){URL.revokeObjectURL(output.dataset.url);delete output.dataset.url;}
@@ -1403,7 +1406,7 @@
         if(tex)window.DSWhiteboardMath.render(tex,22,'#202631').then(result=>{
             if(output.dataset.tex!==tex||!output.isConnected)return;
             const url=URL.createObjectURL(new Blob([result.svg],{type:'image/svg+xml'}));output.dataset.url=url;
-            const image=document.createElement('img');image.src=url;image.alt=value.result;output.replaceChildren(image);
+            const image=document.createElement('img'),scale=Math.min(1,31/result.height);image.src=url;image.alt=value.result;image.width=result.width*scale;image.height=result.height*scale;output.replaceChildren(image);
         }).catch(()=>{});
     }
 
@@ -1460,29 +1463,29 @@
             Object.entries(calculatorModes()).forEach(([mode,definition])=>{
                 const button=document.createElement('button');button.textContent=definition.name;
                 button.addEventListener('click',()=>{
-                    const next={...calculatorValue(key),mode,width:mode==='arithmetic'?248:300,height:mode==='arithmetic'?362:340,params:{},result:'',resultTex:''};
+                    const next={...calculatorValue(key),mode,width:248,height:362,params:{},result:'',resultTex:''};
                     queueCalculator(key,next,['mode','width','height','params','result','resultTex']);calculatorModeView(key,widget,next);menu.hidden=true;modeButton.setAttribute('aria-expanded','false');
                     (mode==='arithmetic'?widget:widget.querySelector('.calculator-advanced input'))?.focus({preventScroll:true});
                 });menu.appendChild(button);
             });
-            header.append(modeButton,close);
+            const modeLabel=document.createElement('span');modeLabel.className='calculator-mode-label';header.append(modeButton,modeLabel,close);
             const input=document.createElement('input');input.className='calculator-input';input.maxLength=180;input.setAttribute('aria-label','Wyrażenie kalkulatora');input.autocomplete='off';input.inputMode='decimal';
             const output=document.createElement('output');output.className='calculator-result';output.setAttribute('aria-label','Wynik kalkulatora');
             const keys=document.createElement('div');keys.className='calculator-keys';
             const advanced=document.createElement('form');advanced.className='calculator-advanced';advanced.hidden=true;
-            const advancedTitle=document.createElement('strong');const fields=document.createElement('div');fields.className='calculator-advanced-fields';
+            const fields=document.createElement('div');fields.className='calculator-advanced-fields';
             const advancedResult=document.createElement('output');advancedResult.setAttribute('aria-label','Wynik kalkulatora zaawansowanego');
-            const compute=document.createElement('button');compute.type='submit';compute.textContent='Oblicz';compute.className='panel-primary';
-            advanced.append(advancedTitle,fields,advancedResult,compute);
+            const compute=document.createElement('button');compute.type='submit';compute.hidden=true;
+            advanced.append(fields,advancedResult,compute);
             advanced.addEventListener('submit',async event=>{
-                event.preventDefault();compute.disabled=true;
+                event.preventDefault();if(compute.disabled)return;compute.disabled=true;keys.querySelector('.equals').disabled=true;
                 const before=calculatorValue(key),signature=JSON.stringify([before.mode,before.params]);
                 try {
                     const result=await request(`${endpoint()}/calculate`,{method:'POST',body:JSON.stringify({mode:before.mode,params:before.params})});
                     if(signature!==JSON.stringify([calculatorValue(key)?.mode,calculatorValue(key)?.params]))return;
                     const next={...calculatorValue(key),...result};queueCalculator(key,next,['result','resultTex']);calculatorModeView(key,widget,next);
                 }catch(error){advancedResult.textContent=error.message;}
-                finally {compute.disabled=false;}
+                finally {compute.disabled=false;keys.querySelector('.equals').disabled=false;}
             });
             let calculation=0;
             const edit=expression=>{calculation++;const value={...calculatorValue(key),expression:expression.slice(0,180),result:''};input.value=value.expression;output.textContent='';queueCalculator(key,value);};
@@ -1498,7 +1501,20 @@
                 }catch(_error){if(current()){output.textContent='Sprawdź zapis';queueCalculator(key,{...calculatorValue(key),expression,result:'Sprawdź zapis'});}}
             };
             input.addEventListener('input',()=>edit(input.value));
+            const pressAdvanced=label=>{
+                const inputs=[...fields.querySelectorAll('input')],index=Math.max(0,inputs.findIndex(input=>input.dataset.parameter===widget.dataset.parameter)),field=inputs[index];if(!field)return;
+                if(label==='='){advanced.requestSubmit();return;}
+                if(label==='prev'||label==='next'){inputs[(index+(label==='next'?1:inputs.length-1))%inputs.length].focus({preventScroll:true});return;}
+                if(label==='C'){for(const input of inputs){input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));}return;}
+                let text=field.value,start=field.selectionStart??text.length,end=field.selectionEnd??start;
+                if(label==='⌫'){if(start===end)start=Math.max(0,start-1);text=text.slice(0,start)+text.slice(end);}
+                else if(label==='±'){text=text.startsWith('-')?text.slice(1):'-'+text;start=end=text.length;}
+                else{const insertion=label==='−'?'-':label;if(!/^(?:[0-9]+|[,+/\-])$/.test(insertion))return;text=text.slice(0,start)+insertion+text.slice(end);start+=insertion.length;}
+                field.value=text.slice(0,40);field.dispatchEvent(new Event('input',{bubbles:true}));field.setSelectionRange(start,start);
+            };
+            fields.addEventListener('focusin',event=>{if(event.target.dataset.parameter){widget.dataset.parameter=event.target.dataset.parameter;calculatorModeView(key,widget,calculatorValue(key));}});
             const press=async label=>{
+                if((calculatorValue(key)?.mode||'arithmetic')!=='arithmetic'){pressAdvanced(label);return;}
                 if(label==='='){calculate();return;}
                 if(label==='√'||label==='%'){
                     const before=input.value,expression=output.textContent&&output.textContent!=='Sprawdź zapis'?output.textContent:before;
@@ -1528,7 +1544,12 @@
             };
             widget.addEventListener('keydown',event=>{
                 const mode=calculatorValue(key)?.mode||'arithmetic';
-                if(mode!=='arithmetic'||event.target.closest('.calculator-heading,.calculator-menu'))return;
+                if(event.target.closest('.calculator-heading,.calculator-menu'))return;
+                if(mode!=='arithmetic'){
+                    if(event.key==='Enter'||event.key==='='){event.preventDefault();event.stopPropagation();pressAdvanced('=');}
+                    else if(event.target.tagName!=='INPUT'){const label=calculatorKeyboardKey(event);if(label){event.preventDefault();event.stopPropagation();pressAdvanced(label);}}
+                    return;
+                }
                 if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==='a'&&event.target!==input){
                     event.preventDefault();event.stopPropagation();input.focus({preventScroll:true});input.select();return;
                 }
@@ -1539,15 +1560,16 @@
             widget.addEventListener('pointerdown',event=>{
                 if(!event.target.closest('input,button'))widget.focus({preventScroll:true});
             });
-            calculatorKeys().forEach(label=>{
+            widget.renderKeys=mode=>{keys.replaceChildren();calculatorKeys(mode).forEach(label=>{
                 const appearance=calculatorKeyAppearance(label),button=document.createElement('button');button.type='button';button.dataset.calculatorKey=label;
                 button.setAttribute('aria-label',appearance.label);button.dataset.tooltip=appearance.label;
                 if(appearance.icon){
                     const icon=document.createElement('img');icon.src=`static/icons/board/${appearance.icon}.svg`;icon.alt='';button.append(icon);
                 }else button.textContent=appearance.text;
                 button.className=label==='='?'equals':/^[0-9,]$/.test(label)?'number-key':'operation-key';
+                if(label==='next')button.classList.add('next-parameter');
                 button.addEventListener('click',()=>{widget.focus({preventScroll:true});void press(label);});keys.appendChild(button);
-            });
+            });};
             let drag=null;
             header.addEventListener('pointerdown',event=>{
                 if(event.target.closest('button')||event.button>0)return;
@@ -1565,7 +1587,7 @@
                 drag=null;queueCalculator(key,value,['x','y']);
             };
             header.addEventListener('pointerup',endDrag);header.addEventListener('pointercancel',()=>{drag=null;positionCalculator(key);});
-            widget.append(header,menu,input,output,keys,advanced);$("boardCalculators").appendChild(widget);calculators.set(key,widget);
+            widget.append(header,menu,input,output,advanced,keys);$("boardCalculators").appendChild(widget);calculators.set(key,widget);
         }
         if(!calculatorDrafts.has(key)){
             const input=widget.querySelector('input');if(input.value!==value.expression)input.value=value.expression;
@@ -1587,7 +1609,7 @@
             if(item.kind==='arrow') group.add(new Konva.Arrow({...attrs,points:item.points,fill:value.color,
                 pointerAtBeginning:!!item.both,pointerWidth:8,pointerLength:9}));
             if(item.kind==='ellipse') group.add(new Konva.Ellipse({...attrs,x:item.x,y:item.y,radiusX:item.rx,radiusY:item.ry,...(item.filled?{fill:value.color,strokeEnabled:false,name:'right-angle-dot'}:{})}));
-            if(item.kind==='text') group.add(new Konva.Text({x:item.x,y:item.y,text:item.text,fontSize:item.fontSize,
+            if(item.kind==='text') group.add(new Konva.Text({x:item.x,y:item.y,text:item.text,fontSize:item.fontSize,...(item.annotation?{name:'geometry-label'}:{}),
                 ...(item.width?{width:item.width,align:item.align}:{}),
                 fontFamily:/^[xyrhα]|π|2r/.test(item.text)?'Georgia':'Arial',fontStyle:/^[xyrhα]/.test(item.text)?'italic':'normal',fill:value.color}));
         });
@@ -1747,9 +1769,10 @@
                 group.x(Math.max(-bounds.x,Math.min(M.boardWidth-bounds.x-bounds.width,group.x())));updatePhoto(objectId);
             }
             if(value.type==='diagram'&&['angle','right-triangle'].includes(value.shape)){
-                const markers=Geometry.primitives(value.shape,value.width,value.height,{scaleX:group.scaleX(),scaleY:group.scaleY()}),arc=markers.find(item=>item.arc);
-                group.findOne('.angle-arc')?.points(arc.points);
-                const dot=markers.find(item=>item.filled);if(dot)group.findOne('.right-angle-dot')?.setAttrs({x:dot.x,y:dot.y,radiusX:dot.rx,radiusY:dot.ry});
+                const markers=Geometry.primitives(value.shape,value.width,value.height,{...value,scaleX:group.scaleX(),scaleY:group.scaleY()});
+                const arcs=markers.filter(item=>item.arc),dots=markers.filter(item=>item.filled);
+                group.find('.angle-arc').forEach((node,i)=>{if(arcs[i])node.points(arcs[i].points);});
+                group.find('.right-angle-dot').forEach((node,i)=>{node.visible(Boolean(dots[i]));if(dots[i])node.setAttrs({x:dots[i].x,y:dots[i].y,radiusX:dots[i].rx,radiusY:dots[i].ry});});
             }
         });
         group.on("dragend transformend", () => {
@@ -2439,6 +2462,24 @@
         updateView();
     }
 
+    async function refreshPresence(){
+        if(stopped||!boardId||$("boardApp").dataset.view==='library'||Date.now()-lastHeartbeat<15000||presenceRequests.has(boardId))return;
+        const key=boardId,roomGeneration=generation;lastHeartbeat=Date.now();
+        const pending=request(`/api/boards/${encodeURIComponent(key)}/presence`,{method:'POST',body:JSON.stringify({client_id:clientId})});presenceRequests.set(key,pending);
+        try{
+            const presence=await pending;if(roomGeneration!==generation)return;
+            lessonTimer.sync(presence.lesson_clock);updateHeaderTime();renderParticipants(presence.members||[]);
+            if(!isTeacher&&!document.hidden)await refreshRooms();
+        }catch(_error){if(roomGeneration===generation)lastHeartbeat=0;}
+        finally{if(presenceRequests.get(key)===pending)presenceRequests.delete(key);}
+    }
+
+    function leavePresence(){
+        const key=boardId;if(!key)return;
+        const send=()=>request(`/api/boards/${encodeURIComponent(key)}/presence`,{method:'POST',keepalive:true,body:JSON.stringify({client_id:clientId,active:false})}).catch(()=>{});
+        const pending=presenceRequests.get(key);if(pending)void pending.catch(()=>{}).then(send);else void send();
+    }
+
     async function poll(){
         clearTimeout(pollTimer);
         if(stopped || !boardId || document.hidden || polling || exporting) return;
@@ -2479,22 +2520,14 @@
             cursor = result.board.revision;
             const room=rooms.find(room=>room.id===boardId);if(room)Object.assign(room,result.board);
             if($("currentBoardTitle").textContent!==result.board.title)$("currentBoardTitle").textContent=result.board.title;
-            lessonStartedAt=result.board.lesson_started_at||null;
+            lessonTimer.sync(result.board.lesson_clock);
             updateHeaderTime();
             roomPicker?.rooms(rooms,boardId,ownerId);
             homeworkPanel?.sync(result.board);
             emptyPolls = result.changes.length ? 0 : emptyPolls+1;
             renderParticipants(result.members||[]);
             online = true;
-            if(Date.now()-lastHeartbeat > 15000){
-                lastHeartbeat = Date.now();
-                const presence=await request(`${endpoint()}/presence`,{method:"POST",body:JSON.stringify({client_id:clientId})});
-                if(currentGeneration!==generation)return;
-                lessonStartedAt=presence.lesson_started_at||lessonStartedAt;
-                updateHeaderTime();
-                renderParticipants(presence.members||[]);
-                if(!isTeacher)await refreshRooms();
-            }
+            await refreshPresence();
             if(queue.length && !sending) drain();
         } catch(error){
             if(currentGeneration === generation){ online = false; if(error.status===404&&!deletingBoard) lockAccess('Ta tablica została usunięta.',true); }
@@ -2508,6 +2541,7 @@
 
     async function loadBoard(next){
         if(dirty()||gesture||pinch){ toast("Poczekaj na zapisanie zmian."); return; }
+        if(next!==boardId)leavePresence();
         arrowPan?.stop();
         rememberBoardView();viewReady=false;
         openingView=viewMemory.open(currentUser.id,next);
@@ -2526,13 +2560,15 @@
         closeInlineEditors();
         generation++;
         pendingSummon=null;imageDropPoint=null;$("imageDropTarget").hidden=true;
-        boardBottomDirty=true;boardBottom=0;lessonStartedAt=null;
+        boardBottomDirty=true;boardBottom=0;lessonTimer.reset();
         live?.close();
         clearTimeout(pollTimer);
         finishDrawing(false);
         boardId = next;
         updateToolCursor();
-        lessonStartedAt=rooms.find(room=>room.id===next)?.lesson_started_at||null;
+        personalBoard=Boolean(next&&rooms.find(room=>room.id===next)?.personal_owner_id===currentUser.id);
+        $("boardApp").dataset.personal=String(personalBoard);$("currentBoardTitle").hidden=isTeacher&&!personalBoard;
+        lessonTimer.sync(rooms.find(room=>room.id===next)?.lesson_clock);
         updateHeaderTime();
         laser?.clear();openBackup();
         materialPoint=null;placingMaterial=false;$("insertionMarker").hidden=true;materialPanel?.reset();
@@ -2787,9 +2823,9 @@
         for(const {object:value} of records.values()){
             if(value?.type!=='calculator'||!value.resultTex||value.y+value.height<rect.y||value.y>rect.y+rect.height||value.x>rect.x+rect.width||value.x+value.width<rect.x)continue;
             const image=await formulaFor({tex:value.resultTex,fontSize:22,color:'#202631'});
-            const fit=Math.min(1,(value.width-28)/image.width,130/image.height);
+            const fit=Math.min(1,212/image.width,31/image.height);
             context.save();context.translate((value.x-rect.x)*rect.pixelRatio,(value.y-rect.y)*rect.pixelRatio);context.rotate((value.rotation||0)*Math.PI/180);
-            context.drawImage(image,14*rect.pixelRatio,155*rect.pixelRatio,image.width*fit*rect.pixelRatio,image.height*fit*rect.pixelRatio);context.restore();
+            context.drawImage(image,18*rect.pixelRatio,76*rect.pixelRatio,image.width*fit*rect.pixelRatio,image.height*fit*rect.pixelRatio);context.restore();
         }
         return canvas;
     }
@@ -2816,7 +2852,7 @@
                 return {x,y,width:Math.max(...boxes.map(b=>b.x+b.width))-x,height:Math.max(...boxes.map(b=>b.y+b.height))-y+12};
             }));
             const blob=await window.DSWhiteboardPdf.create(contentBounds(),renderPdfRegion,(n,total)=>toast(`PDF: ${n} / ${total}`),keepTogether);
-            const room=rooms.find(room=>room.id===boardId),student=isTeacher?students.find(student=>student.id===ownerId):currentUser;
+            const room=rooms.find(room=>room.id===boardId),student=personalBoard?currentUser:isTeacher?students.find(student=>student.id===ownerId):currentUser;
             const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=M.pdfFilename(student?.display_name,room.created_at,room.title);link.click();
             setTimeout(()=>URL.revokeObjectURL(url),10000);toast('PDF zapisany.');
         }catch(error){toast(error.message);}
@@ -3462,6 +3498,12 @@
         });
         $("newBoard").addEventListener("click",()=>newBoardDialog());
         $("boardLibraryButton").addEventListener('click',()=>showLibrary().catch(error=>toast(error.message)));
+        $("openPersonalBoard").addEventListener('click',async()=>{
+            if(!isTeacher||dirty()||gesture||switchingStudent)return;
+            const button=$("openPersonalBoard");button.disabled=true;
+            try{const result=await request('/api/boards/personal',{method:'POST',body:'{}'});ownerId=null;rooms=[result.board];await loadBoard(result.board.id);}
+            catch(error){toast(error.message);}finally{button.disabled=false;}
+        });
         $("boardLibraryList").addEventListener('click',event=>{
             const row=event.target.closest('[data-board]');
             if(!row||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
@@ -3480,7 +3522,7 @@
             } catch(error){toast(error.message);}
             finally {submit.disabled=false;}
         });
-        window.DSWhiteboardImport.bind({insert:insertImage,token:()=>generation,
+        documentImporter=window.DSWhiteboardImport.bind({insert:insertImage,token:()=>generation,clipboard:false,
             available:()=>Boolean(boardId&&!stopped&&!$("boardApp").hidden&&!$("workspace").hidden),
             ready:()=>Boolean(boardId&&viewReady&&!stopped&&!dirty()&&!gesture&&!pinch&&!switchingStudent&&!$("boardApp").hidden&&!$("workspace").hidden&&!exporting),
             dropPoint:event=>{
@@ -3534,7 +3576,7 @@
         });
         document.addEventListener("keyup",event=>{arrowPan.release(event.key);if(event.code==="Space")spaceHeld=false;if(['z','Control','Meta','Shift'].includes(event.key)||event.code==='KeyZ')historyRepeat.stop();});
         window.addEventListener("blur",()=>{historyRepeat.stop();arrowPan.stop();spaceHeld=false;finishDrawing(true);flushGraphClicks();lastPointer=null;lastPointerScreen=null;$("localBoardCursor").hidden=true;live?.update({pointer:null});});
-        window.addEventListener('pagehide',()=>{historyRepeat.stop();arrowPan.stop();rememberBoardView();viewMemory.flush();});
+        window.addEventListener('pagehide',()=>{leavePresence();historyRepeat.stop();arrowPan.stop();rememberBoardView();viewMemory.flush();});
         window.addEventListener("beforeunload",event=>{rememberBoardView();viewMemory.flush();if(dirty()){event.preventDefault();event.returnValue="";}});
         document.addEventListener("visibilitychange",()=>{
             if(document.hidden){historyRepeat.stop();arrowPan.stop();rememberBoardView();viewMemory.flush();clearTimeout(pollTimer);finishDrawing(true);flushGraphClicks();lastPointer=null;lastPointerScreen=null;$("localBoardCursor").hidden=true;live?.update({pointer:null});}
@@ -3558,15 +3600,16 @@
             clock.hidden=isTeacher;
             if(!isTeacher&&clock.textContent!==text){clock.textContent=text;clock.dateTime=now.toISOString();}
             if(isTeacher&&teacherClock.textContent!==text){teacherClock.textContent=text;teacherClock.dateTime=now.toISOString();}
-            const hourEnd=isTeacher&&text.split(':')[1]==='55';
-            if(teacherClock.dataset.hourEnd!==String(hourEnd))teacherClock.dataset.hourEnd=String(hourEnd);
             const stopwatch=$("boardStopwatch"),value=$("boardStopwatchValue");
-            stopwatch.hidden=!isTeacher||!boardId||$("boardApp").dataset.view==='library';
-            const started=Date.parse(lessonStartedAt),elapsed=Number.isFinite(started)?Math.max(0,Math.floor((now.getTime()-started)/1000)):0;
+            const hourEnd=isTeacher&&Number(text.split(':')[1])>=55;
+            for(const element of [teacherClock,stopwatch])if(element.dataset.hourEnd!==String(hourEnd))element.dataset.hourEnd=String(hourEnd);
+            stopwatch.hidden=!isTeacher||!boardId||personalBoard||$("boardApp").dataset.view==='library';
+            if(!stopwatch.hidden)void homeworkPanel?.tick(hourEnd,now.toISOString().slice(0,13));
+            const elapsed=lessonTimer.elapsed();
             const duration=[Math.floor(elapsed/3600),Math.floor(elapsed/60)%60,elapsed%60].map(n=>String(n).padStart(2,'0')).join(':');
             if(value.textContent!==duration){value.textContent=duration;value.dateTime=`PT${elapsed}S`;}
         };
-        updateHeaderTime=update;clock.hidden=isTeacher;update();setInterval(update,1000);document.addEventListener('visibilitychange',update);
+        updateHeaderTime=update;clock.hidden=isTeacher;update();setInterval(update,1000);setInterval(refreshPresence,15000);document.addEventListener('visibilitychange',update);
     }
 
     async function boot(){
@@ -3574,6 +3617,7 @@
             const auth=await request(access.active?'/api/boards/access':"/api/auth/me");
             if(!auth.authenticated || !['admin','teacher','student'].includes(auth.user?.role)){lockAccess();return;}
             currentUser=auth.user;isTeacher=['admin','teacher'].includes(currentUser.role);
+            $("openPersonalBoard").hidden=!isTeacher;
             $("boardLibraryStudentName").textContent=currentUser.display_name;
             $("boardApp").dataset.role=currentUser.role;
             await inkReady;
@@ -3603,11 +3647,12 @@
                 $("studentList").hidden=false;
             }
             const requested=new URLSearchParams(location.search).get("board");
-            if(requested){const result=await request(`/api/boards/${encodeURIComponent(requested)}/info`);ownerId=result.board.owner_id;}
+            let requestedPersonal=null;
+            if(requested){const result=await request(`/api/boards/${encodeURIComponent(requested)}/info`);ownerId=result.board.owner_id;if(result.board.personal_owner_id===currentUser.id)requestedPersonal=result.board;}
             else ownerId=isTeacher?(students[0]?.id||null):currentUser.id;
             $("boardPicker").hidden=!isTeacher;
             if(isTeacher)roomPicker.students(students,ownerId,false);
-            const boards=isTeacher&&!requested?[]:await refreshRooms();
+            const boards=requestedPersonal?(rooms=[requestedPersonal]):isTeacher&&!requested?[]:await refreshRooms();
             const initial=boards.find(board=>board.id===requested)||boards[0];
             if(!requested&&isTeacher&&new URLSearchParams(location.search).get('new')==='1')await beginNewBoard();
             else if(!requested)await showLibrary();
@@ -3620,7 +3665,12 @@
             $("accessGate").hidden=false;
             $("accessGate").textContent="Nie udało się wczytać tablicy. Odśwież stronę.";
             $("boardApp").hidden=true;
-        }
+        }finally{booting=false;}
     }
+    const clipboardTarget=()=>boardId||(booting?new URLSearchParams(location.search).get('board'):null);
+    window.DSWhiteboardImport.bindClipboard({token:clipboardTarget,
+        available:()=>Boolean(!stopped&&(booting&&clipboardTarget()||boardId&&!$("boardApp").hidden&&!$("workspace").hidden)),
+        ready:()=>Boolean(documentImporter&&boardId&&viewReady&&!stopped&&!dirty()&&!gesture&&!pinch&&!switchingStudent&&!$("boardApp").hidden&&!$("workspace").hidden&&!exporting),
+        insert:file=>documentImporter.insert(file),toast});
     boot();
 })();

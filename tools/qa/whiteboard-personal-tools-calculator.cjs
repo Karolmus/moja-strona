@@ -61,9 +61,9 @@ async function main(){
         await calc.locator('[aria-label="Wybierz funkcję kalkulatora"]').click();await calc.locator('.calculator-menu button').filter({hasText:/^Symbol Newtona$/}).click();await idle(t);await peer.locator('[data-parameter="n"]').waitFor();
         await simultaneous(()=>calc.locator('[data-parameter="n"]').fill('200'),()=>peer.locator('[data-parameter="k"]').fill('100'));
         const saved=(await api(path)).changes.find(change=>change.id===record.id).object;assert.deepEqual(saved.params,{n:'200',k:'100'});
-        await calc.locator('.calculator-advanced button[type="submit"]').click();await calc.locator('.calculator-advanced output img').waitFor();await idle(t);await peer.locator('.calculator-advanced output img').waitFor();
+        await calc.locator('.calculator-keys .equals').click();await calc.locator('.calculator-advanced output img').waitFor();await idle(t);await peer.locator('.calculator-advanced output img').waitFor();
         for(const widget of [calc,peer]){
-            const layout=await widget.evaluate(element=>{const box=element.getBoundingClientRect(),output=element.querySelector('.calculator-advanced output'),rect=output.getBoundingClientRect(),button=element.querySelector('button[type="submit"]').getBoundingClientRect();return {inside:rect.left>=box.left&&rect.right<=box.right&&rect.top>=box.top&&rect.bottom<=box.bottom&&button.bottom<=box.bottom,scroll:getComputedStyle(output).overflow};});
+            const layout=await widget.evaluate(element=>{const box=element.getBoundingClientRect(),output=element.querySelector('.calculator-advanced output'),rect=output.getBoundingClientRect(),button=element.querySelector('.calculator-keys .equals').getBoundingClientRect();return {inside:rect.left>=box.left&&rect.right<=box.right&&rect.top>=box.top&&rect.bottom<=box.bottom&&button.bottom<=box.bottom,scroll:getComputedStyle(output).overflow};});
             assert.equal(layout.inside,true,JSON.stringify(layout));assert.equal(layout.scroll,'auto');
         }
         await calc.screenshot({path:out+'/whiteboard-calculator-shared-contained.png',scale:'css'});

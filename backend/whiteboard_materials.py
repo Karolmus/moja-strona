@@ -7,7 +7,7 @@ import re
 
 from PIL import Image
 from auth_storage import execute, get_db, progress_for_user, review_tasks_for_user
-from whiteboard_storage import BoardError, MAX_OBJECTS, BOARD_WIDTH, board_by_id, board_records, save_object, number as checked_number
+from whiteboard_storage import BoardError, MAX_OBJECTS, BOARD_WIDTH, board_by_id, board_records, object_bounds, save_object, number as checked_number
 from whiteboard_exams import exam_catalog
 
 ROOT = Path(__file__).resolve().parents[1] / "zadania" / "kurs"
@@ -147,9 +147,66 @@ def lesson_selection(course,lesson,section):
             and (task.get('coursePart') or task.get('section') or 'zadania')==section]
 
 
-def last_lesson_task(board,course):
-    if course not in {'mp','eo'}:raise BoardError('Wybierz kurs.')
+def lesson_continuation(records, sources, course):
+    groups=[];images_by_group={}
+    for row in records.values():
+        value=row['object']
+        if value and row['id'] in sources:images_by_group.setdefault(value.get('groupId'),[]).append(row)
+    for row in records.values():
+        value=row['object']
+        if not value or value['type']!='header':continue
+        images=images_by_group.get(row['id'],[])
+        if not images:continue
+        main=next((item for item in images if re.fullmatch(r'(mp|eo)/lekcja_\d+/.+',sources[item['id']]) and
+            any(hashlib.sha256(f'{part}:{sources[item["id"]]}'.encode()).hexdigest()[:32]==item['id'] for part in SECTIONS)),None)
+        match=re.fullmatch(r'(mp|eo)/lekcja_(\d+)/(.+)',sources[main['id']]) if main else None
+        bounds=object_bounds(value)
+        groups.append({'row':row,'bounds':bounds,'match':match,'section':value.get('section')})
+    relevant=[group for group in groups if group['match'] and group['match'][1]==course]
+    if not relevant:return None
+    worked=[]
+    # Imported images are not evidence of work. Associate notes with the preceding task in their column.
+    for row in records.values():
+        value=row['object']
+        if not value or value['type'] not in {'pen','line','arrow','text','formula','diagram','rect','ellipse'}:continue
+        left,top,right,bottom=object_bounds(value);x=(left+right)/2;y=(top+bottom)/2
+        nearby=[group for group in groups if group['bounds'][1]<=y and
+                group['bounds'][0]-TASK_WIDTH*.75<=x<=group['bounds'][2]+TASK_WIDTH*.75]
+        if not nearby:continue
+        group=max(nearby,key=lambda item:item['bounds'][1])
+        if group in relevant and row['order']>group['row']['order']:worked.append((row['order'],group))
+    group=max(worked,key=lambda item:item[0])[1] if worked else min(relevant,key=lambda item:item['row']['order'])
+    match=group['match'];lesson=int(match[2]);section=group['section'];file=match[3]
+    tasks=lesson_selection(course,lesson,section)
+    index=next((i for i,task in enumerate(tasks) if task['file']==file),None)
+    if index is None:return None
+    completed=bool(worked);next_index=index+int(completed)
+    proposal={'course':course,'lesson':lesson,'section':section,'worked_title':group['row']['object']['title'] if completed else None,
+              'worked_order':max((item[0] for item in worked),default=group['row']['order']),'homework':''}
+    homework=lesson_selection(course,lesson,'praca_domowa')
+    homework_files=[task['file'] for task in homework]
+    solved=[homework_files.index(item['match'][3]) for _,item in worked if int(item['match'][2])==lesson and
+            item['section']=='praca_domowa' and item['match'][3] in homework_files]
+    start=max(solved,default=-1)+1
+    if start<len(homework):proposal['homework']=f"{course.upper()} · Lekcja {lesson} · praca domowa: {homework[start]['label']}–{homework[-1]['label']}"
+    if next_index>=len(tasks):
+        following=next((item for item in course_catalog() if item['course']==course and item['number']>lesson and 'zadania' in item['sections']),None)
+        if not following:return {**proposal,'file':None,'label':None}
+        proposal.update(lesson=following['number'],section='zadania')
+        tasks=lesson_selection(course,proposal['lesson'],'zadania');next_index=0
+    if not tasks:return None
+    proposal.update(file=tasks[next_index]['file'],label=tasks[next_index]['label'])
+    return proposal
+
+
+def last_lesson_task(board,course,cache=None):
+    if course not in {'mp','eo','auto'}:raise BoardError('Wybierz kurs.')
     if board['owner_id'] is None:return None
+    if cache is None:cache={}
+    if course=='auto':
+        history=[item for code in ['mp','eo'] if (item:=last_lesson_task(board,code,cache))]
+        return max(history,key=lambda item:(item['created_at'],bool((item.get('suggestion') or {}).get('worked_title')),
+                   (item.get('suggestion') or {}).get('worked_order',item['order']))) if history else None
     # Read only boards with live course images; drawing edits never change insertion order.
     candidates=execute('''SELECT b.id,b.title,b.created_at FROM wb_boards b
         WHERE b.owner_id=? AND (b.created_at<? OR (b.created_at=? AND b.id<=?)) AND EXISTS (
@@ -158,15 +215,17 @@ def last_lesson_task(board,course):
         ORDER BY b.created_at DESC,b.id DESC''',
         (board['owner_id'],board['created_at'],board['created_at'],board['id'],course+'/lekcja_%')).fetchall()
     for room in candidates:
-        sources={row['object_id']:row['source_path'] for row in execute('''
-            SELECT r.object_id,a.source_path FROM wb_image_refs r
-            JOIN wb_assets a ON a.board_id=r.board_id AND a.id=r.image_id
-            WHERE r.board_id=? AND a.source_path LIKE ?''',(room['id'],course+'/lekcja_%'))}
-        records={row['id']:row for row in board_records(room['id'])}
+        if room['id'] not in cache:
+            sources={row['object_id']:row['source_path'] for row in execute('''
+                SELECT r.object_id,a.source_path FROM wb_image_refs r
+                JOIN wb_assets a ON a.board_id=r.board_id AND a.id=r.image_id
+                WHERE r.board_id=?''',(room['id'],))}
+            cache[room['id']]=(sources,{row['id']:row for row in board_records(room['id'])})
+        sources,records=cache[room['id']]
         for row in sorted((row for key,row in records.items() if key in sources and row['object']),key=lambda row:row['order'],reverse=True):
             source=sources[row['id']]
             match=re.fullmatch(r'(mp|eo)/lekcja_(\d+)/(.+)',source)
-            if not match:continue
+            if not match or match[1]!=course:continue
             section=next((part for part in sorted(SECTIONS) if hashlib.sha256(f'{part}:{source}'.encode()).hexdigest()[:32]==row['id']),None)
             if section is None:continue
             lesson=int(match[2]);file=match[3]
@@ -178,8 +237,20 @@ def last_lesson_task(board,course):
                 except BoardError:pass
             return {'course':course,'lesson':lesson,'section':section,'file':file,
                     'title':title or f'Lekcja {lesson} - {file.rsplit(".",1)[0]}','topic':header.get('topic',''),
-                    'board_id':room['id'],'board_title':room['title'],'created_at':room['created_at']}
+                    'board_id':room['id'],'board_title':room['title'],'created_at':room['created_at'],
+                    'order':row['order'],'suggestion':lesson_continuation(records,sources,course)}
     return None
+
+
+def homework_suggestion(board):
+    if board['owner_id'] is None:return ''
+    last=last_lesson_task(board,'auto')
+    if not last:return ''
+    proposal=last.get('suggestion') or {}
+    if 'homework' in proposal:return proposal['homework']
+    tasks=lesson_selection(last['course'],last['lesson'],'praca_domowa')
+    if not tasks:return ''
+    return f"{last['course'].upper()} · Lekcja {last['lesson']} · praca domowa: {tasks[0]['label']}–{tasks[-1]['label']}"
 
 
 def student_tasks(board_id,kind):

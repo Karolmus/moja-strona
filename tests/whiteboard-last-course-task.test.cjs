@@ -4,10 +4,10 @@ function app(){
     let board='a',owner=1;const requests=[],nodes=new Map();
     const $=id=>{if(!nodes.has(id))nodes.set(id,{hidden:true,textContent:'',value:''});return nodes.get(id);};
     $('materialSource').value='lesson';$('lessonCourse').value='mp';$('lessonFrom').value='1.png';$('lessonTo').value='5.png';
-    const ctx={lastTaskVersion:0,$,URLSearchParams,Date,options:{board:()=>board,owner:()=>owner,endpoint:()=>'/api/boards/'+board,
+    const ctx={lastTaskVersion:0,selectionEdit:0,$,URLSearchParams,Date,options:{board:()=>board,owner:()=>owner,endpoint:()=>'/api/boards/'+board,
         request:url=>new Promise((resolve,reject)=>requests.push({url,resolve,reject}))}};
     vm.createContext(ctx);vm.runInContext(source.slice(first,last),ctx);
-    return {$,ctx,requests,setBoard:value=>board=value,setOwner:value=>owner=value,load:()=>ctx.loadLastTask()};
+    return {$,ctx,requests,setBoard:value=>board=value,setOwner:value=>owner=value,load:auto=>ctx.loadLastTask(auto)};
 }
 const task={title:'Lekcja 9 - zadanie domowe 4.1',board_title:'Funkcja kwadratowa',created_at:'2026-12-01T10:00:00Z'};
 test('the course picker shows the original task header and lesson date without changing the selected range',async()=>{
@@ -32,8 +32,24 @@ test('empty history, failed optional requests and a missing student never block 
     }
     for(const change of [a=>a.setBoard(''),a=>a.setOwner(null)]){const a=app();change(a);await a.load();assert.equal(a.requests.length,0);}
 });
+test('a continuation preselects the proposed task, but never overrides a manual change or another board',async()=>{
+    for(const edit of [false,true]){
+        const a=app(),chosen=[];a.ctx.catalog=[{course:'mp',number:9}];a.ctx.fillLessons=proposal=>chosen.push(proposal);
+        const pending=a.load();if(edit)a.ctx.selectionEdit++;
+        const suggestion={lesson:9,section:'zadania',file:'8.png',label:'8',worked_title:'Lekcja 9 - zadanie 7'};
+        a.requests[0].resolve({task:{...task,suggestion}});await pending;
+        assert.equal(chosen.length,edit?0:1);assert.match(a.$('lessonSuggestion').textContent,/lekcja 9, od zadania 8/);
+        assert.equal(a.$('lastLessonTaskLabel').textContent,'Ostatnie zapiski');assert.match(a.$('lastLessonTaskTitle').textContent,/zadanie 7/);
+    }
+});
+test('opening the picker detects EO history even when the previous course was MP',async()=>{
+    const a=app(),chosen=[];a.ctx.catalog=[{course:'eo',number:3}];a.ctx.fillLessons=proposal=>chosen.push(proposal);
+    const pending=a.load(true);assert.match(a.requests[0].url,/course=auto/);
+    a.requests[0].resolve({task:{...task,course:'eo',suggestion:{lesson:3,file:'8.png',label:'8',section:'zadania'}}});await pending;
+    assert.equal(a.$('lessonCourse').value,'eo');assert.equal(chosen.length,1);assert.match(a.$('lastLessonTaskTitle').textContent,/^EO/);
+});
 test('hints refresh on opening, course changes, successful imports and board resets, never on sync polls',()=>{
-    assert.match(source,/if\(source==='lesson'\)void loadLastTask\(\)/);
+    assert.match(source,/if\(source==='lesson'\)void loadLastTask\(true\)/);
     assert.match(source,/fillLessons\(\);void loadLastTask\(\)/);
     assert.match(source,/if\(source==='lesson'&&source===\$\('materialSource'\)\.value\)void loadLastTask\(\)/);
     assert.match(source,/reset\(\)\{clearLastTask\(\)/);

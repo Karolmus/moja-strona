@@ -26,7 +26,7 @@
         let searchTimer,searchVersion=0,searchMatches=[],searchIndex=-1;
         let cleanup=Promise.resolve();
         let taskVersion=0,previewUrls=[];
-        let lessonVersion=0,lastTaskVersion=0;
+        let lessonVersion=0,lastTaskVersion=0,selectionEdit=0;
         let examCatalog=null,examCatalogRequest,examVersion=0,sourceReady=false,importBusy=false;
         let sheetSource='wzory_matura.pdf';
         const message=text=>{$('sheetMessage').textContent=text;};
@@ -51,7 +51,7 @@
             $('studentTaskList').hidden=source==='lesson'||source==='exam';
             $('loadLesson').textContent=source==='lesson'||source==='exam'?'Wstaw zadania':'Wstaw zaznaczone';
             clearLastTask();
-            if(source==='lesson')void loadLastTask();
+            if(source==='lesson')void loadLastTask(true);
             if(source==='exam'){await loadExams();return;}
             if(source!=='lesson'){await loadStudentTasks();return;}
             if(catalog){await fillRange();return;}
@@ -62,20 +62,22 @@
                 if(version===lessonVersion&&$('materialSource').value==='lesson')fillLessons();
             }catch(error){if(version===lessonVersion)$('lessonMessage').textContent=error.message;}
         }
-        function fillLessons(){
+        function fillLessons(preferred){
             $('lessonNumber').replaceChildren();
             (catalog||[]).filter(item=>item.course===$('lessonCourse').value).forEach(item=>{
                 $('lessonNumber').add(new Option(`${item.number}. ${item.title}`,String(item.number)));
             });
-            fillSections();
+            if(preferred)$('lessonNumber').value=String(preferred.lesson);
+            return fillSections(preferred);
         }
-        function fillSections(){
+        function fillSections(preferred){
             const item=(catalog||[]).find(item=>item.course===$('lessonCourse').value&&item.number===Number($('lessonNumber').value));
             [...$('lessonSection').options].forEach(option=>{option.disabled=!item?.sections.includes(option.value);});
             $('lessonSection').value=[...$('lessonSection').options].find(option=>!option.disabled)?.value||'';
-            void fillRange();
+            if(preferred&&item?.sections.includes(preferred.section))$('lessonSection').value=preferred.section;
+            return fillRange(preferred?.file);
         }
-        async function fillRange(){
+        async function fillRange(preferredFile){
             const version=++lessonVersion;
             setReady(false);$('lessonMessage').textContent='';$('lessonFrom').replaceChildren();$('lessonTo').replaceChildren();
             if(!$('lessonNumber').value||!$('lessonSection').value)return;
@@ -85,23 +87,35 @@
                 if(version!==lessonVersion||$('materialSource').value!=='lesson')return;
                 result.tasks.forEach(task=>{for(const key of ['lessonFrom','lessonTo'])$(key).add(new Option(task.label,task.file));});
                 $('lessonTo').selectedIndex=result.tasks.length-1;
+                if(typeof preferredFile==='string'&&result.tasks.some(task=>task.file===preferredFile))$('lessonFrom').value=preferredFile;
                 setReady(Boolean(result.tasks.length));
             }catch(error){if(version===lessonVersion)$('lessonMessage').textContent=error.message;}
         }
         function clearLastTask(){
-            lastTaskVersion++;$('lastLessonTask').hidden=true;$('lastLessonTaskTitle').textContent='';$('lastLessonTaskBoard').textContent='';
+            lastTaskVersion++;$('lastLessonTask').hidden=true;$('lastLessonTaskLabel').textContent='Ostatnio wklejono';$('lastLessonTaskTitle').textContent='';$('lastLessonTaskBoard').textContent='';$('lessonSuggestion').textContent='';
         }
-        async function loadLastTask(){
-            clearLastTask();const version=lastTaskVersion,board=options.board?.(),owner=options.owner(),course=$('lessonCourse').value;
+        async function loadLastTask(autoCourse=false){
+            clearLastTask();const version=lastTaskVersion,edit=selectionEdit,board=options.board?.(),owner=options.owner(),course=$('lessonCourse').value;
             if(!board||!owner)return;
             try{
-                const result=await options.request(options.endpoint()+'/last-lesson-task?'+new URLSearchParams({course}));
+                const result=await options.request(options.endpoint()+'/last-lesson-task?'+new URLSearchParams({course:autoCourse?'auto':course}));
                 if(version!==lastTaskVersion||options.board()!==board||options.owner()!==owner||$('materialSource').value!=='lesson'||$('lessonCourse').value!==course)return;
                 const task=result.task;if(!task)return;
-                $('lastLessonTaskTitle').textContent=`${course.toUpperCase()} · ${task.title}`;
+                if(autoCourse&&edit!==selectionEdit)return;
+                const chosenCourse=autoCourse&&['mp','eo'].includes(task.course)?task.course:course;
+                const courseChanged=chosenCourse!==course;if(courseChanged)$('lessonCourse').value=chosenCourse;
+                const written=task.suggestion?.worked_title;
+                $('lastLessonTaskLabel').textContent=written?'Ostatnie zapiski':'Ostatnio wklejono';
+                $('lastLessonTaskTitle').textContent=`${chosenCourse.toUpperCase()} · ${written||task.title}`;
                 const date=new Date(task.created_at),when=Number.isFinite(date.getTime())?date.toLocaleDateString('pl-PL',{timeZone:'Europe/Warsaw'}):'';
                 $('lastLessonTaskBoard').textContent=[task.board_title,when].filter(Boolean).join(' · ');
                 $('lastLessonTask').hidden=false;
+                if(task.suggestion?.file||courseChanged){
+                    const proposal=task.suggestion?.file?task.suggestion:task;
+                    if(task.suggestion?.file)$('lessonSuggestion').textContent=`Propozycja: lekcja ${proposal.lesson}, od zadania ${proposal.label}`;
+                    if(!catalog)await catalogRequest;
+                    if(version===lastTaskVersion&&edit===selectionEdit&&options.board()===board&&options.owner()===owner&&$('materialSource').value==='lesson'&&$('lessonCourse').value===chosenCourse&&catalog?.some(item=>item.course===chosenCourse&&item.number===proposal.lesson))await fillLessons(proposal);
+                }
             }catch(_error){/* The optional hint must not block task selection. */}
         }
         async function loadExams(){
@@ -134,8 +148,9 @@
         $('showLessons').addEventListener('click',()=>materials('lesson'));
         $('showExams').addEventListener('click',()=>materials('exam'));
         $('closeLessons').addEventListener('click',()=>setOpen(false));
-        $('lessonCourse').addEventListener('change',()=>{if(catalog){fillLessons();void loadLastTask();}else void prepareSource();});$('lessonNumber').addEventListener('change',fillSections);
-        $('lessonSection').addEventListener('change',fillRange);
+        for(const id of ['lessonCourse','lessonNumber','lessonSection','lessonFrom','lessonTo'])$(id).addEventListener('change',()=>{selectionEdit++;});
+        $('lessonCourse').addEventListener('change',()=>{if(catalog){fillLessons();void loadLastTask();}else void prepareSource();});$('lessonNumber').addEventListener('change',()=>fillSections());
+        $('lessonSection').addEventListener('change',()=>fillRange());
         $('examLevel').addEventListener('change',loadExams);$('examSource').addEventListener('change',fillExamRange);
         for(const prefix of ['lesson','exam']){
             $(prefix+'From').addEventListener('change',()=>{if($(prefix+'To').selectedIndex<$(prefix+'From').selectedIndex)$(prefix+'To').selectedIndex=$(prefix+'From').selectedIndex;});

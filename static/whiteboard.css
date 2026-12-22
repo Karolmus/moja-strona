@@ -15,11 +15,13 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
 .board-header-left { grid-column:1; }
 .board-header-times { grid-column:2; }
 .board-header-right { grid-column:3; }
+#boardApp[data-personal="true"] :is(.board-student-panel,.board-tabs-panel,.board-owner-actions,#boardPicker,#showHomework,#markBoardExam) { display:none !important; }
 .board-header-times { display:flex; justify-content:center; align-items:center; gap:16px; min-width:76px; min-height:34px; }
 .board-header-times:not(:has(> :not([hidden]))) { display:none; }
 .board-library-back { display:inline-flex; align-items:center; justify-content:center; flex:none; gap:5px; min-height:36px; padding:7px 10px; border:0; border-radius:5px; background:transparent; color:#42546a; font-size:13px; font-weight:600; white-space:nowrap; }
 .board-library-back img { width:16px; height:16px; }
 .board-library-back:hover { background:#edf2f6; }
+#openPersonalBoard { font:inherit; font-size:13px; }
 .board-picker { position:relative; z-index:20; flex:1 1 auto; min-width:0; max-width:360px; }
 .board-picker-toggle { display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%; min-width:0; min-height:40px; padding:5px 10px; border:1px solid #cbd7e3; border-radius:5px; background:#ffffffa8; color:#42546a; text-align:left; }
 .board-picker-toggle > span { min-width:0; }
@@ -40,6 +42,12 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
 .previous-homework-notice { position:absolute; z-index:4; left:12px; bottom:84px; width:320px; max-width:calc(100% - 24px); padding:8px 12px; border:1px solid #d5deea; border-radius:6px; background:#fff; box-shadow:0 3px 14px #20263112; font-size:12px; }
 .previous-homework-notice > div { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .previous-homework-notice p { margin:5px 0; overflow-wrap:anywhere; }
+.homework-suggestion-notice { left:auto; right:12px; bottom:84px; border-left:3px solid #2b6591; }
+.homework-suggestion-notice .secondary { min-height:32px; padding:6px 10px; border:1px solid #b8cce0; border-radius:4px; background:#eff5fb; color:#245676; font:600 12px/1.3 Arial,sans-serif; }
+.homework-suggestion-notice .secondary:hover { background:#e2eef8; }
+.board-workspace:has(#lessonPanel:not([hidden])) .homework-suggestion-notice { display:none; }
+:root[data-board-theme="dark"] .homework-suggestion-notice .secondary { background:var(--board-panel); color:#c6e4ff; border-color:var(--board-border); }
+@media (max-width:650px) { .board-workspace:has(.homework-suggestion-notice:not([hidden])) #previousHomeworkNotice { display:none; } }
 #previousHomeworkTopic { color:#657084; font-size:11px; }
 #previousHomeworkText { max-height:110px; overflow:auto; white-space:pre-wrap; }
 .previous-homework-section { margin:0 0 16px; padding-bottom:12px; border-bottom:1px solid #d5deea; }
@@ -676,14 +684,16 @@ body.site-notices-visible #boardApp[data-view="library"] { height:calc(100dvh - 
 .calculator-menu { position: absolute; top: 39px; left: 8px; right: 8px; z-index: 5; padding: 4px; border: 1px solid #cbd3df; background: #fff; border-radius: 5px; box-shadow: 0 4px 12px #20263120; }
 .calculator-menu button { display: block; width: 100%; padding: 9px; border: 0; border-radius: 3px; background: #fff; color: #202631; text-align: left; font-size: 13px; }
 .calculator-menu button:hover { background: #e0f0fc; }
-.calculator-advanced { display:grid; grid-template-rows:auto auto minmax(0,1fr) auto; gap:10px; height:calc(100% - 28px); min-height:0; padding-top:12px; }
-.calculator-advanced strong { display: block; font-size: 14px; margin:0; }
-.calculator-advanced-fields { display: grid; gap: 8px; }
-.calculator-advanced-fields label { min-width: 0; font-size: 12px; color: #657084; }
-.calculator-advanced-fields input { width: 100%; min-width: 0; height: 35px; padding: 5px 7px; border: 1px solid #cbd3df; border-radius: 4px; background: #fff; color: #202631; font-size: 15px; margin-top: 5px; }
-.calculator-advanced output { display:block; min-width:0; min-height:0; width:100%; margin:0; padding:10px; background:#f3f6f9; font-size:15px; overflow:auto; overscroll-behavior:contain; }
-.calculator-advanced output img { max-width:none; display:block; }
-.calculator-advanced .panel-primary { width: 100%; }
+.calculator-mode-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#657084; font-size:10px; }
+.calculator-advanced { display:grid; grid-template-rows:33px 39px; gap:0; height:72px; min-height:0; margin-top:5px; }
+.calculator-advanced-fields { display:grid; gap:0; min-width:0; border-radius:4px 4px 0 0; overflow:hidden; background:#fafff8; }
+.calculator-advanced-fields label { display:block; min-width:0; height:33px; padding:1px 6px 0; border-right:1px solid #dfe7dc; font-size:9px; line-height:10px; color:#657084; background:#fafff8; }
+.calculator-advanced-fields label:last-child { border-right:0; }
+.calculator-advanced-fields label.is-active { box-shadow:inset 0 -2px #255376; }
+.calculator-advanced-fields input { display:block; width:100%; min-width:0; height:21px; padding:0; margin:0; border:0; border-radius:0; background:transparent; color:#202631; font-size:18px; text-align:right; }
+.calculator-advanced output { display:block; min-width:0; min-height:0; width:100%; height:39px; margin:0; padding:2px 9px; border-radius:0 0 4px 4px; background:#fafff8; font: bold 28px "Courier New",Courier,monospace; text-align:right; white-space:nowrap; overflow:auto; overscroll-behavior:contain; }
+.calculator-advanced output img { max-width:none; display:block; margin-left:auto; }
+.calculator-keys .next-parameter img { transform:rotate(180deg); }
 .calculator-input { margin-top: 5px; width: 100%; height: 33px; border: 0; border-radius: 4px 4px 0 0; background: #fafff8; padding: 3px 9px; text-align: right; font-size: 22px; color: #657084; font-variant-numeric:tabular-nums; }
 .calculator-result { display: block; width: 100%; height: 39px; padding: 2px 9px; border-radius:0 0 4px 4px; text-align: right; background: #fafff8; font-size: 28px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric:tabular-nums; }
 .calculator-input,.calculator-result,.calculator-advanced-fields input { font-family:"Courier New",Courier,monospace; }
@@ -905,10 +915,13 @@ body.site-notices-visible #boardApp[data-view="library"] { height:calc(100dvh - 
 :root[data-board-theme="dark"] :is(.board-picker-toggle small,.board-stopwatch > span,.board-teacher-clock,.geometry-group > span,.stroke-slider > span,.stroke-slider output,.homework-topic,.panel-message,.sheet-footer,.graph-mode-label,.graph-definitions,.calculator-advanced-fields label,#sheetSearchResult,#zoomValue) { color:var(--board-muted); }
 :root[data-board-theme="dark"] .last-lesson-task { border-color:var(--board-border); }
 :root[data-board-theme="dark"] .last-lesson-task span { color:var(--board-muted); }
-.board-stopwatch .board-teacher-clock[data-hour-end="true"] { color:#b42336; background:#fff0f1; box-shadow:0 0 0 4px #fff0f1,0 0 12px #c9344920; border-radius:3px; }
-:root[data-board-theme="dark"] #teacherClock[data-hour-end="true"] { color:#ffb5be; background:#542630; box-shadow:0 0 0 4px #542630,0 0 12px #ff687820; }
-.board-teacher-clock { transition:color .3s ease,background-color .3s ease,box-shadow .3s ease; }
-@media (prefers-reduced-motion:reduce) { .board-teacher-clock { transition:none; } }
+#boardStopwatch[data-hour-end="true"] { background:#b42336; box-shadow:0 0 0 4px #b42336,0 0 0 6px #f2a4b2,0 0 16px #b4233630; border-radius:4px; }
+#boardStopwatch[data-hour-end="true"] > span,#boardStopwatch[data-hour-end="true"] > #boardStopwatchValue,.board-stopwatch .board-teacher-clock[data-hour-end="true"] { color:#fff; }
+#boardStopwatch[data-hour-end="true"] time { font-weight:700; }
+:root[data-board-theme="dark"] #boardStopwatch[data-hour-end="true"] { background:#9f2438; box-shadow:0 0 0 4px #9f2438,0 0 0 6px #c26c7d,0 0 16px #ff687830; }
+:root[data-board-theme="dark"] #boardStopwatch[data-hour-end="true"] > span,:root[data-board-theme="dark"] #boardStopwatch[data-hour-end="true"] > #boardStopwatchValue,:root[data-board-theme="dark"] #teacherClock[data-hour-end="true"] { color:#fff; }
+.board-stopwatch,.board-stopwatch > span,.board-stopwatch time { transition:color .3s ease,background-color .3s ease,box-shadow .3s ease; }
+@media (prefers-reduced-motion:reduce) { .board-stopwatch,.board-stopwatch > span,.board-stopwatch time { transition:none; } }
 :root[data-board-theme="dark"] :is(.icon-button,.board-calendar-navigation button) { color:#e7eaf0; }
 :root[data-board-theme="dark"] .board-header .icon-button:not(#backToAccount) { background:transparent; border-color:transparent; }
 :root[data-board-theme="dark"] :is(.board-library-back,.student-link-copy,.board-picker-toggle):hover,:root[data-board-theme="dark"] .board-picker-toggle[aria-expanded="true"] { background:#38424e; }
@@ -942,6 +955,9 @@ body.site-notices-visible #boardApp[data-view="library"] { height:calc(100dvh - 
 :root[data-board-theme="dark"] .calculator-keys .operation-key { background:#414b58; }
 :root[data-board-theme="dark"] .calculator-keys img { filter:brightness(0) invert(.94); }
 :root[data-board-theme="dark"] :is(.calculator-input,.calculator-result,.calculator-advanced output) { background:#191f1b; color:#d5efd3; }
+:root[data-board-theme="dark"] .calculator-advanced-fields,:root[data-board-theme="dark"] .calculator-advanced-fields label,:root[data-board-theme="dark"] .calculator-advanced-fields input { background:#191f1b; color:#d5efd3; border-color:#415043; }
+:root[data-board-theme="dark"] .calculator-advanced-fields label.is-active { box-shadow:inset 0 -2px #9dc5e4; }
+:root[data-board-theme="dark"] .calculator-mode-label { color:var(--board-muted); }
 :root[data-board-theme="dark"] :is(.calculator-keys .equals,.panel-primary) { background:#365d79; color:white; border-color:#6e94b1; }
 :root[data-board-theme="dark"] .dialog-actions .secondary { background:var(--board-field); color:#e7eaf0; border-color:var(--board-border); }
 :root[data-board-theme="dark"] :is(.sheet-viewport,.pdf-import-thumbnails,.pdf-import-preview,.sheet-tabs button) { background:#171b20; color:#c7d0de; border-color:var(--board-border); }

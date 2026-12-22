@@ -10,7 +10,7 @@ test('PDF controls stay visually stable while drawing and saving, including queu
     };
     const ctx={$:element,isTeacher:true,ownerId:1,students:[],boardId:'test',switchingStudent:false,creatingBoard:false,online:true,connectionErrorShown:false,
         undo:[],redo:[],selected:null,optimistic:new Map(),copyingStudentLink:false,roomPicker:null,stopped:false,exporting:false,restoringGeneration:-1,generation:1,
-        dirty:()=>ctx.pending,updateSummonButton(){},gesture:null,pending:false};
+        dirty:()=>ctx.pending,updateSummonButton(){},gesture:null,pending:false,personalBoard:false};
     vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('    function status('),source.indexOf('\n    async function request(')),ctx);
     ctx.status();changes.length=0;
     for(let i=0;i<5;i++){

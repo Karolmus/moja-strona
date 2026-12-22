@@ -1,5 +1,6 @@
 import hashlib
 import io
+import os
 import warnings
 from functools import wraps
 
@@ -10,17 +11,50 @@ from auth_storage import execute
 from teaching import can_manage_student
 from whiteboard_storage import (
     BoardError, MAX_IMAGE_BYTES, authorize_board, changes_since, checked_key, checked_owner,
-    create_board, rename_board, save_homework, previous_homework, delete_board, heartbeat, list_boards, calendar_boards, save_object, store_image, participants, move_objects, style_objects, storage_usage,
+    create_board, personal_board, rename_board, save_homework, previous_homework, delete_board, heartbeat, list_boards, calendar_boards, save_object, store_image, participants, move_objects, style_objects, storage_usage,
 )
-from whiteboard_materials import course_catalog, import_lesson, asset_file, student_tasks, import_student_tasks, lesson_selection, last_lesson_task, exam_selection, import_exam
+from whiteboard_materials import course_catalog, import_lesson, asset_file, student_tasks, import_student_tasks, lesson_selection, last_lesson_task, homework_suggestion, exam_selection, import_exam
 from whiteboard_calculator import calculate
 from whiteboard_live import exchange,forget
 from whiteboard_access import student_link, user_by_board_link
 from whiteboard_image_maintenance import register_image_maintenance
 from whiteboard_exams import exam_catalog, completed_exams, mark_completed_exam
+from whiteboard_image_cache import ImageCache
 
 
 def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
+    cache_mb=int(os.environ.get('WHITEBOARD_IMAGE_CACHE_MB','16'))
+    if not 0<=cache_mb<=64:raise RuntimeError('WHITEBOARD_IMAGE_CACHE_MB musi mieścić się w zakresie 0-64.')
+    image_cache=ImageCache(max_bytes=cache_mb*1024*1024)
+    app.extensions['whiteboard_image_cache']=image_cache
+
+    def uploaded_image(board_id,image_id):
+        for _attempt in range(2):
+            image=execute('SELECT mime,blob_id,size FROM wb_images WHERE board_id=? AND id=?',(board_id,image_id)).fetchone()
+            if image is None:return None
+            digest=image['blob_id']
+            if digest:
+                response=Response(mimetype=image['mime']);response.content_length=image['size'];response.set_etag(digest)
+                response.make_conditional(request)
+                if response.status_code!=200:
+                    if response.status_code!=304:response.set_data(b'')
+                    return response
+                if request.method=='HEAD':return response
+                def load():
+                    row=execute('SELECT data FROM wb_image_blobs WHERE id=?',(digest,)).fetchone()
+                    return row['data'] if row else None
+                data=image_cache.get(digest,load)
+                if data is None:continue  # Archival compression may have replaced this blob during the request.
+                response.set_data(data)
+                return response
+            # Compatibility for inline legacy data; normal uploads use immutable blob IDs.
+            row=execute('SELECT mime,data FROM wb_images WHERE board_id=? AND id=? AND blob_id IS NULL',(board_id,image_id)).fetchone()
+            if row is None:continue
+            response=Response(bytes(row['data']),mimetype=row['mime'])
+            response.set_etag(hashlib.sha256(response.get_data()).hexdigest());response.make_conditional(request)
+            return response
+        raise BoardError('Zdjęcie jest właśnie aktualizowane. Spróbuj ponownie.',503)
+
     def require_board(handler):
         authenticated=require_auth(handler)
         @wraps(handler)
@@ -67,6 +101,11 @@ def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
             if not isinstance(data,dict):
                 raise BoardError("Nieprawidłowe dane.")
             return jsonify(board=create_board(data.get("title"), owner(user,data))), 201
+
+        @board.post('/personal')
+        @require_staff
+        def private_workspace(user):
+            return jsonify(board=personal_board(user))
 
         @board.get('/access')
         @guard
@@ -207,8 +246,9 @@ def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
         def presence(user, board_id):
             authorize_board(user,board_id,lightweight=True)
             data = request.get_json(silent=True)
-            started=heartbeat(board_id, data.get("client_id") if isinstance(data, dict) else None, user["id"])
-            return jsonify(ok=True,members=participants(board_id),lesson_started_at=started)
+            if not isinstance(data,dict) or type(data.get('active',True)) is not bool:raise BoardError('Nieprawidłowa obecność.')
+            clock=heartbeat(board_id,data.get('client_id'),user['id'],data.get('active',True))
+            return jsonify(ok=True,members=participants(board_id),**clock)
 
         @board.post("/<board_id>/live")
         @guard
@@ -229,6 +269,12 @@ def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
         def previous_course_task(user,board_id):
             room=authorize_board(user,board_id)
             return jsonify(task=last_lesson_task(room,request.args.get('course')))
+
+        @board.get('/<board_id>/homework-suggestion')
+        @require_staff
+        def proposed_homework(user,board_id):
+            room=authorize_board(user,board_id)
+            return jsonify(suggestion=homework_suggestion(room))
 
         @board.post('/<board_id>/exam-tasks')
         @require_staff
@@ -271,8 +317,9 @@ def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
             except (UnidentifiedImageError, OSError, SyntaxError, ValueError, Image.DecompressionBombWarning,
                     Image.DecompressionBombError):
                 raise BoardError("Nieprawidłowy plik zdjęcia.") from None
-            image_id = hashlib.sha256(raw).hexdigest()[:32]
+            digest=hashlib.sha256(raw).hexdigest();image_id=digest[:32]
             store_image(board_id, image_id, raw, mime)
+            image_cache.put(digest,raw)
             return jsonify(image_id=image_id, width=width, height=height), 201
 
         @board.get("/<board_id>/images/<image_id>")
@@ -280,13 +327,8 @@ def register_whiteboard_routes(app, require_auth, require_admin, require_staff):
         def download(user, board_id, image_id):
             authorize_board(user,board_id,lightweight=True)
             image_id = checked_key(image_id)
-            image = execute("""SELECT i.mime,i.blob_id,COALESCE(b.data,i.data) AS data FROM wb_images i
-                LEFT JOIN wb_image_blobs b ON b.id=i.blob_id WHERE i.board_id=? AND i.id=?""",(board_id,image_id)).fetchone()
-            if image:
-                response = Response(bytes(image["data"]), mimetype=image["mime"])
-                response.set_etag(image['blob_id'] or hashlib.sha256(response.get_data()).hexdigest())
-                response.make_conditional(request)
-            else:
+            response=uploaded_image(board_id,image_id)
+            if response is None:
                 asset = execute("SELECT source_path FROM wb_assets WHERE board_id=? AND id=?",(board_id,image_id)).fetchone()
                 if not asset:
                     raise BoardError("Nie znaleziono zdjęcia.", 404)

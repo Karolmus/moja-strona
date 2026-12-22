@@ -6,6 +6,7 @@ import math
 import re
 import secrets
 import time
+from time import time as presence_now
 from calendar import Calendar
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
@@ -14,6 +15,7 @@ from zoneinfo import ZoneInfo
 from auth_storage import database_engine, execute, get_db, now_iso, get_user_by_id, prepare_sql
 from whiteboard_codec import encode_block, decode_block
 from whiteboard_image_maintenance import init_image_maintenance_db
+from whiteboard_lesson_clock import snapshot as lesson_clock_snapshot
 
 
 KEY = re.compile(r"^[a-zA-Z0-9_-]{8,64}$")
@@ -94,12 +96,15 @@ def init_whiteboard_db(db):
         db.execute('ALTER TABLE wb_boards ADD COLUMN IF NOT EXISTS lesson_started_at TEXT')
     elif 'lesson_started_at' not in {row['name'] for row in db.execute('PRAGMA table_info(wb_boards)').fetchall()}:
         db.execute('ALTER TABLE wb_boards ADD COLUMN lesson_started_at TEXT')
-    for column,definition in [('homework',"TEXT NOT NULL DEFAULT ''"),('homework_version','INTEGER NOT NULL DEFAULT 0')]:
+    for column,definition in [('homework',"TEXT NOT NULL DEFAULT ''"),('homework_version','INTEGER NOT NULL DEFAULT 0'),
+        ('lesson_elapsed','DOUBLE PRECISION NOT NULL DEFAULT 0'),('lesson_checkpoint','DOUBLE PRECISION'),('lesson_active_until','DOUBLE PRECISION'),
+        ('personal_owner_id','INTEGER REFERENCES users(id) ON DELETE CASCADE')]:
         if database_engine()=='postgres':
             db.execute(f'ALTER TABLE wb_boards ADD COLUMN IF NOT EXISTS {column} {definition}')
         elif column not in {row['name'] for row in db.execute('PRAGMA table_info(wb_boards)')}:
             db.execute(f'ALTER TABLE wb_boards ADD COLUMN {column} {definition}')
     db.execute("CREATE INDEX IF NOT EXISTS idx_wb_owner ON wb_boards(owner_id,updated_at)")
+    db.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_wb_personal_owner ON wb_boards(personal_owner_id) WHERE personal_owner_id IS NOT NULL')
     db.execute("CREATE INDEX IF NOT EXISTS idx_wb_owner_created ON wb_boards(owner_id,created_at DESC,id DESC)")
     db.execute("CREATE INDEX IF NOT EXISTS idx_wb_created ON wb_boards(created_at DESC,id DESC)")
     if database_engine() == "postgres":
@@ -218,6 +223,9 @@ def checked_key(value):
 
 def board_sizes(row,drawing_key='storage_bytes'):
     item=dict(row);item.pop('image_refs_ready',None)
+    if 'lesson_elapsed' in item:
+        item['lesson_clock']=lesson_clock_snapshot(item,presence_now())
+        for key in ['lesson_elapsed','lesson_checkpoint','lesson_active_until']:item.pop(key,None)
     item['total_bytes']=item[drawing_key]+item['image_bytes']
     item['stored_total_bytes']=item['total_bytes']+item.get('retained_image_bytes',0)
     return item
@@ -248,15 +256,18 @@ def previous_homework(board):
 
 def authorize_board(user, board_id, *, lightweight=False):
     if lightweight:
-        row=execute('''SELECT b.id,b.owner_id,b.revision,EXISTS (
+        row=execute('''SELECT b.id,b.owner_id,b.personal_owner_id,b.revision,EXISTS (
             SELECT 1 FROM student_teachers st JOIN users u ON u.id=st.student_id
             WHERE st.student_id=b.owner_id AND st.teacher_id=? AND u.role='student') AS assigned
             FROM wb_boards b WHERE b.id=?''',(user['id'],checked_key(board_id))).fetchone()
         if row is None:raise BoardError('Nie znaleziono tablicy.',404)
-        allowed=user['role']=='admin' or user['role']=='student' and row['owner_id']==user['id'] or user['role']=='teacher' and row['assigned']
+        allowed=(user['role'] in {'admin','teacher'} and row['personal_owner_id']==user['id']) if row['personal_owner_id'] is not None else user['role']=='admin' or user['role']=='student' and row['owner_id']==user['id'] or user['role']=='teacher' and row['assigned']
         if not allowed:raise BoardError('Brak dostępu do tej tablicy.',403)
         return {key:row[key] for key in ['id','owner_id','revision']}
     board = board_by_id(board_id)
+    if board.get('personal_owner_id') is not None:
+        if user['role'] not in {'admin','teacher'} or user['id']!=board['personal_owner_id']:raise BoardError('Brak dostępu do tej tablicy.',403)
+        return board
     from teaching import can_manage_student
     allowed = user["role"] == "admin" or user["role"] == "student" and board["owner_id"] == user["id"]
     if user["role"] == "teacher":
@@ -281,7 +292,7 @@ def list_boards(owner_id=None):
     where, args = ("owner_id=?", (owner_id,)) if owner_id is not None else ("owner_id IS NULL", ())
     rows=execute(f'''SELECT b.*,COALESCE((SELECT SUM(i.size) FROM wb_images i WHERE i.board_id=b.id AND i.is_deleted=0),0) AS image_bytes,
         COALESCE((SELECT SUM(i.size) FROM wb_images i WHERE i.board_id=b.id AND i.is_deleted=1),0) AS retained_image_bytes
-        FROM wb_boards b WHERE {where} ORDER BY b.created_at DESC,b.id DESC LIMIT 100''',args).fetchall()
+        FROM wb_boards b WHERE {where} AND personal_owner_id IS NULL ORDER BY b.created_at DESC,b.id DESC LIMIT 100''',args).fetchall()
     return [board_sizes(row) for row in rows]
 
 
@@ -351,6 +362,17 @@ def checked_title(title):
     if not isinstance(title, str) or not title.strip() or len(title.strip()) > 500:
         raise BoardError("Podaj temat zajęć (do 500 znaków).")
     return title.strip()
+
+
+def personal_board(user):
+    if user['role'] not in {'admin','teacher'}:raise BoardError('Brak dostępu do tablicy roboczej.',403)
+    row=execute('SELECT id FROM wb_boards WHERE personal_owner_id=?',(user['id'],)).fetchone()
+    if row is None:
+        stamp=now_iso()
+        execute('''INSERT INTO wb_boards(id,title,created_at,updated_at,owner_id,personal_owner_id,storage_format,image_refs_ready)
+            VALUES(?,?,?,?,NULL,?,1,1) ON CONFLICT DO NOTHING''',(secrets.token_hex(16),'Tablica robocza',stamp,stamp,user['id']))
+        get_db().commit();row=execute('SELECT id FROM wb_boards WHERE personal_owner_id=?',(user['id'],)).fetchone()
+    return board_by_id(row['id'])
 
 
 def create_board(title, owner_id=None):
@@ -609,7 +631,6 @@ def validate_object(value, board_id):
             if not isinstance(tex,str) or len(tex)>1200:
                 raise BoardError("Nieprawidłowy wynik kalkulatora.")
             result.update(mode=mode,params=params,resultTex=tex)
-            if mode!="arithmetic":result.update(width=300,height=340)
         elif kind == "header":
             for name in ["title","topic","section","course"]:
                 text=value.get(name,"")
@@ -892,17 +913,30 @@ def update_selection(board_id,data,style_only=False):
         db.rollback();raise
 
 
-def heartbeat(board_id, client_id, user_id):
-    board=board_metadata(board_id)
-    now = time.time()
-    execute("DELETE FROM wb_presence WHERE last_seen<?", (now - 90,))
-    execute("""INSERT INTO wb_presence(board_id,client_id,user_id,last_seen) VALUES(?,?,?,?)
-        ON CONFLICT(board_id,client_id) DO UPDATE SET user_id=excluded.user_id,last_seen=excluded.last_seen""",
-        (board_id, checked_key(client_id), user_id, now))
-    if user_id==board['owner_id'] and not board['lesson_started_at']:
-        execute('UPDATE wb_boards SET lesson_started_at=? WHERE id=? AND lesson_started_at IS NULL',(now_iso(),board_id))
-    get_db().commit()
-    return execute('SELECT lesson_started_at FROM wb_boards WHERE id=?',(board_id,)).fetchone()['lesson_started_at']
+def heartbeat(board_id, client_id, user_id, active=True):
+    client_id=checked_key(client_id);now=presence_now();db=get_db()
+    try:
+        board=execute('''UPDATE wb_boards SET lesson_elapsed=lesson_elapsed WHERE id=?
+            RETURNING owner_id,lesson_started_at,lesson_elapsed,lesson_checkpoint,lesson_active_until''',(checked_key(board_id),)).fetchone()
+        if board is None:raise BoardError('Nie znaleziono tablicy.',404)
+        board=dict(board);seconds=lesson_clock_snapshot(board,now)['seconds']
+        execute('DELETE FROM wb_presence WHERE last_seen<?',(now-90,))
+        if active:
+            execute('''INSERT INTO wb_presence(board_id,client_id,user_id,last_seen) VALUES(?,?,?,?)
+                ON CONFLICT(board_id,client_id) DO UPDATE SET user_id=excluded.user_id,last_seen=excluded.last_seen''',(board_id,client_id,user_id,now))
+        else:execute('DELETE FROM wb_presence WHERE board_id=? AND client_id=? AND user_id=?',(board_id,client_id,user_id))
+        seen=execute('''SELECT MAX(CASE WHEN u.id=? AND u.role='student' THEN p.last_seen END) AS student_seen,
+            MAX(CASE WHEN u.role='admin' OR (u.role='teacher' AND EXISTS(
+                SELECT 1 FROM student_teachers st WHERE st.student_id=? AND st.teacher_id=u.id)) THEN p.last_seen END) AS teacher_seen
+            FROM wb_presence p JOIN users u ON u.id=p.user_id WHERE p.board_id=? AND p.last_seen>? AND u.is_active=?''',
+            (board['owner_id'],board['owner_id'],board_id,now-35,True)).fetchone()
+        until=min(seen['student_seen'],seen['teacher_seen'])+35 if seen['student_seen'] is not None and seen['teacher_seen'] is not None else None
+        started=board['lesson_started_at'] or (now_iso() if user_id==board['owner_id'] and active else None)
+        execute('UPDATE wb_boards SET lesson_elapsed=?,lesson_checkpoint=?,lesson_active_until=?,lesson_started_at=? WHERE id=?',(seconds,now,until,started,board_id))
+        db.commit()
+        return {'lesson_started_at':started,'lesson_clock':{'seconds':seconds,'remaining':round(max(0,until-now),3) if until is not None else 0,'at':now}}
+    except Exception:
+        db.rollback();raise
 
 
 def store_image(board_id, image_id, raw, mime):

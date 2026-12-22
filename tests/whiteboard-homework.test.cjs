@@ -65,3 +65,20 @@ test('empty previous homework does not revive an older assignment and stale resp
     finish({board:{id:'one'},previous_homework:{homework:'Inny uczeń.'}});await pending;
     assert.equal(b.$('previousHomeworkNotice').hidden,true);assert.equal(b.$('previousHomeworkText').textContent,'');
 });
+test('last-five-minute homework suggestions are drafts, fetched once per hour and never shown to students',async()=>{
+    const calls=[],draft='MP · Lekcja 9 · praca domowa: 1–4';
+    const request=async path=>{calls.push(path);return path.endsWith('homework-suggestion')?{suggestion:draft}:{board:{id:'one',title:'Funkcje',homework:'',homework_version:0}};};
+    const a=app(true,request);a.panel.reset();
+    await a.panel.tick(false,'10');assert.equal(calls.length,0);
+    await a.panel.tick(true,'10');await a.panel.tick(true,'10');assert.equal(calls.length,1);
+    assert.equal(a.$('homeworkSuggestionNotice').hidden,false);assert.equal(a.$('homeworkSuggestionText').textContent,draft);assert.equal(a.saved.length,0);
+    a.$('reviewHomeworkSuggestion').listeners.click();await a.flush();assert.equal(a.$('homeworkText').value,draft);
+    a.$('homeworkText').value='Mój wybór';a.panel.sync({id:'one',homework:''});assert.equal(a.$('homeworkText').value,'Mój wybór');
+    a.panel.sync({id:'one',homework:'Zapisana praca'});await a.panel.tick(true,'11');assert.equal(a.$('homeworkSuggestionNotice').hidden,true);
+    const student=app(false,request),before=calls.length;await student.panel.tick(true,'11');assert.equal(calls.length,before);
+});
+test('late homework suggestions cannot appear on another students board',async()=>{
+    let finish;const a=app(true,()=>new Promise(resolve=>finish=resolve));
+    const pending=a.panel.tick(true,'10');a.panel.reset();a.board('two');finish({suggestion:'Nie ten uczeń'});await pending;
+    assert.equal(a.$('homeworkSuggestionNotice').hidden,true);assert.equal(a.$('homeworkSuggestionText').textContent,'');
+});

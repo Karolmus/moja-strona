@@ -24,7 +24,8 @@ async function main(){
         await page.waitForFunction(highlight=>document.querySelector('#teacherClock').dataset.hourEnd===String(highlight),highlight);
     }
     try{
-        const t=await open(teacher);await t.locator('#showLessons').click();await t.locator('#lastLessonTask').waitFor();
+        const t=await open(teacher);await t.locator('#showLessons').click();await t.waitForFunction(()=>document.querySelector('#lessonCourse').value==='eo');
+        await t.locator('#lessonCourse').selectOption('mp');await t.locator('#lastLessonTaskTitle').filter({hasText:'MP · Lekcja 9'}).waitFor();
         assert.equal(await t.locator('#lastLessonTaskTitle').innerText(),'MP · Lekcja 9 - zadanie domowe '+tasks[1].label);
         assert.match(await t.locator('#lastLessonTaskBoard').innerText(),/Funkcja kwadratowa/);
         const initial=await t.locator('#lessonFrom').inputValue();assert.notEqual(initial,tasks[1].file);
@@ -35,17 +36,19 @@ async function main(){
         const imported=t.waitForResponse(response=>response.url()===base+'/api/boards/'+board.id+'/lessons'&&response.request().method()==='POST');
         await t.locator('#loadLesson').click();assert.ok((await (await imported).json()).count);
         await t.locator('#lastLessonTaskTitle').filter({hasText:'zadanie domowe '+tasks[2].label}).waitFor();
-        await minute(t,'54',false);await minute(t,'55',true);await t.waitForFunction(()=>getComputedStyle(document.querySelector('#teacherClock')).color==='rgb(180, 35, 54)');
+        const ordinary=await t.locator('#boardStopwatch').boundingBox();
+        await minute(t,'54',false);await minute(t,'55',true);await t.waitForFunction(()=>getComputedStyle(document.querySelector('#teacherClock')).color==='rgb(255, 255, 255)');
+        assert.deepEqual(await t.locator('#boardStopwatch').boundingBox(),ordinary);
         await t.screenshot({path:out+'/whiteboard-last-task-clock-desktop.png',scale:'css'});
-        await t.locator('#toggleTheme').click();await t.waitForFunction(()=>getComputedStyle(document.querySelector('#teacherClock')).color==='rgb(255, 181, 190)');await t.locator('#toggleTheme').click();
+        await t.locator('#toggleTheme').click();await t.waitForFunction(()=>getComputedStyle(document.querySelector('#teacherClock')).color==='rgb(255, 255, 255)');await t.locator('#toggleTheme').click();
         await t.setViewportSize({width:390,height:844});assert.equal(await t.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-        await t.screenshot({path:out+'/whiteboard-last-task-clock-mobile.png',scale:'css'});await minute(t,'56',false);
+        await t.screenshot({path:out+'/whiteboard-last-task-clock-mobile.png',scale:'css'});await minute(t,'56',true);await minute(t,'59',true);await minute(t,'00',false);
         const s=await open(student);await minute(s,'55',false);await s.waitForFunction(()=>document.querySelector('#boardClock').textContent.includes(':55:'));
         assert.equal(await s.locator('#boardStopwatch').isVisible(),false);assert.equal(await s.locator('#showLessons').isVisible(),false);
         await t.bringToFront();await t.reload();await t.locator('#boardApp[data-pending="false"]').waitFor();
         await t.locator('#moreToolsToggle').click();await t.locator('#showLessons').click();await t.locator('#lastLessonTaskTitle').filter({hasText:'zadanie domowe '+tasks[2].label}).waitFor();
         assert.deepEqual(errors,[]);
-        console.log(JSON.stringify({previousBoardHint:true,separateCourses:true,rangeNotChanged:true,refreshAfterImport:true,persistentAfterReload:true,teacherMinute55Only:true,studentUnchanged:true,darkTheme:true,desktopMobile:true,errors}));
+        console.log(JSON.stringify({previousBoardHint:true,separateCourses:true,rangeNotChanged:true,refreshAfterImport:true,persistentAfterReload:true,teacherMinutes55Through59:true,studentUnchanged:true,darkTheme:true,desktopMobile:true,errors}));
     }finally{for(const context of contexts)await context.close();await browser.close();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

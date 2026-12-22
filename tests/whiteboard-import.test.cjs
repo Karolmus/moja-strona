@@ -122,3 +122,7 @@ test('clipboard queue is bounded during an unavailable connection',async()=>{
     const app=clipboardApp();app.setReady(false);for(let i=0;i<20;i++)app.paste();assert.equal(app.timers.size,1);
     app.setReady(true);await app.tick();assert.equal(app.inserted.length,8);assert.equal(app.timers.size,0);
 });
+test('a hidden input left focused after changing tabs does not swallow an image paste',async()=>{
+    const app=clipboardApp();const event=app.paste(undefined,{tagName:'INPUT',type:'text',getClientRects:()=>[]});
+    assert.ok(event.prevented);await app.flush();assert.equal(app.inserted.length,1);
+});

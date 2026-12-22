@@ -989,7 +989,9 @@ class WhiteboardTests(TestCase):
             rejected=self.post(self.change())
             self.assertEqual(rejected.status_code,409)
             self.assertIn("5 MB",rejected.get_json()["error"])
-            self.assertEqual(self.client.get(self.path,headers=self.admin).get_json()["board"],before["board"])
+            after=self.client.get(self.path,headers=self.admin).get_json()['board']
+            for item in [after,before['board']]:item['lesson_clock'].pop('at',None)
+            self.assertEqual(after,before['board'])
             self.assertEqual(self.post(self.change(None,first["id"],first["version"])).status_code,200)
 
     def test_clients_writing_the_same_compressed_block_do_not_lose_strokes(self):

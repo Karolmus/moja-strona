@@ -75,19 +75,26 @@
             }finally{running=false;}
         }
         document.addEventListener('paste',event=>{
-            const target=event.target;
+            const target=event.target?.getClientRects&&!event.target.getClientRects().length?document.body:event.target;
             if(event.defaultPrevented||!available()||document.querySelector('dialog[open]')||target?.isContentEditable||target?.closest?.('math-field,.inline-editor')||
                 /^(TEXTAREA|SELECT)$/.test(target?.tagName)||target?.tagName==='INPUT'&&!['range','color','checkbox','radio','button','submit','file'].includes(target.type))return;
             const supported=file=>file&&(file.type.startsWith('image/')||file.type==='application/pdf'||/\.(png|jpe?g|webp|pdf)$/i.test(file.name||''));
             // Clipboard items must be read during the paste event, before waiting for a save.
             const file=[...(event.clipboardData?.items||[])].filter(item=>item.kind==='file').map(item=>item.getAsFile()).find(supported)||
                 [...(event.clipboardData?.files||[])].find(supported);
-            if(!file)return;
-            event.preventDefault();
-            if(pending.length>=8){options.toast('Poczekaj na wklejenie poprzednich obrazów.');return;}
-            pending.push({file,token:options.token?.()});
-            if(!options.ready()||running)options.toast('Obraz czeka na wklejenie.');
-            void drain();
+            const token=options.token?.();
+            const enqueue=file=>{
+                if(!file||token!==options.token?.()||!available())return;
+                if(pending.length>=8){options.toast('Poczekaj na wklejenie poprzednich obrazów.');return;}
+                pending.push({file,token});if(!options.ready()||running)options.toast('Obraz czeka na wklejenie.');void drain();
+            };
+            if(file){event.preventDefault();enqueue(file);return;}
+            const hasImage=[...(event.clipboardData?.items||[])].some(item=>item.kind==='file'||item.type?.startsWith('image/'))||[...(event.clipboardData?.types||[])].includes('Files');
+            if(hasImage&&typeof navigator!=='undefined'&&navigator.clipboard?.read){
+                void navigator.clipboard.read().then(async items=>{
+                    for(const item of items)for(const type of item.types)if(type.startsWith('image/')){enqueue(await item.getType(type));return;}
+                }).catch(()=>options.toast('Nie udało się odczytać obrazu ze schowka.'));
+            }
         });
     }
     function bind(options){
@@ -241,7 +248,7 @@
         $('insertPhonePhoto').addEventListener('click',()=>{if(options.ready())$('phoneImageFile').click();});
         $('phoneImageFile').addEventListener('change',event=>{void insert(event.target.files[0]);event.target.value='';});
         $('imageFile').addEventListener('change',event=>{void insert(event.target.files[0]);event.target.value='';});
-        bindClipboard({...options,insert});
+        if(options.clipboard!==false)bindClipboard({...options,insert});
         let dropping=false;
         $('boardCanvas').addEventListener('dragover',event=>{
             event.preventDefault();
@@ -260,7 +267,7 @@
             void insert(file,at).finally(()=>{dropping=false;if(current===options.token?.())options.previewDrop?.(null);});
         });
         document.addEventListener('dragend',()=>{if(!dropping)options.previewDrop?.(null);});
-        return {close};
+        return {close,insert};
     }
     return {pages,selectionText,pageSize,compress,compressedCanvas,bindClipboard,bind};
 });
