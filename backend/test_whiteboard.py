@@ -1245,6 +1245,25 @@ class WhiteboardTests(TestCase):
             self.assertEqual(limiter.call_args.kwargs['scope'],'global')
             self.assertEqual(limiter.call_args.kwargs['limit'],300)
 
+    def test_writing_has_its_own_bounded_budget_without_blocking_sync_or_other_pages(self):
+        key='writing-budget-test'
+        with patch.object(app_module,'RATE_LIMIT_ENABLED',True),patch('app.default_rate_limit_key',return_value=key):
+            app_module._rate_limit_buckets.clear()
+            try:
+                for _ in range(1200):
+                    with app.test_request_context(self.path+'/objects',method='POST'):
+                        self.assertIsNone(app_module.apply_global_rate_limit())
+                with app.test_request_context(self.path+'/move',method='POST'):
+                    limited=app_module.apply_global_rate_limit();self.assertEqual(limited[1],429)
+                    self.assertIn('Retry-After',limited[0].headers)
+                for path,method in [(self.path,'GET'),('/api/health','GET'),(self.path+'/presence','POST')]:
+                    with app.test_request_context(path,method=method):self.assertIsNone(app_module.apply_global_rate_limit())
+                with patch('app.enforce_rate_limit',return_value=None) as limiter:
+                    for suffix in ['/images','/objects-extra','/objects']:
+                        with app.test_request_context(self.path+suffix,method='GET' if suffix=='/objects' else 'POST'):
+                            app_module.apply_global_rate_limit();self.assertEqual(limiter.call_args.kwargs['scope'],'global')
+            finally:app_module._rate_limit_buckets.clear()
+
     def test_student_collections_are_isolated_on_every_endpoint(self):
         own=self.own_board()
         with app.app_context():

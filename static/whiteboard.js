@@ -43,7 +43,7 @@
     let tool = "pen", color = "#202631", stroke = 3, selected = null, lineStyle='solid';
     let gesture = null, draft = null, pinch = null, ignoreTouch = false, spaceHeld = false;
     let sending = false, polling = false, stopped = false, online = true, uploads = 0;
-    let pollTimer, retryTimer, toastTimer, lastHeartbeat = 0, emptyPolls = 0;
+    let pollTimer, retryTimer, toastTimer, lastHeartbeat = 0, emptyPolls = 0, pollFailures = 0, writeFailures = 0;
     let historyRepeat,arrowPan;
     let textAt = null, editingText = null,liveTextId=null;
     let textController,textTimer,textSequence=0,textPreview=null;
@@ -605,7 +605,7 @@
             if(event.button!==1||!boardId||stopped)return;
             event.preventDefault();event.stopImmediatePropagation();finishDrawing(true);stopFollowing();
             middle={pointer:event.pointerId,x:event.clientX,y:event.clientY,position:stage.position()};
-            gesture={type:'middle-pan'};canvas.setPointerCapture(event.pointerId);canvas.style.cursor='grabbing';
+            gesture={type:'middle-pan'};canvas.setPointerCapture(event.pointerId);updateToolCursor();
             $("localBoardCursor").hidden=true;live?.update({pointer:null});
         },true);
         canvas.addEventListener('pointermove',event=>{
@@ -637,7 +637,9 @@
         local.dataset.pointerTool=tool;
         const icon=eraser?'eraser':'pencil-cursor';
         if(local.dataset.icon!==icon){local.dataset.icon=icon;local.firstChild.src=`static/icons/board/${icon}.svg`;}
-        local.hidden=(!pen&&tool!=='laser')||pointerType==='touch';
+        const hidden=(!pen&&tool!=='laser')||pointerType==='touch';
+        if(local.hidden&&!hidden)updateToolCursor();
+        local.hidden=hidden;
         const size=`${Math.max(8,stroke*4)*stage.scaleX()}px`;
         if(eraser&&local.style.getPropertyValue('--eraser-size')!==size)local.style.setProperty('--eraser-size',size);
         local.style.transform=tool==='laser'?`translate(${x-5}px,${y-5}px)`:eraser?`translate(${x-12}px,${y-12}px)`:`translate(${x-2}px,${y-22}px)`;
@@ -1000,8 +1002,12 @@
     }
 
     function updateToolCursor(){
-        stage.container().style.cursor = !boardId ? 'default'
-            : ['pen','erase','eraser','laser'].includes(tool) ? 'none'
+        const canvas=stage.container(),grabbing=gesture?.type==='middle-pan';
+        const custom=Boolean(boardId&&!grabbing&&['pen','erase','eraser','laser'].includes(tool));
+        canvas.dataset.customCursor=String(custom);
+        if(stage.content&&(tool!=='select'||grabbing||!boardId))stage.content.style.cursor='';
+        canvas.style.cursor = !boardId ? 'default'
+            : grabbing ? 'grabbing' : custom ? 'none'
             : tool === "hand" ? "grab" : tool === "select" ? "default" : "crosshair";
         if(!boardId)$("localBoardCursor").hidden=true;
     }
@@ -1918,8 +1924,9 @@
     }
 
     async function drain(){
-        if(sending || stopped || !queue.length) return;
+        if(sending||stopped||!queue.length||writeFailures&&retryTimer)return;
         clearTimeout(retryTimer);
+        retryTimer=null;
         sending = true;
         status();
         const action = queue[0];
@@ -1938,7 +1945,7 @@
                 if(action.mode==='normal'){undo.push(entry);if(undo.length>150)undo.shift();redo.length=0;}
                 else if(action.mode==='undo')redo.push({...action.history,items:action.history.items.map(item=>({...item,version:versions.get(item.id)}))});
                 else undo.push({...action.history,items:action.history.items.map(item=>({...item,version:versions.get(item.id)}))});
-                updateHistoryVersions(result.changes);updateSelection();online=true;await confirmBackup(action,updated);return;
+                updateHistoryVersions(result.changes);updateSelection();writeFailures=0;online=pollFailures<2;await confirmBackup(action,updated);return;
             }
             const result = await request(`${endpoint()}/objects`, {method:"POST",body:JSON.stringify({
                 id:action.id,op_id:action.op_id,object:action.object,expected_version:action.expected_version
@@ -1958,7 +1965,7 @@
             else undo.push({...action.history,version:result.change.version});
             updateHistoryVersions([result.change]);
             if(placementSelection&&nodes.has(placementSelection)&&!selected)select(placementSelection);
-            online = true;
+            writeFailures=0;online=pollFailures<2;
             await confirmBackup(action,updated);
         } catch(error){
             if(stopped) return;
@@ -1971,6 +1978,7 @@
                 }
             }
             if(error.status && error.status < 500 && error.status !== 429){
+                writeFailures=0;online=pollFailures<2;
                 queue.shift();
                 const pending=queue.slice();
                 const affected=cancelPending(action);
@@ -1985,6 +1993,7 @@
                 live?.update({draft:null,cancelled:action.id});
                 toast(error.message);
             } else {
+                writeFailures++;
                 online = false;
                 retry = true;
             }
@@ -1992,7 +2001,7 @@
             sending = false;
             status();
             if(queue.length && !stopped){
-                retryTimer = setTimeout(drain,retry ? 5000 : 0);
+                retryTimer=setTimeout(()=>{retryTimer=null;void drain();},retry?Math.min(5000,750*2**Math.min(writeFailures-1,3)):0);
             }
         }
     }
@@ -2526,16 +2535,16 @@
             homeworkPanel?.sync(result.board);
             emptyPolls = result.changes.length ? 0 : emptyPolls+1;
             renderParticipants(result.members||[]);
-            online = true;
+            pollFailures=0;online=writeFailures===0;
             await refreshPresence();
-            if(queue.length && !sending) drain();
+            if(queue.length&&!sending&&!writeFailures)drain();
         } catch(error){
-            if(currentGeneration === generation){ online = false; if(error.status===404&&!deletingBoard) lockAccess('Ta tablica została usunięta.',true); }
+            if(currentGeneration === generation){ pollFailures++;if(pollFailures>=2)online=false;if(error.status===404&&!deletingBoard) lockAccess('Ta tablica została usunięta.',true); }
         } finally {
             polling = false;
             if(currentGeneration===generation)applyPendingSummon();
             status();
-            if(!stopped && !document.hidden) pollTimer = setTimeout(poll,online ? emptyPolls>3 ? 3000 : 1500 : 7000);
+            if(boardId&&!stopped&&!document.hidden)pollTimer=setTimeout(poll,currentGeneration!==generation?0:pollFailures?Math.min(7000,500*2**Math.min(pollFailures-1,4)):emptyPolls>3?3000:1500);
         }
     }
 
@@ -2583,7 +2592,7 @@
         toggleChemistry(false);toggleGeometry(false);document.querySelector('.board-toolbar').classList.remove('tools-expanded');
         $("moreToolsToggle").setAttribute('aria-expanded','false');
         if(!isTeacher)setTool('hand');
-        cursor = 0; lastHeartbeat = 0; emptyPolls = 0;
+        cursor = 0; lastHeartbeat = 0; emptyPolls = 0;pollFailures=writeFailures=0;online=true;
         records.clear(); optimistic.clear(); undo.length=0; redo.length=0;
         Theme.surfaces([]);
         clearTimeout(inkFlushTimer);deferredInk.clear();
@@ -3582,7 +3591,7 @@
             if(document.hidden){historyRepeat.stop();arrowPan.stop();rememberBoardView();viewMemory.flush();clearTimeout(pollTimer);finishDrawing(true);flushGraphClicks();lastPointer=null;lastPointerScreen=null;$("localBoardCursor").hidden=true;live?.update({pointer:null});}
             else {if(!$("boardLibrary").hidden)refreshLibrary();else{poll();live?.resume();}}
         });
-        window.addEventListener("online",()=>{poll();drain();});
+        window.addEventListener("online",()=>{poll();clearTimeout(retryTimer);retryTimer=null;drain();});
     }
 
     function panWithArrow(event){

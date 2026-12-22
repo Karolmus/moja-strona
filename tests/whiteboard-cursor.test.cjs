@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const source=fs.readFileSync('static/whiteboard.js','utf8');
 const start=source.indexOf('    function updateToolCursor('),end=source.indexOf('\n    function setTool(',start);
 function fixture(){
-    const canvas={style:{}},pointer={hidden:false},ctx={boardId:'',tool:'pen',stage:{container:()=>canvas},$:()=>pointer};
+    const canvas={style:{},dataset:{}},pointer={hidden:false},ctx={boardId:'',tool:'pen',gesture:null,stage:{container:()=>canvas},$:()=>pointer};
     vm.createContext(ctx);vm.runInContext(source.slice(start,end),ctx);return {ctx,canvas,pointer};
 }
 test('a visible native cursor is retained before student selection for every tool',()=>{
@@ -32,4 +32,13 @@ test('local and remote pen cursors use a filled icon while the toolbar keeps its
     assert.match(source,/pen\?'pencil-cursor':'mouse-pointer-2'/);
     assert.match(html,/id="localBoardCursor"[^>]*><img src="static\/icons\/board\/pencil-cursor.svg"/);
     assert.match(html,/data-tool="pen"[^>]*><img src="static\/icons\/board\/pencil.svg"/);
+});
+test('custom cursors override Konvas inner inline cursor without hiding selection handles or middle-button panning',()=>{
+    const {ctx,canvas}=fixture();ctx.boardId='active';
+    ctx.updateToolCursor();assert.equal(canvas.dataset.customCursor,'true');
+    ctx.gesture={type:'middle-pan'};ctx.updateToolCursor();assert.equal(canvas.dataset.customCursor,'false');assert.equal(canvas.style.cursor,'grabbing');
+    ctx.gesture=null;ctx.updateToolCursor();assert.equal(canvas.dataset.customCursor,'true');
+    ctx.tool='select';ctx.updateToolCursor();assert.equal(canvas.dataset.customCursor,'false');
+    const css=fs.readFileSync('static/whiteboard.css','utf8');
+    assert.match(css,/#boardCanvas\[data-custom-cursor="true"\] \.konvajs-content[^}]+cursor:none!important/);
 });

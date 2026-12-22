@@ -453,6 +453,9 @@ def apply_global_rate_limit():
     if request.path.startswith(("/api/boards/", "/api/admin/boards/")) and request.path.endswith("/live"):
         return enforce_rate_limit(limit=1800, window_seconds=60, scope="whiteboard-live", key=default_rate_limit_key())
 
+    if request.method=='POST' and re.fullmatch(r'/api/(?:admin/)?boards/[A-Za-z0-9_-]{8,64}/(?:objects|move|style)',request.path):
+        return enforce_rate_limit(limit=1200,window_seconds=60,scope='whiteboard-write',key=default_rate_limit_key())
+
     return enforce_rate_limit(
         limit=300,
         window_seconds=60,
